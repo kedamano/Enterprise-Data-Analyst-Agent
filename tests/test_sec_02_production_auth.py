@@ -109,3 +109,27 @@ def test_existing_auth_enabled_default():
     from app.config import Settings
     s = Settings()
     assert s.auth_enabled is False
+
+
+# --------------------------------------------------------------------------- #
+# 回归守护：main.py 启动路径必须接入 check_startup_security()
+# --------------------------------------------------------------------------- #
+def test_main_startup_wires_check_startup_security():
+    """防止 check_startup_security 仅存在于测试、从未接入启动路径的回归。
+
+    SEC/02 的强制校验只有在 main.py 启动流程中被真正调用才生效，
+    仅靠 critical 日志无法拒绝生产环境启动。
+    """
+    import pathlib
+    import re
+
+    main_src = (pathlib.Path(__file__).resolve().parents[1] / "app" / "main.py").read_text(
+        encoding="utf-8"
+    )
+    # 导入了 check_startup_security，且在 lifespan/模块加载处有调用语句
+    assert re.search(r"import\s+check_startup_security", main_src), (
+        "main.py 未导入 check_startup_security()"
+    )
+    assert re.search(r"^\s*check_startup_security\(\)", main_src, re.MULTILINE), (
+        "main.py 启动路径未调用 check_startup_security()"
+    )

@@ -39,6 +39,7 @@ from .api.routes import (
     ui,
 )
 from .config import get_settings
+from .core.security.auth import check_startup_security
 from .infrastructure.observability.tracing import setup_logging
 from .infrastructure.auth.routes import router as oidc_router
 
@@ -52,7 +53,11 @@ pathlib.Path("data").mkdir(exist_ok=True)
 from .infrastructure.observability import metrics as _metrics_mod
 
 # AUTH/01：生产环境却没开鉴权 = 对外零鉴权（任何能访问端口的人都能查全部数据、
-# 下载任意会话导出）。这是企业级部署最易踩的坑，必须启动时**吵出来**。
+# 下载任意会话导出）。这是企业级部署最易踩的坑。
+# SEC/02：生产 + auth_enabled=False + auth_required_in_production=True → 拒绝启动。
+check_startup_security()
+
+# 非 prod 但非 dev 的环境（如 staging）：不开鉴权则启动时**吵出来**。
 if not settings.auth_enabled and settings.environment not in ("development", "dev", "local", "test"):
     import logging as _logging
     _logging.getLogger("da.security").critical(
