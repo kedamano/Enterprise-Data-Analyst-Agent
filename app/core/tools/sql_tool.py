@@ -110,6 +110,7 @@ def run(params: dict[str, Any]) -> dict[str, Any]:
         return {"ok": False, "error": guard_err, "rows": []}
 
     # AUTH/01：用户级数据权限（表白名单 / 列黑名单 / 行过滤）——在**执行前**确定性拦下
+    principal = None
     try:
         from ..security.auth import current_principal
         from ..security.data_guard import apply_row_filters, guard_sql
@@ -121,6 +122,45 @@ def run(params: dict[str, Any]) -> dict[str, Any]:
         sql, _filtered = apply_row_filters(sql, principal)
     except Exception:
         pass  # 鉴权层故障不得让查询崩掉（guard_sql 内部已 fail-open 于匿名）
+
+    # P0-2：SQL AST 校验（正则层拦不掉的对抗形态：注释拆关键字 / 藏表/列的绕过）。
+    # 工具层**没有 AgentState / schema 上下文**，所以这里只启用能确定性判定的项：
+    #   - 语句类型（仅 SELECT）
+    #   - 注释拆分关键字（SEL/**/ECT）
+    #   - 表名白名单（principal.allowed_tables，有则判、无则跳过）
+    # 列白名单 / 行过滤列 / join 白名单：工具层拿不到 schema，且 data_guard 已有
+    # 服务端强制（黑名单列、行过滤注入、join 由执行器保证）→ **不在此重复判定**，
+    # 避免把「能跑且已被强制过滤」的 SQL 打回（fail-soft 优先）。完整判定见
+    # `sql_ast_guard.check_sql` 及其单元测试。
+    try:
+        from ..agents.data_analyst.sql_ast_guard import check_sql, format_ast_error
+
+        allow_tables = None
+        join_pairs = None
+        if principal is not None:
+            if principal.allowed_tables:
+                allow_tables = set(str(t) for t in principal.allowed_tables)
+            if getattr(principal, "allowed_joins", None):
+                join_pairs = dict(getattr(principal, "allowed_joins"))
+        ast_ok, ast_violations, _detail = check_sql(
+            sql,
+            {},
+            engine=settings.data_db_dialect,
+            allowed_tables=allow_tables,
+            allow_columns=None,
+            row_filter_columns=None,
+            allowed_joins=join_pairs,
+        )
+        if not ast_ok:
+            return {
+                "ok": False,
+                "error": format_ast_error(sql, {}, ast_violations,
+                                          engine=settings.data_db_dialect),
+                "error_class": "NON_RETRYABLE",
+                "rows": [],
+            }
+    except Exception:
+        pass  # AST 层故障同样 fail-open：交给下方执行与既有守卫兜底
 
     try:
         from sqlalchemy import create_engine, text
