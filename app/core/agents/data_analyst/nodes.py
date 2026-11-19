@@ -682,6 +682,50 @@ def _semantics_text(state: AgentState) -> str:
         state.metadata["semantics_error"] = str(exc)
         return ""
 
+def _semantic_resolution(state: AgentState) -> dict[str, Any]:
+    """SEMANTIC/02：确定性解析用户问题 → 语义指标匹配（生成前约束）。
+
+    失败/注册表为空 → 返回空 dict（绝不影响主流程，与 _semantics_text 同款降级）。
+    返回结构（供 run_context / run_planner 注入 task_context，也写进 metadata 供审计）：
+      {"metric": "...", "display_name": "...", "sql_template": "...",
+       "parameters": [...], "allowed_dimensions": [...], "synonyms": [...],
+       "matched_score": n, "unmatched_terms": [...], "needs_clarification": bool,
+       "clarification_questions": [...]}
+    """
+    try:
+        from .semantic_registry import _default_registry as _sem_registry
+        from .semantic_resolver import resolve_metrics
+
+        if state.metadata.get("pending_clarification_processed"):
+            return {}
+        # E3/01 增量问题带已有数据集/维度上下文，语义层不再反问（维度由上一结果给出）
+        try:
+            from .iteration import is_followup as _is_followup
+            if _is_followup(getattr(state, "user_query", "") or ""):
+                return {}
+        except Exception:
+            pass
+        result = resolve_metrics(getattr(state, "user_query", "") or "")
+        if not result.matched:
+            return {}
+        top = result.matched[0].metric
+        return {
+            "metric": top.metric,
+            "display_name": top.display_name,
+            "sql_template": top.sql_template,
+            "parameters": [p.model_dump() for p in top.parameters],
+            "allowed_dimensions": list(top.allowed_dimensions or []),
+            "synonyms": list(top.synonyms or []),
+            "matched_score": result.matched[0].score,
+            "unmatched_terms": list(result.unmatched_terms),
+            "needs_clarification": bool(result.needs_clarification),
+            "clarification_questions": list(result.clarification_questions),
+        }
+    except Exception as exc:
+        state.metadata["semantic_resolution_error"] = str(exc)
+        return {}
+
+
 # 合成 SQL 前**必须先知道表**的工具（拿不到表就合成不出真实查询）
 _TABLE_DEPENDENT_TOOLS = ("sql_query", "freeform", "dataset_profile")
 
@@ -1004,7 +1048,33 @@ def run_context(state: AgentState) -> AgentState:
     state.context = ctx
     state.metadata["clarify_rounds"] = attempt
 
+    # SEMANTIC/02：问题命中语义模板（指标）但参数填不满 → 反问澄清，
+    # 复用既有 clarification_questions / pending_clarification 机制，不新造一套。
+    # 只在「无待澄清上下文 + 首轮」时生效，避免打断既有回环/续跑语义。
+    sem_res = _semantic_resolution(state)
+    if sem_res:
+        state.metadata["semantic_constraint"] = sem_res
+        if sem_res.get("needs_clarification") and not pending and not ctx.clarification_required:
+            questions = [q for q in (sem_res.get("clarification_questions") or []) if q]
+            if questions and attempt <= _MAX_CLARIFY_ROUNDS:
+                state.status = "CLARIFY"
+                state.error = None
+                state.metadata["clarification"] = {
+                    "questions": questions,
+                    "assumptions": list(ctx.assumptions or []),
+                    "objective": ctx.objective,
+                }
+                state.metadata["semantic_clarify"] = True
+                short_term.put(state.session_id, "pending_clarification", {
+                    "questions": questions,
+                    "original_query": (pending or {}).get("original_query") or state.user_query,
+                    "created": time.time(),
+                })
+                short_term.put(state.session_id, "clarify_rounds", attempt)
+                return state
+
     questions = [q for q in (ctx.clarification_questions or []) if q]
+
     if ctx.clarification_required and questions and attempt <= _MAX_CLARIFY_ROUNDS:
         state.status = "CLARIFY"
         state.error = None  # 澄清不是错误
@@ -1150,6 +1220,12 @@ def run_planner(state: AgentState) -> AgentState:
     sem_text = _semantics_text(state)
     if sem_text:
         task_context["business_semantics"] = sem_text
+    # SEMANTIC/02：命中语义模板的指标，把「模板 + 参数约束」注入 planner ——
+    # planner 必须用模板填参数产出 SQL，不允许自由编写该指标 SQL。
+    sem_res = _semantic_resolution(state)
+    if sem_res:
+        task_context["semantic_constraints"] = sem_res
+
     # E2/02：把**已发现的 schema** 交给 planner。没有它，planner 写不出 `input.sql`
     # （见 `_discovered_schema_text`）。没有 schema_search 结果时**不注入空壳键**——
     # 给了空表清单，模型反而会照着编表名。

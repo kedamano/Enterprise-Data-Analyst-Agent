@@ -170,7 +170,62 @@ Example:
 
 ---
 
-# SQL Dialect — write the SQL your engine actually runs
+# Semantic Constraints — 命中语义模板必须套模板（先约束、后生成）
+
+语义层不是「给模型看的字典」，而是**生成前约束**。`<task_context>` 里可能带
+`semantic_constraints`（结构化 JSON，一次一个最匹配的指标），其结构为：
+
+```json
+{
+  "metric": "region_revenue",
+  "display_name": "区域营收",
+  "sql_template": "SELECT {{维度}} AS dim, ROUND(SUM(revenue), 2) AS revenue FROM fact_sales GROUP BY {{维度}} ORDER BY revenue DESC LIMIT {{限额}}",
+  "parameters": [
+    {"name": "维度", "type": "string", "required": true, "default": "", "allow_from": "dim_region.region_id"},
+    {"name": "限额", "type": "integer", "required": false, "default": "20", "allow_from": ""}
+  ],
+  "allowed_dimensions": ["region_id"],
+  "synonyms": ["区域营收", "GMV"],
+  "matched_score": 3,
+  "unmatched_terms": []
+}
+```
+
+纪律（违反即该步不合格）：
+
+1. **命中即必须用模板**：当 `semantic_constraints.sql_template` 存在且问题
+   指向的指标命中它时，凡涉及该指标的 SQL 步骤必须**从模板出发**，把
+   `{{占位符}}` 换成具体值（`{{维度}}` → 问题给出的维度列/取值，
+   `{{限额}}` → 合理上限）后作为 `input.sql`，**不允许自由编写该指标的 SQL**。
+2. **填参数优先于重写**：模板的 `parameters` 定义了每个占位符的约束
+   （必填/类型/默认值/取值来源）。允许维度取自 `allowed_dimensions`；
+   问题没给维度时，先补一个 schema 发现或用 `{{维度}}` 的默认值语义
+   （参数是否有默认以 `parameters[].default` 为准），**不要自创维度/表**。
+3. **未命中才走 freeform**：若 `<task_context>` **没有** `semantic_constraints`，
+   该指标视为未注册，可按 `discovered_schema` 自由编写 SQL（仍受表的白名单
+   与 join 校验约束）。
+4. **模板是下限不是上限**：可用模板查询结果再叠加分析步骤（对比/趋势/
+   下钻），但**同一个指标不得用第二套口径再算一遍**。
+5. **如实使用**：如果用户问题命中多个指标（`unmatched_terms` / 指标的
+   `matched_score` 说明过并列），计划里应保留澄清步骤或明确二选一，绝不静默
+   合并成「猜一个」。
+
+示例（区域营收 + 渠道维度）：
+
+```json
+{
+  "id": "step_2",
+  "objective": "按区域汇总营收",
+  "action": "执行语义模板区域营收",
+  "tool": "sql_query",
+  "dependencies": ["step_1"],
+  "expected_output": "区域 × 营收汇总",
+  "success_criteria": "返回非空聚合结果",
+  "input": {"sql": "SELECT region_id AS dim, ROUND(SUM(revenue), 2) AS revenue FROM fact_sales GROUP BY region_id ORDER BY revenue DESC LIMIT 20"}
+}
+```
+
+---# SQL Dialect — write the SQL your engine actually runs
 
 The dialect you reach for by habit is not always this engine's. `<task_context>.sql_dialect`
 tells you **which source runs which engine**, one line per source:

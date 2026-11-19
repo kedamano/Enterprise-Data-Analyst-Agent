@@ -1,0 +1,66 @@
+[
+  {
+    "metric": "region_revenue",
+    "display_name": "区域营收",
+    "description": "按区域汇总销售收入（fact_sales.revenue 求和）",
+    "sql_template": "SELECT {{维度}} AS dim, ROUND(SUM(revenue), 2) AS revenue FROM fact_sales GROUP BY {{维度}} ORDER BY revenue DESC LIMIT {{限额}}",
+    "parameters": [
+      {"name": "维度", "type": "string", "required": true, "default": "", "allow_from": "dim_region.region_id"},
+      {"name": "限额", "type": "integer", "required": false, "default": "20", "allow_from": ""}
+    ],
+    "allowed_dimensions": ["region_id"],
+    "synonyms": ["GMV", "总营收", "区域销售额", "地区营收", "各区域营收", "revenue by region"],
+    "join_keys": [{"from_table": "fact_sales", "from_col": "region_id", "to_table": "dim_region", "to_col": "region_id"}],
+    "grain": "region",
+    "unit": "元",
+    "period_type": "累计"
+  },
+  {
+    "metric": "channel_orders",
+    "display_name": "渠道订单数",
+    "description": "按渠道统计订单笔数（fact_sales.orders 求和）",
+    "sql_template": "SELECT {{维度}} AS dim, SUM(orders) AS orders FROM fact_sales GROUP BY {{维度}} ORDER BY orders DESC LIMIT {{限额}}",
+    "parameters": [
+      {"name": "维度", "type": "string", "required": true, "default": "", "allow_from": "dim_channel.channel_id"},
+      {"name": "限额", "type": "integer", "required": false, "default": "20", "allow_from": ""}
+    ],
+    "allowed_dimensions": ["channel_id"],
+    "synonyms": ["订单数", "各渠道订单量", "订单量", "渠道订单"],
+    "join_keys": [{"from_table": "fact_sales", "from_col": "channel_id", "to_table": "dim_channel", "to_col": "channel_id"}],
+    "grain": "channel",
+    "unit": "笔",
+    "period_type": "累计"
+  },
+  {
+    "metric": "category_revenue_ranking",
+    "display_name": "品类营收排行",
+    "description": "按产品品类汇总营收并排序（join dim_product.category）",
+    "sql_template": "SELECT {{维度}} AS dim, ROUND(SUM(fs.revenue), 2) AS revenue FROM fact_sales fs JOIN dim_product dp ON fs.product_id = dp.product_id GROUP BY {{维度}} ORDER BY revenue DESC LIMIT {{限额}}",
+    "parameters": [
+      {"name": "维度", "type": "string", "required": true, "default": "", "allow_from": "dim_product.category"},
+      {"name": "限额", "type": "integer", "required": false, "default": "20", "allow_from": ""}
+    ],
+    "allowed_dimensions": ["product_id"],
+    "synonyms": ["品类营收", "各品类销售额", "产品类别营收", "category revenue"],
+    "join_keys": [{"from_table": "fact_sales", "from_col": "product_id", "to_table": "dim_product", "to_col": "product_id"}],
+    "grain": "category",
+    "unit": "元",
+    "period_type": "累计"
+  },
+  {
+    "metric": "region_customers",
+    "display_name": "区域客户数",
+    "description": "按区域统计去重客户数（fact_sales.customers 求和）",
+    "sql_template": "SELECT {{维度}} AS dim, SUM(customers) AS customers FROM fact_sales GROUP BY {{维度}} ORDER BY customers DESC LIMIT {{限额}}",
+    "parameters": [
+      {"name": "维度", "type": "string", "required": true, "default": "", "allow_from": "dim_region.region_id"},
+      {"name": "限额", "type": "integer", "required": false, "default": "20", "allow_from": ""}
+    ],
+    "allowed_dimensions": ["region_id"],
+    "synonyms": ["客户数", "区域客户", "各区域客户数", "customers by region"],
+    "join_keys": [{"from_table": "fact_sales", "from_col": "region_id", "to_table": "dim_region", "to_col": "region_id"}],
+    "grain": "region",
+    "unit": "人",
+    "period_type": "累计"
+  }
+]
