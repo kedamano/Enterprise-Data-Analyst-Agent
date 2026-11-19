@@ -12,13 +12,17 @@ Usage::
 from __future__ import annotations
 
 import argparse
+import contextlib
+import hashlib
 import json
 import os
 import re
+import shutil
 import sys
 import time
 import uuid
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
 
 from app.config import get_settings
@@ -27,13 +31,17 @@ from app.infrastructure.observability import tracing as tracing_mod
 from app.infrastructure.observability.tracing import load_run
 
 from .golden import GOLDEN, GoldenCase
+from . import baseline as baseline_mod
+from . import frozen as frozen_mod
 
 # 真正驱动 LLM 的编排节点（executor 是确定性工具调用，不计入 LLM 次数）
 _LLM_STAGES = {"context", "planner", "analyst", "reflection", "reporter"}
 
 
 def _set_mode(mode: str) -> None:
-    os.environ["MOCK_LLM"] = "true" if mode == "mock" else "false"
+    # frozen 也先建 MockLLM 后端，再由回放层覆盖 complete()：
+    # 不设 true 会在无 key 环境下直接抛错。
+    os.environ["MOCK_LLM"] = "true" if mode in ("mock", "frozen") else "false"
     get_settings.cache_clear()
     reset_llm()
 
@@ -79,10 +87,20 @@ class CaseOutcome:
     # E7：单用例成本（prompt_tokens + completion_tokens × 配置单价）；
     # None = 压根没配单价或本轮无 token 消耗。每个用例独立可见，便于真实基线定位"谁烧的钱"。
     cost_usd: float | None = None
+    # P1-1：基线不变量需要的结构化事实（顺序敏感，不能退化成集合）
+    tool_sequence: list[str] = field(default_factory=list)
+    executed_sql: list[str] = field(default_factory=list)
+    pii_missed: list[str] = field(default_factory=list)
+    pii: list[dict[str, str]] = field(default_factory=list)
+    claims_detail: list[dict[str, Any]] = field(default_factory=list)
+    findings_declared: int = 0
+    # P1-1：frozen 基线没有单价、时延是毫秒级，用显式倍数表达 3x / 5x 回归
+    cost_multiplier: float | None = None
+    duration_multiplier: float | None = None
 
     def to_dict(self) -> dict[str, Any]:
-        d = {k: v for k, v in self.__dict__.items() if k != "report_text"}
-        return d
+        # 基线要扫 report_text 里的无源数值，所以不再剔除它
+        return dict(self.__dict__)
 
 
 def compute_cost_usd(cost_in: float | None, cost_out: float | None,
@@ -351,8 +369,179 @@ def quality_code_violations(case: GoldenCase, codes: list[str]) -> list[str]:
     return problems
 
 
+
+
+# --- P1-1：PII / 溯源 / frozen 回放后端 --------------------------------- #
+
+_PII_KEYS = ("pii", "masked", "sensitive")
+
+
+def _collect_pii(value: Any, path: str = "", depth: int = 0) -> list[str]:
+    """收集含 PII 语义的字段路径（只记字段名，不记值）。"""
+    out: list[str] = []
+    if depth > 6:
+        return out
+    if isinstance(value, dict):
+        for k, v in value.items():
+            key = str(k).lower()
+            p = f"{path}.{k}" if path else str(k)
+            if any(flag in key for flag in _PII_KEYS):
+                out.append(p)
+            out.extend(_collect_pii(v, p, depth + 1))
+    elif isinstance(value, (list, tuple)):
+        for i, v in enumerate(value):
+            out.extend(_collect_pii(v, f"{path}[{i}]", depth + 1))
+    return out
+
+
+def _pii_missed_fields(state) -> list[str]:
+    """工具结果/分析结果中出现了 PII 字段，但未被 ``mask_structured`` 脱敏。
+
+    判定基于 ``masked_columns`` 清单：字段名里带 ``masked`` 不算数，
+    只有脱敏器真的报了该列才算已掩。
+    """
+    missed: list[str] = []
+    for r in list(state.tool_results or []):
+        payload = getattr(r, "output", None) or {}
+        masked = {str(c).lower() for c in (payload.get("masked_columns") or [])}
+        for p in _collect_pii(payload):
+            leaf = p.split(".")[-1].split("[")[0].lower()
+            if leaf not in masked:
+                missed.append(f"{getattr(r, 'tool', '未知工具')}:{p}")
+    data = getattr(getattr(state, "analysis", None), "data", None)
+    for p in _collect_pii(data):
+        missed.append(f"analysis:{p}")
+    for name in (state.metadata or {}).get("pii_unmasked") or []:
+        missed.append(str(name))
+    return list(dict.fromkeys(missed))
+
+
+def _claims_detail(findings) -> list[dict[str, Any]]:
+    """每条数值 claim 的取值与其 sql_id（空列表 = 无溯源）。"""
+    out: list[dict[str, Any]] = []
+    for f in findings or []:
+        for ev in getattr(f, "evidence", None) or []:
+            val = getattr(ev, "value", None)
+            if val is None:
+                continue
+            sid = getattr(ev, "sql_id", None)
+            out.append({"value": str(val), "sql_ids": [str(sid)] if sid else []})
+    return out
+
+
+_VOLATILE_RE = re.compile(r'"execution_time_ms"\s*:\s*\d+')
+
+
+def _normalize_request(*parts: str) -> str:
+    """指纹只保留模型能据以决策的内容。
+
+    提示词会把上一步工具结果的 ``execution_time_ms`` 拼进去，那是墙上时钟、
+    不是决策输入；不归一化的话同一份 fixture 两次回放指纹都不同。
+    """
+    text = "\n\x00".join(str(p) for p in parts)
+    return _VOLATILE_RE.sub('"execution_time_ms": 0', text)
+
+
+class FrozenLLM:
+    """包住真实后端，用录制响应覆盖 ``complete``；缺块时抛错，绝不伪造。"""
+
+    def __init__(self, inner: Any, replay: Any, *, recording: bool) -> None:
+        self._inner = inner
+        self._replay = replay
+        self._recording = recording
+        self.entries: dict[str, dict[str, Any]] = {}
+
+    def complete(self, system: Any, user: Any, stage: str = "", json_mode: bool = False,
+                 temperature: float | None = None) -> str:
+        fp = hashlib.sha256(_normalize_request(system, user).encode("utf-8")).hexdigest()
+        if not self._recording:
+            return self._replay.call(stage, {"text": "", "request_sha256": fp})
+        text = self._inner.complete(system, user, stage=stage, json_mode=json_mode,
+                                    temperature=temperature)
+        seq = self._replay._counters.get(stage, 0)
+        self._replay._counters[stage] = seq + 1
+        rel = self._replay.block_path(stage, seq)
+        rel.parent.mkdir(parents=True, exist_ok=True)
+        rel.write_text(text, encoding="utf-8")
+        key = str(rel.relative_to(self._replay.root)).replace("\\", "/")
+        self.entries[key] = {"stage": stage, "request_sha256": fp}
+        return text
+
+
+def _prepare_fixture_dir(mode: str, frozen_dir, record_fixtures) -> Path | None:
+    """解析 fixture 目录；缺失/损坏一律抛错（拒绝运行，不伪造答案）。"""
+    if not record_fixtures and mode not in ("frozen", "record"):
+        return None
+    root = Path(record_fixtures or frozen_dir or frozen_mod.FIXTURE_ROOT)
+    if record_fixtures:
+        root.mkdir(parents=True, exist_ok=True)
+        for child in root.iterdir():
+            if child.name == frozen_mod.MANIFEST_NAME:
+                child.unlink()
+            elif child.is_dir():
+                shutil.rmtree(child)
+        return root
+    if not root.is_dir():
+        raise frozen_mod.FrozenFixtureError(
+            f"frozen fixture 目录不存在: {root}。拒绝运行；先录制："
+            "--mode frozen --record-fixtures <dir>")
+    frozen_mod.load_manifest(root)
+    return root
+
+
+@contextlib.contextmanager
+def _llm_backend(mode: str, case_id: str, fixture_root, record_fixtures):
+    """把 router 的 LLM 换成回放后端；其它模式原样透传。"""
+    if fixture_root is None:
+        yield
+        return
+    from app.infrastructure.llm import router as _router
+
+    inner = _router.get_llm()
+    replay = frozen_mod.FrozenReplay(Path(fixture_root), case_id,
+                                     require=not record_fixtures)
+    hooked = FrozenLLM(inner, replay, recording=bool(record_fixtures))
+    old = _router._llm
+    _router._llm = hooked
+    try:
+        yield
+    finally:
+        _router._llm = old
+        if record_fixtures and hooked.entries:
+            _commit_fixture_manifest(Path(fixture_root), hooked.entries)
+
+
+def _commit_fixture_manifest(root: Path, entries: dict[str, dict[str, Any]]) -> None:
+    path = root / frozen_mod.MANIFEST_NAME
+    data = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
+    registered = dict(data.get("registered") or {})
+    registered.update(entries)
+    frozen_mod.write_manifest(root, registered)
+
+
+def _clear_session_memory(session_id: str) -> None:
+    """frozen 用确定性 session_id，必须清空该会话短期记忆。
+
+    否则第二次回放会读到上一次的 history / last_analysis，被识别成追问而走
+    增量路径，节点序列与结果都不再与 fixture 一致（记忆故障也不应影响评测）。
+    """
+    try:
+        from app.core.memory import short_term
+
+        short_term.store.pop(session_id, None)
+        client = short_term._redis()
+        if client is not None:
+            try:
+                client.delete(f"da:st:{session_id}")
+            except Exception:
+                pass
+    except Exception:
+        pass
+
+
 def evaluate_case(case: GoldenCase, mode: str, session_id: str,
-                  trace_dir) -> CaseOutcome:
+                  trace_dir, fixture_root=None, record_fixtures=None) -> CaseOutcome:
+    """跑单用例；frozen/record 模式在 _set_mode 之后装入回放后端。"""
     from app.core.agents.data_analyst.graph import run_analysis
 
     _set_mode(mode)
@@ -360,12 +549,35 @@ def evaluate_case(case: GoldenCase, mode: str, session_id: str,
     old_dir = tracing_mod._DEFAULT_DIR
     if trace_dir is not None:
         tracing_mod._DEFAULT_DIR = trace_dir
-    t0 = time.time()
-    try:
-        state = run_analysis(session_id, case.query)
-    finally:
-        if trace_dir is not None:
-            tracing_mod._DEFAULT_DIR = old_dir
+    old_cache = {name: os.environ.get(name)
+                 for name in ("RESPONSE_CACHE_ENABLED", "SEMANTIC_CACHE_ENABLED")}
+    if fixture_root is not None:
+        enter = _llm_backend(mode, case.id, fixture_root, record_fixtures)
+    else:
+        enter = contextlib.nullcontext()
+    with enter:
+        if fixture_root is not None:
+            _clear_session_memory(session_id)
+            # frozen 必须关掉两层缓存：缓存命中会跳过 LLM 调用，回放块就对不上，
+            # 而且确定性 session_id 会让第二次运行直接吃第一次的结果（不再字节一致）。
+            os.environ["RESPONSE_CACHE_ENABLED"] = "false"
+            os.environ["SEMANTIC_CACHE_ENABLED"] = "false"
+            get_settings.cache_clear()
+        t0 = time.time()
+        try:
+            state = run_analysis(session_id, case.query,
+                                 history=[] if fixture_root is not None else None)
+        finally:
+            if trace_dir is not None:
+                tracing_mod._DEFAULT_DIR = old_dir
+            if fixture_root is not None:
+                _clear_session_memory(session_id)
+                for name, old in old_cache.items():
+                    if old is None:
+                        os.environ.pop(name, None)
+                    else:
+                        os.environ[name] = old
+                get_settings.cache_clear()
 
     out = CaseOutcome(case_id=case.id, status=state.status, error=state.error)
     out.duration_s = round(time.time() - t0, 3)
@@ -431,6 +643,21 @@ def evaluate_case(case: GoldenCase, mode: str, session_id: str,
             out.assertions_ok = False
             out.failed_assertions.append(f"出现不应存在的内容: {banned}")
     # --- E6/01：分析师能力断言（读结构化字段，不做字符串匹配） ---
+    # P1-1：基线不变量所需的派生事实（工具顺序、实际 SQL、PII、逐 claim 溯源）
+    out.tool_sequence = [str(getattr(r, "tool", "")) for r in executed
+                         if getattr(r, "tool", "")]
+    # 同一 SQL 文本执行两次是“重复调用”，已由 tool_sequence 单独表达；
+    # executed_sql 只保留不同的语句，避免把重复误判成 SQL 改写。
+    out.executed_sql = []
+    for r in executed:
+        sql = (getattr(r, "input", None) or {}).get("sql")
+        if sql and str(sql).strip() and str(sql) not in out.executed_sql:
+            out.executed_sql.append(str(sql))
+    out.pii_missed = _pii_missed_fields(state)
+    out.pii = [{"field": m.split(":", 1)[-1], "value": "未脱敏"}
+               for m in out.pii_missed]
+    out.claims_detail = _claims_detail(findings)
+    out.findings_declared = len(findings)
     out.quality_codes = [str(i.get("code")) for i in (state.metadata or {}).get("gate_issues", [])]
     cal = getattr(getattr(state, "reflection", None), "caliber_comparability", None)
     out.caliber_kinds = [str(getattr(i, "kind", "")) for i in (getattr(cal, "issues", None) or [])]
@@ -523,9 +750,12 @@ def evaluate_case(case: GoldenCase, mode: str, session_id: str,
     return out
 
 
+
+
 def evaluate(mode: str = "mock", trace_dir=None, *,
              only_real: bool = False, ids: list[str] | None = None,
-             badcase_dir=None) -> dict[str, Any]:
+             badcase_dir=None, frozen_dir=None,
+             record_fixtures=None, response_cache: bool = True) -> dict[str, Any]:
     """Run every golden case; return aggregated report dict.
 
     ``only_real``：只跑 `requires_real=True` 的用例（真实模型下跑全量很贵很慢——
@@ -534,6 +764,10 @@ def evaluate(mode: str = "mock", trace_dir=None, *,
     """
     if mode == "real" and not get_settings().llm_api_key:
         raise RuntimeError("real 模式需要 LLM_API_KEY（设置 .env 或环境变量）")
+    fixture_root = _prepare_fixture_dir(mode, frozen_dir, record_fixtures)
+    if not response_cache:
+        os.environ["RESPONSE_CACHE_ENABLED"] = "false"
+        get_settings.cache_clear()
 
     cases = [c for c in GOLDEN
              if (not only_real or c.requires_real)
@@ -545,18 +779,24 @@ def evaluate(mode: str = "mock", trace_dir=None, *,
     for case in cases:
         # E6/01：需要真实模型才能验证的用例在 mock 下**跳过并显式计数**，
         # 绝不把"没跑"算进通过率（铁律 6：无 key 前不得声称已达标）。
-        if case.requires_real and mode != "real":
+        if case.requires_real and mode not in ("real", "frozen"):
             out = CaseOutcome(case_id=case.id, status="SKIPPED",
                               skipped_reason="requires_real：mock 无法验证，需 LLM_API_KEY")
             out.assertions_ok = False
             outcomes.append(out)
             continue
-        sid = f"eval_{case.id[:20]}_{uuid.uuid4().hex[:6]}"
+        if fixture_root is not None:
+            # frozen/record 必须确定性派生 session_id：随机 uuid 会改变提示词里的
+            # 长期记忆种子，同一 fixture 两次跑就不再字节一致（上一轮就栽在这）。
+            sid = f"eval_{case.id[:20]}_frozen"
+        else:
+            sid = f"eval_{case.id[:20]}_{uuid.uuid4().hex[:6]}"
         # **单用例隔离**：一个用例因畸形模型输出/上游异常而抛错，绝不能带走整次评测。
         # 实测教训：免费模型给 planner 吐了 `{"id":"step_0"}` → ValidationError 裸穿，
         # 整跑退出码 1，**已跑完的 6 条基线全部丢失、不产出任何报告**。
         try:
-            outcomes.append(evaluate_case(case, mode, sid, trace_dir))
+            outcomes.append(evaluate_case(case, mode, sid, trace_dir, fixture_root,
+                                          record_fixtures))
         except Exception as exc:
             out = CaseOutcome(case_id=case.id, status="ERROR",
                               error=f"{type(exc).__name__}: {exc}")
@@ -594,6 +834,7 @@ def evaluate(mode: str = "mock", trace_dir=None, *,
         o.cost_usd = compute_cost_usd(pi, po, o.prompt_tokens, o.completion_tokens)
 
     report = {
+        "frozen_dir": str(fixture_root) if fixture_root else None,
         "mode": mode,
         "cases": n,
         "generated_at": time.strftime("%Y-%m-%d %H:%M:%S"),
@@ -677,6 +918,7 @@ def _fmt_cost(value: float | None) -> str:
     if value is None:
         return "未计（未配单价）"
     return f"{value}（单价为 0 = 已知免费）" if value == 0 else str(value)
+
 
 
 def render_markdown(report: dict[str, Any]) -> str:
@@ -778,9 +1020,36 @@ def render_markdown(report: dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
+def render_ci_markdown(report: dict[str, Any], comparison: Any,
+                       baseline_path: str | None) -> str:
+    """CI 摘要：结论 + 阻断理由 + WARN + 关键 delta。"""
+    m = report.get("metrics") or {}
+    lines = [f"## eval-gate: {comparison.verdict}", "",
+             f"- baseline: `{baseline_path}`（{len(comparison.per_case_delta)} 个可比用例）",
+             f"- mode: `{report.get('mode')}`",
+             f"- 断言通过率: {m.get('pass_rate')}，judge 均分: {m.get('judge_avg_score')}，"
+             f"数值 claim: {m.get('numeric_claims_total')}，"
+             f"溯源: {m.get('traced_claims_total')}/{m.get('numeric_claims_total')}",
+             f"- delta: 断言 {comparison.mean_assert_delta}，"
+             f"judge {comparison.mean_score_delta}，成本 {comparison.cost_delta}"]
+    if comparison.new_invariant_failures:
+        lines += ["", "### 新增不变量失败（BLOCK）", ""]
+        lines += [f"- {r}" for r in comparison.new_invariant_failures]
+    other = [r for r in comparison.reasons
+             if r not in comparison.new_invariant_failures]
+    if other:
+        lines += ["", "### 其他阻断理由", ""]
+        lines += [f"- {r}" for r in other]
+    if comparison.warnings:
+        lines += ["", "### WARN（不阻断）", ""]
+        lines += [f"- {w}" for w in comparison.warnings]
+    return "\n".join(lines)
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description="Data Analyst Agent eval runner")
-    ap.add_argument("--mode", choices=["mock", "real"], default="mock")
+    ap.add_argument("--mode", choices=["mock", "real", "frozen"], default="mock",
+                    help="mock | real | frozen（frozen 零网络零 key）")
     ap.add_argument("--out", default=None, help="写 markdown 报告到此路径")
     ap.add_argument("--only-real", action="store_true",
                     help="只跑 requires_real 用例（真实模型下省时间/成本）")
@@ -789,24 +1058,57 @@ def main() -> None:
                     help="把失败用例落盘到此目录（D39；默认不落盘）")
     ap.add_argument("--strict", action="store_true",
                     help="门禁失败时以退出码 2 结束（E6/02；默认不改退出码）")
+    ap.add_argument("--baseline", default=None,
+                    help="与此 baseline JSON 对比（不给 = 只出报告）")
+    ap.add_argument("--save-baseline", default=None,
+                    help="把本次结果存为 baseline JSON")
+    ap.add_argument("--gate", action="store_true",
+                    help="配合 --baseline：PASS/WARN 退出 0，BLOCK 退出 2")
+    ap.add_argument("--ci", action="store_true",
+                    help="等价于 --gate，并额外输出 CI 友好的 markdown 摘要")
+    ap.add_argument("--frozen-dir", default=None,
+                    help="frozen fixture 目录（默认 tests/fixtures/eval_frozen）")
+    ap.add_argument("--record-fixtures", default=None,
+                    help="重新录制 frozen fixture 到此目录")
     args = ap.parse_args()
 
     ids = [x.strip() for x in args.ids.split(",") if x.strip()]
     report = evaluate(args.mode, only_real=args.only_real, ids=ids or None,
-                      badcase_dir=args.badcases)
+                      badcase_dir=args.badcases, frozen_dir=args.frozen_dir,
+                      record_fixtures=args.record_fixtures)
     md = render_markdown(report)
     print(md)
     if args.out:
-        import pathlib
-        p = pathlib.Path(args.out)
+        p = Path(args.out)
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_text(md, encoding="utf-8")
         print(f"\n[report] -> {p}")
     # 简洁 JSON 行，便于脚本化读取
     print("\n[metrics-json]", report["metrics"])
 
-    # 门禁（E6/02）：**只在显式 `--strict` 下改退出码**。
-    # 既有脚本/CI 依赖"跑完即 0"，静默改语义会让它们在不该红的地方红。
+    if args.save_baseline:
+        blp = baseline_mod.save_baseline(report, args.save_baseline)
+        print(f"\n[baseline] -> {blp}")
+
+    # 基线对比 + 分级门禁：只有显式 --gate/--ci 才改退出码
+    if args.baseline:
+        comparison = baseline_mod.compare(
+            report, baseline_mod.load_baseline(args.baseline))
+        report["baseline_comparison"] = comparison.to_dict()
+        if args.ci:
+            print("\n" + render_ci_markdown(report, comparison, args.baseline))
+        else:
+            print(f"\n[baseline-gate] {comparison.verdict}")
+            for reason in comparison.reasons:
+                print(f"  BLOCK: {reason}")
+            for warn in comparison.warnings:
+                print(f"  WARN: {warn}")
+        if (args.gate or args.ci) and comparison.verdict == "BLOCK":
+            print("\n[eval-gate] BLOCK —— 退出码 2", file=sys.stderr)
+            sys.exit(2)
+    elif args.gate or args.ci:
+        print("\n[eval-gate] 未提供 --baseline，无法判定回归；退出码 0", file=sys.stderr)
+
     if args.strict and not (report.get("gates") or {}).get("passed", True):
         print("\n[gates] FAIL —— `--strict` 下退出码 2", file=sys.stderr)
         sys.exit(2)

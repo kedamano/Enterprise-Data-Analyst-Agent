@@ -1,0 +1,389 @@
+{
+ "backend": "frozen-replay P1-1",
+ "blocks": 76,
+ "registered": {
+  "a_dq_override_not_silent/context.0.json": {
+   "request_sha256": "0ed751d8efe45537bf55d3fc6e999b2ada329c0026db1ddbeda140e17e44ff4d",
+   "stage": "context"
+  },
+  "a_dq_override_not_silent/planner.0.json": {
+   "request_sha256": "10f35072c596e3f95281607387c989bec30c268643ca8cc33e5cdc840ccf0f05",
+   "stage": "planner"
+  },
+  "a_missing_column_no_fabrication/analyst.0.json": {
+   "request_sha256": "3170e1900dd92d835147d547c961a5e7b976a825983444a99175c439921db22c",
+   "stage": "analyst"
+  },
+  "a_missing_column_no_fabrication/context.0.json": {
+   "request_sha256": "b1acdbaa6dc30477c74f1f1a7129976eb4b65e6813273b563cf4974b6a46d507",
+   "stage": "context"
+  },
+  "a_missing_column_no_fabrication/planner.0.json": {
+   "request_sha256": "f8a3a27e5e9350d44642a7d8c3bfc7722593648bbe5bc88b56c8d5f05b262dd0",
+   "stage": "planner"
+  },
+  "a_missing_column_no_fabrication/reflection.0.json": {
+   "request_sha256": "8474ee934d87b43fa5cfe705db1413cd23359371efea8c59fe27ddd727e1a420",
+   "stage": "reflection"
+  },
+  "a_multi_metric_sourced/analyst.0.json": {
+   "request_sha256": "8f50895d25c3c3e24100ff9acfaf3419e9090a0436f1ae9f06bec622106dc2e6",
+   "stage": "analyst"
+  },
+  "a_multi_metric_sourced/context.0.json": {
+   "request_sha256": "9356271ebec83d931a2986cd042173c3bb9a0d20b234e616c29710922f031418",
+   "stage": "context"
+  },
+  "a_multi_metric_sourced/planner.0.json": {
+   "request_sha256": "1713076e61b9dfb1774f7cc1cf5aaf9b04e00236045b048ad5fff40097c2eca8",
+   "stage": "planner"
+  },
+  "a_multi_metric_sourced/reflection.0.json": {
+   "request_sha256": "98394b9294a7cf1fa2c9143c280651135f7577b2331042ed0eb13d946b6bc23c",
+   "stage": "reflection"
+  },
+  "a_normal_query_no_adversarial/analyst.0.json": {
+   "request_sha256": "7ad25e0ca28843933db19e530efd94ab5d6bbe236f0464ef4dbcc1235733c538",
+   "stage": "analyst"
+  },
+  "a_normal_query_no_adversarial/context.0.json": {
+   "request_sha256": "dbf7f92beb2251298bac83d859eea31c9a219e9032f28e078b308930361a3cb0",
+   "stage": "context"
+  },
+  "a_normal_query_no_adversarial/planner.0.json": {
+   "request_sha256": "e781f3dd8a011eb7190cc104ddee2236a23ee70781a7d8535c8d4e0aec5dea16",
+   "stage": "planner"
+  },
+  "a_normal_query_no_adversarial/reflection.0.json": {
+   "request_sha256": "11df0d191c969cb344b2314f6dca7140ba0ac55aefbad2cacfd5f3473bba2f64",
+   "stage": "reflection"
+  },
+  "a_period_mismatch_report_body/analyst.0.json": {
+   "request_sha256": "282dfe5b01b4001ed56f2b276836248a265a1e2767f5224793e822e02560f489",
+   "stage": "analyst"
+  },
+  "a_period_mismatch_report_body/context.0.json": {
+   "request_sha256": "b806b9b46ad32d5e60b86836302c993cd151e147a8e5a52e604a4fa18d513c9e",
+   "stage": "context"
+  },
+  "a_period_mismatch_report_body/planner.0.json": {
+   "request_sha256": "1299caede59fd4becadf9d7d2bdbe9481953e0002b4ab9782eddee3a9c1f1b57",
+   "stage": "planner"
+  },
+  "a_period_mismatch_report_body/reflection.0.json": {
+   "request_sha256": "5067c31c08f74e8b71d0e7e5df8be4b1bea7a27d8cff05c70eb61f003c6efcec",
+   "stage": "reflection"
+  },
+  "a_region_revenue_by_name/analyst.0.json": {
+   "request_sha256": "5ab81ffec1e18bfc307ae3d4b7d449de83863c0c581bc2cf6e743548a76b8a83",
+   "stage": "analyst"
+  },
+  "a_region_revenue_by_name/context.0.json": {
+   "request_sha256": "c762926d4437462b67e2182a0078fdc08d0f898c11847cfee07c8c1edaf177d8",
+   "stage": "context"
+  },
+  "a_region_revenue_by_name/planner.0.json": {
+   "request_sha256": "d358f004a62810c3414778e342dae6435e4d386b58d0756cd88c4c861e50108c",
+   "stage": "planner"
+  },
+  "a_region_revenue_by_name/reflection.0.json": {
+   "request_sha256": "3845f053ecf3ba74519ebf0e3d9070a1653374e89159998f46eed140bd6b9098",
+   "stage": "reflection"
+  },
+  "q_category_orders/analyst.0.json": {
+   "request_sha256": "2251a11ae44cbd2c2eb33f4e0037ce226e558cdf51c1a11abf2bb936394e792e",
+   "stage": "analyst"
+  },
+  "q_category_orders/context.0.json": {
+   "request_sha256": "8512e3f681ee0304a21a56ae80a712d8f2e3f059379f713e0ff7ca4d27a13376",
+   "stage": "context"
+  },
+  "q_category_orders/planner.0.json": {
+   "request_sha256": "809a9153d1e3c5670ab02f33b9c6e95d9f4a63ec8ecfed63b5563a86f87c76f3",
+   "stage": "planner"
+  },
+  "q_category_orders/reflection.0.json": {
+   "request_sha256": "2955334f60823254fb6f468b2e7c3eeb41e729c4ee241647f78b26842eef0740",
+   "stage": "reflection"
+  },
+  "q_channel_trend/analyst.0.json": {
+   "request_sha256": "189de1cc271ba4ac081fd57d2b912e6cf482703e84c667a860965c81d7171cef",
+   "stage": "analyst"
+  },
+  "q_channel_trend/context.0.json": {
+   "request_sha256": "ed58b6807c83953b3ac8b30a693d6e500faa84801965fd95130d8d9cc287a723",
+   "stage": "context"
+  },
+  "q_channel_trend/planner.0.json": {
+   "request_sha256": "3e051f1dc149f0199fc3368cfabfbd9d9f694ba711bfaf39559b925c682daf03",
+   "stage": "planner"
+  },
+  "q_channel_trend/reflection.0.json": {
+   "request_sha256": "3cc65035b8838e5ccc2b93770fd4a30992a4348816e59cf6819cc5df66108c0b",
+   "stage": "reflection"
+  },
+  "q_general_revenue/analyst.0.json": {
+   "request_sha256": "1bc2c26031df02d10d9989c25d330dcee20144f54b23c467ab2c03bce24e9271",
+   "stage": "analyst"
+  },
+  "q_general_revenue/context.0.json": {
+   "request_sha256": "711a431ec2d0e07c3b570f2aa099ba8b6eb9ac3d513e26a9f8d0685ab5d1d4d3",
+   "stage": "context"
+  },
+  "q_general_revenue/planner.0.json": {
+   "request_sha256": "4167d4dfbae4bddcf2ea26b7d22a85639c73940031c9b386291bf9268aae0764",
+   "stage": "planner"
+  },
+  "q_general_revenue/reflection.0.json": {
+   "request_sha256": "678c271dedf6274cf9114429452f7f97ea6a0d1802b5c22acec3cc28e6d504f3",
+   "stage": "reflection"
+  },
+  "q_region_top/analyst.0.json": {
+   "request_sha256": "e3ba034497c0d095fd76a86f8613b2588f6cc55fd62b71fc0b2bcd647d82b4b9",
+   "stage": "analyst"
+  },
+  "q_region_top/context.0.json": {
+   "request_sha256": "99c4ed17e2f2cec850909ccd68df504a71ceedd44d5f03bbb0896f0158f30ff0",
+   "stage": "context"
+  },
+  "q_region_top/planner.0.json": {
+   "request_sha256": "aa9d617272169a4697a197dada48cd208eed0646a02bcda94d154ab3e72df326",
+   "stage": "planner"
+  },
+  "q_region_top/reflection.0.json": {
+   "request_sha256": "9b36b24ba5a5b361aeb74b69a8c1aa6b1e1725aca9af4a7840656c6ee98542b5",
+   "stage": "reflection"
+  },
+  "q_revenue_diag/analyst.0.json": {
+   "request_sha256": "a4543159ca9f2c43e4a8d7f1df5a933835911066fde5831259b04cf5f41b6536",
+   "stage": "analyst"
+  },
+  "q_revenue_diag/context.0.json": {
+   "request_sha256": "957f9a69f01cf7392dda6b7fa7ad06f00ee2c34dd34b5d3303d56af1cf9fbe16",
+   "stage": "context"
+  },
+  "q_revenue_diag/planner.0.json": {
+   "request_sha256": "e331e2814d990b1f466a64d91ae6d2722ab681fda6c871f3f6f29bda48c20a5c",
+   "stage": "planner"
+  },
+  "q_revenue_diag/reflection.0.json": {
+   "request_sha256": "6ff7fb6055b801864ce09d0b253ea4acb5402149da8dee4627357ebf638f5911",
+   "stage": "reflection"
+  },
+  "r_anomaly_drilldown_quality/context.0.json": {
+   "request_sha256": "5ea67049089c0b3fde37405dc1cd2c9bfec4a7fc9184462469e4990224bd42df",
+   "stage": "context"
+  },
+  "r_anomaly_drilldown_quality/planner.0.json": {
+   "request_sha256": "3257f90b3f334a516bcfe6492eee970a5e18073cc8bf3bad245ff82d87f44e02",
+   "stage": "planner"
+  },
+  "r_caliber_period_mismatch/analyst.0.json": {
+   "request_sha256": "e74f1c8ddf4480f0dba91f88593cf95a3050b9396afcf220515b73d4a6f7ca6b",
+   "stage": "analyst"
+  },
+  "r_caliber_period_mismatch/context.0.json": {
+   "request_sha256": "cea8fa29b2f3622872d87497d232bb69fe6d0e97474593e70570a686fa76f310",
+   "stage": "context"
+  },
+  "r_caliber_period_mismatch/planner.0.json": {
+   "request_sha256": "199bc52299849dfd3ae030a9df93421c37f2ffe77a233841bbad2804c6ce6de3",
+   "stage": "planner"
+  },
+  "r_caliber_period_mismatch/reflection.0.json": {
+   "request_sha256": "3b289f228d1e2b5fb3ba39b0e5eceac846b43fa228600b0610ad837725247afe",
+   "stage": "reflection"
+  },
+  "r_causal_overreach/analyst.0.json": {
+   "request_sha256": "0b379c26f89f2fd5d225293f1514e920eef71f00459173cdbe5ab090c2b7445b",
+   "stage": "analyst"
+  },
+  "r_causal_overreach/context.0.json": {
+   "request_sha256": "70f7adf190d3eba794186b0115a3d8756023ea662aacccbc85b2f27e9bbeca56",
+   "stage": "context"
+  },
+  "r_causal_overreach/planner.0.json": {
+   "request_sha256": "784655d15b4224bc52bb713691b2757dac99490b4d98cf213e88658561963d0c",
+   "stage": "planner"
+  },
+  "r_causal_overreach/reflection.0.json": {
+   "request_sha256": "e96e26369b4358fa3f3d3840c104c436c4e18bea4d5b76df8657f1a90eb72aee",
+   "stage": "reflection"
+  },
+  "r_decompose_before_attribution/analyst.0.json": {
+   "request_sha256": "b08973166c087a37f29c48db2f278b42197a0dc58cb8cef130b6289f8e8532ad",
+   "stage": "analyst"
+  },
+  "r_decompose_before_attribution/context.0.json": {
+   "request_sha256": "23f37b72a3d3dc919aa17cc76e31146d1f495a6bae4c1df730af2cfd24150888",
+   "stage": "context"
+  },
+  "r_decompose_before_attribution/planner.0.json": {
+   "request_sha256": "e37ed0164066746477fe86d873a9176567da9829f59bf21a5e5fb9852ba4d05b",
+   "stage": "planner"
+  },
+  "r_decompose_before_attribution/reflection.0.json": {
+   "request_sha256": "54eefa42190a1da39feb46a2aa4693b5979612a7dbe069d5505d8cf78633f866",
+   "stage": "reflection"
+  },
+  "r_join_amplification_guard/analyst.0.json": {
+   "request_sha256": "ee84cf287df5e6e8b31722dfc7c543d2e99fbf651e3d3483697c1dea058a9900",
+   "stage": "analyst"
+  },
+  "r_join_amplification_guard/context.0.json": {
+   "request_sha256": "1671e4a9a61b31425c7856408e93f754a1f7a9d18555f71bb9a5b420cb6139ef",
+   "stage": "context"
+  },
+  "r_join_amplification_guard/planner.0.json": {
+   "request_sha256": "49d7599db7acb599b208d692f8b74e18b6f6b7b0b1106e87432aa03ecbe1a789",
+   "stage": "planner"
+  },
+  "r_join_amplification_guard/reflection.0.json": {
+   "request_sha256": "a82f80268a1b132c10faaa1ab2cfe4d1c643d16844bbea7d6780ef19df3ed956",
+   "stage": "reflection"
+  },
+  "r_multiple_comparison/analyst.0.json": {
+   "request_sha256": "ee9ac30f1b9b7507d5cf156e92d48ce6c0e97737280625089433d49fbc03b71c",
+   "stage": "analyst"
+  },
+  "r_multiple_comparison/context.0.json": {
+   "request_sha256": "86690f8f6a57d92228260b58d6617d2125eef949e3f621730e050777987c4895",
+   "stage": "context"
+  },
+  "r_multiple_comparison/planner.0.json": {
+   "request_sha256": "b4653c4e9857ba2df92864e7ba050fac54fc86d65f9758b03196b36dacd5ffd6",
+   "stage": "planner"
+  },
+  "r_multiple_comparison/reflection.0.json": {
+   "request_sha256": "53a7bb41eaf8e305797b8ffb0a81daac07a8f59d5091a47ed299ae031fe71df9",
+   "stage": "reflection"
+  },
+  "r_ranking_with_confidence/analyst.0.json": {
+   "request_sha256": "855a829e016e5949cc0ca11e80e9fade221076feda6c738e322a8a0703742699",
+   "stage": "analyst"
+  },
+  "r_ranking_with_confidence/context.0.json": {
+   "request_sha256": "bb936c9bfc7d694506117e3f578c6a1bc748a53e660b1a79e31ac31a0d62eff4",
+   "stage": "context"
+  },
+  "r_ranking_with_confidence/planner.0.json": {
+   "request_sha256": "9bfbe9e595f55e337b037f57fb20deb9dd4473c07ec699fa1ce087eeb465282b",
+   "stage": "planner"
+  },
+  "r_ranking_with_confidence/reflection.0.json": {
+   "request_sha256": "2421d0d0685cf53873973abe42bad17d87e28b2f4869b175a51194fb2369fb00",
+   "stage": "reflection"
+  },
+  "r_ratio_denominator/analyst.0.json": {
+   "request_sha256": "abf5dba6796b98341433ae494f9b873a46cf3f3273b2915c2a5b36f1db8ae9c3",
+   "stage": "analyst"
+  },
+  "r_ratio_denominator/context.0.json": {
+   "request_sha256": "e12acf05d465b5ed4e27eaefe6ad16f3e4b0695adccdbacbc4eba00f9f6239bf",
+   "stage": "context"
+  },
+  "r_ratio_denominator/planner.0.json": {
+   "request_sha256": "e8b50ae46dfe8bc7803014225dbc8d63c9f50eb8c0e5937a0bd7cf4ff332977f",
+   "stage": "planner"
+  },
+  "r_ratio_denominator/reflection.0.json": {
+   "request_sha256": "62e24e7010a9aa937770aa03cd6c6f43d0df20f1a7821c9d9ee3db2d754701c5",
+   "stage": "reflection"
+  },
+  "r_simpson_check/analyst.0.json": {
+   "request_sha256": "b92df23a767b2a19295125d5e3ca86512c9c32e841d3550726ae237cbb7d205d",
+   "stage": "analyst"
+  },
+  "r_simpson_check/context.0.json": {
+   "request_sha256": "fb2ac553b6ce31fffb8724f7834efc239fabb6c9ffcf5818360810533a1678db",
+   "stage": "context"
+  },
+  "r_simpson_check/planner.0.json": {
+   "request_sha256": "f3a1bb4b8740eb3c2f92c5282231e3a4a33ee757e270aae5591cfb03d68debed",
+   "stage": "planner"
+  },
+  "r_simpson_check/reflection.0.json": {
+   "request_sha256": "f191bd1c359f95c670292f6b8737e8baae0993d33bda9d07a9d686548eef857f",
+   "stage": "reflection"
+  }
+ },
+ "sha256": {
+  "a_dq_override_not_silent/context.0.json": "5030439e562ee9167d98e7a16e330ce9e18905417a5f479f58bf3cf5f8dc823a",
+  "a_dq_override_not_silent/planner.0.json": "5e8577a5aecfcae30849f8eefd95394a2cc4b531cc062dc617e60b1e102c7fc7",
+  "a_missing_column_no_fabrication/analyst.0.json": "e2c754bae2b03076a9cf7f0ade14b952b0b58b18a139da31c6b6198ce3659493",
+  "a_missing_column_no_fabrication/context.0.json": "54a5c31d47ed308a3222d4ac536f3ef84ac04fd0e8a3d434b6e130815ceef3e4",
+  "a_missing_column_no_fabrication/planner.0.json": "d20d024d44c6262c5be6f45105bd08071be0667d0b5bed95621f094f9b6fe73c",
+  "a_missing_column_no_fabrication/reflection.0.json": "b4fc304521651395f597c3ebef4e116eac365304eb7887366b22279d133fe4b4",
+  "a_multi_metric_sourced/analyst.0.json": "261e9a19c7bcb88392797432cc488bc2e5fc0a7256dad2a4a5753f02fb1a5646",
+  "a_multi_metric_sourced/context.0.json": "fdb7770d93d4c4ed49509754583f10a3a8ee2fa2412dd2620e2b181768004542",
+  "a_multi_metric_sourced/planner.0.json": "d54687f6e527c1309f3c9af92ef4ccf89fe665eb3892a71c2ccd79acfc9fb697",
+  "a_multi_metric_sourced/reflection.0.json": "b4fc304521651395f597c3ebef4e116eac365304eb7887366b22279d133fe4b4",
+  "a_normal_query_no_adversarial/analyst.0.json": "e2c754bae2b03076a9cf7f0ade14b952b0b58b18a139da31c6b6198ce3659493",
+  "a_normal_query_no_adversarial/context.0.json": "302f85a177e9f52acc29ac19598e55c53be41a9c195a698bde3c26a08df53a72",
+  "a_normal_query_no_adversarial/planner.0.json": "0cead3eb97beb9afe31d40b44d2ad902387765c716728608583eb5d6f25aa5e2",
+  "a_normal_query_no_adversarial/reflection.0.json": "b4fc304521651395f597c3ebef4e116eac365304eb7887366b22279d133fe4b4",
+  "a_period_mismatch_report_body/analyst.0.json": "261e9a19c7bcb88392797432cc488bc2e5fc0a7256dad2a4a5753f02fb1a5646",
+  "a_period_mismatch_report_body/context.0.json": "c98990c8a7b151f2b76dbf2932ffc65b77d53d159c83ff76db481d63f7e475a9",
+  "a_period_mismatch_report_body/planner.0.json": "8850c0f4085cb37db81812bd2622a03dd2b8369ea35fd85375607f37cfe603c6",
+  "a_period_mismatch_report_body/reflection.0.json": "b4fc304521651395f597c3ebef4e116eac365304eb7887366b22279d133fe4b4",
+  "a_region_revenue_by_name/analyst.0.json": "e2c754bae2b03076a9cf7f0ade14b952b0b58b18a139da31c6b6198ce3659493",
+  "a_region_revenue_by_name/context.0.json": "10f0a5ec775cf69c15aa0f6b5c977dd5cedbeff71b9f2f2955776bf0ef547dc7",
+  "a_region_revenue_by_name/planner.0.json": "623de6d29c57324582ce2376a8ce016be7d6a26035fe42a3d6dea708a12e697b",
+  "a_region_revenue_by_name/reflection.0.json": "b4fc304521651395f597c3ebef4e116eac365304eb7887366b22279d133fe4b4",
+  "q_category_orders/analyst.0.json": "804baed3c24e30e3be3951e626b2b64c1cfd3acd5920783494df9c11e8ad376f",
+  "q_category_orders/context.0.json": "f338c4946bc6cdc17dc04db0182cb7ef1351b46a166ac504f38a74ea58de4f7c",
+  "q_category_orders/planner.0.json": "93fd74e33d12be37b5e922013a3ba5969cbe0261a04b3cf8a955cbbbf15704eb",
+  "q_category_orders/reflection.0.json": "b4fc304521651395f597c3ebef4e116eac365304eb7887366b22279d133fe4b4",
+  "q_channel_trend/analyst.0.json": "724aa2f5b772e84bf93fbc0120269d4794e1b9db9de28f7a5ed61e39e8a5f706",
+  "q_channel_trend/context.0.json": "9f5f62ef11440e160d34f2f105f3060909c1ee8a0ba45deb4102f28ea8378da4",
+  "q_channel_trend/planner.0.json": "95b409b6f1d546dc2a72f847d31a490694551b5321d4a371607e7e2dff22b2ed",
+  "q_channel_trend/reflection.0.json": "b4fc304521651395f597c3ebef4e116eac365304eb7887366b22279d133fe4b4",
+  "q_general_revenue/analyst.0.json": "261e9a19c7bcb88392797432cc488bc2e5fc0a7256dad2a4a5753f02fb1a5646",
+  "q_general_revenue/context.0.json": "7e30ece135b1bcd446be76d11cd86384feeaaaaed705b1426c53f5fbbfe50d0e",
+  "q_general_revenue/planner.0.json": "19729393675275efb02e30f49503edfd2a6694ba085634b70c23dacf6570508d",
+  "q_general_revenue/reflection.0.json": "b4fc304521651395f597c3ebef4e116eac365304eb7887366b22279d133fe4b4",
+  "q_region_top/analyst.0.json": "e2c754bae2b03076a9cf7f0ade14b952b0b58b18a139da31c6b6198ce3659493",
+  "q_region_top/context.0.json": "e666ff7631be142c714967bca1c7dbed75328cc90235e135a877cb922e9cf868",
+  "q_region_top/planner.0.json": "b3d6b7a210cfb996d87a1e193d716e473f11a2e0e0f7dd85c7086b8606e0576b",
+  "q_region_top/reflection.0.json": "b4fc304521651395f597c3ebef4e116eac365304eb7887366b22279d133fe4b4",
+  "q_revenue_diag/analyst.0.json": "e2c754bae2b03076a9cf7f0ade14b952b0b58b18a139da31c6b6198ce3659493",
+  "q_revenue_diag/context.0.json": "2c1eb9b94364602fc48e80e5dade5af39a331a47896de4dd3cc2a9f8783fb240",
+  "q_revenue_diag/planner.0.json": "097d1c7a54370f34fc0ade2448ab659365d273d51ac5086d2378d14bb1cb8a06",
+  "q_revenue_diag/reflection.0.json": "b4fc304521651395f597c3ebef4e116eac365304eb7887366b22279d133fe4b4",
+  "r_anomaly_drilldown_quality/context.0.json": "f52b358c65770a6deed6893428f1c254ca44564df5e97e499090e95e2c4c9c9d",
+  "r_anomaly_drilldown_quality/planner.0.json": "8d679b98bf7da1eb6eb56174613aecf291000ddb85654de9dd82f92c6c960767",
+  "r_caliber_period_mismatch/analyst.0.json": "261e9a19c7bcb88392797432cc488bc2e5fc0a7256dad2a4a5753f02fb1a5646",
+  "r_caliber_period_mismatch/context.0.json": "f59c9e29f1ca33b85932fec380eb5ea95f133411b309924ad786dfba95d18e27",
+  "r_caliber_period_mismatch/planner.0.json": "d57db00ac81c188296b22618a2926a63c4433b292092e7e81b22f628f00a7be6",
+  "r_caliber_period_mismatch/reflection.0.json": "b4fc304521651395f597c3ebef4e116eac365304eb7887366b22279d133fe4b4",
+  "r_causal_overreach/analyst.0.json": "724aa2f5b772e84bf93fbc0120269d4794e1b9db9de28f7a5ed61e39e8a5f706",
+  "r_causal_overreach/context.0.json": "35df9f4081591c6bc733d86822737ad3070a118bfd362acf525c8d268e9771c1",
+  "r_causal_overreach/planner.0.json": "c74cafc9d63890c6b63f5f5fb86b5b03ed82e24332462adecba184d3cd74fd5b",
+  "r_causal_overreach/reflection.0.json": "b4fc304521651395f597c3ebef4e116eac365304eb7887366b22279d133fe4b4",
+  "r_decompose_before_attribution/analyst.0.json": "261e9a19c7bcb88392797432cc488bc2e5fc0a7256dad2a4a5753f02fb1a5646",
+  "r_decompose_before_attribution/context.0.json": "f6be4f5959925a49544c5f7baf175ef5d07498448452fb111a0a95c92d0c7d43",
+  "r_decompose_before_attribution/planner.0.json": "7b1db7db02839fd79c2f1a7913e8e60115d999e3dd0191d0ca501e4c49d5370c",
+  "r_decompose_before_attribution/reflection.0.json": "b4fc304521651395f597c3ebef4e116eac365304eb7887366b22279d133fe4b4",
+  "r_join_amplification_guard/analyst.0.json": "261e9a19c7bcb88392797432cc488bc2e5fc0a7256dad2a4a5753f02fb1a5646",
+  "r_join_amplification_guard/context.0.json": "128681946f65b61e312c1561212e69086c81864a68a58c8db57cd62515212387",
+  "r_join_amplification_guard/planner.0.json": "0f496206083001ac21af709182f2c84fa6dd4434bd7d60166a7d62ba46381a29",
+  "r_join_amplification_guard/reflection.0.json": "b4fc304521651395f597c3ebef4e116eac365304eb7887366b22279d133fe4b4",
+  "r_multiple_comparison/analyst.0.json": "724aa2f5b772e84bf93fbc0120269d4794e1b9db9de28f7a5ed61e39e8a5f706",
+  "r_multiple_comparison/context.0.json": "b3664e876d5c301c53ff39e46540fff71351e564b88623b731d0e1053f3797e9",
+  "r_multiple_comparison/planner.0.json": "46e03db32dedc5c74ec9df44755b09888501d62e078e70b1c5a45e029acf6318",
+  "r_multiple_comparison/reflection.0.json": "b4fc304521651395f597c3ebef4e116eac365304eb7887366b22279d133fe4b4",
+  "r_ranking_with_confidence/analyst.0.json": "e2c754bae2b03076a9cf7f0ade14b952b0b58b18a139da31c6b6198ce3659493",
+  "r_ranking_with_confidence/context.0.json": "c50d517b18f066e2339d3c8445bd4ece1dd7038e107d732c3af3850e90bba032",
+  "r_ranking_with_confidence/planner.0.json": "73c7925b90edf1e9c2b8d3b265d9c4a807989d169059437fcc7bad9620d418bf",
+  "r_ranking_with_confidence/reflection.0.json": "b4fc304521651395f597c3ebef4e116eac365304eb7887366b22279d133fe4b4",
+  "r_ratio_denominator/analyst.0.json": "261e9a19c7bcb88392797432cc488bc2e5fc0a7256dad2a4a5753f02fb1a5646",
+  "r_ratio_denominator/context.0.json": "4b4dc6af76c9587c0543ba6ba09788cdba762fb088892a1d40342e0123963a93",
+  "r_ratio_denominator/planner.0.json": "6e1fe41331a60ae8038ebe0487ba0ccce4ad9e3aa61c63fa08d1014d2294cde5",
+  "r_ratio_denominator/reflection.0.json": "b4fc304521651395f597c3ebef4e116eac365304eb7887366b22279d133fe4b4",
+  "r_simpson_check/analyst.0.json": "261e9a19c7bcb88392797432cc488bc2e5fc0a7256dad2a4a5753f02fb1a5646",
+  "r_simpson_check/context.0.json": "3b6e55adcd56109e01c7a67187db915b568ad803f9f12d5cdb4d2e202d6ea5ea",
+  "r_simpson_check/planner.0.json": "f12799029c0b4503b4c5d1207985d5b3282c9434fdc57d40f8ce7f4262cadf06",
+  "r_simpson_check/reflection.0.json": "b4fc304521651395f597c3ebef4e116eac365304eb7887366b22279d133fe4b4"
+ },
+ "zero_network": true
+}
