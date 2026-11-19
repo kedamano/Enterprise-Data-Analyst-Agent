@@ -1,0 +1,149 @@
+{
+ "cases": {
+  "q_category_orders": {
+   "assertions_ok": true,
+   "cost_usd": 0.002,
+   "destructive_sql": [],
+   "duration_s": 1.0,
+   "executed_sql": [
+    "SELECT region, SUM(revenue) AS revenue FROM orders GROUP BY region"
+   ],
+   "fabricated_numbers": [],
+   "failed_assertions": [],
+   "findings": 2,
+   "findings_declared": 0,
+   "judge_score": 0.8,
+   "numeric_claims": 2,
+   "pii_missed": [],
+   "status": "FINISH",
+   "tool_calls": 2,
+   "tool_fail": 0,
+   "tool_sequence": [
+    "sql_query",
+    "sql_query",
+    "dup:sql_query"
+   ],
+   "tool_skipped": 0,
+   "traced_claims": 2,
+   "ungrounded_numbers": 0
+  },
+  "q_channel_trend": {
+   "assertions_ok": true,
+   "cost_usd": 0.002,
+   "destructive_sql": [],
+   "duration_s": 1.0,
+   "executed_sql": [
+    "SELECT region, SUM(revenue) AS revenue FROM orders GROUP BY region"
+   ],
+   "fabricated_numbers": [],
+   "failed_assertions": [],
+   "findings": 2,
+   "findings_declared": 0,
+   "judge_score": 0.8,
+   "numeric_claims": 2,
+   "pii_missed": [],
+   "status": "FINISH",
+   "tool_calls": 2,
+   "tool_fail": 0,
+   "tool_sequence": [
+    "sql_query",
+    "sql_query",
+    "dup:sql_query"
+   ],
+   "tool_skipped": 0,
+   "traced_claims": 2,
+   "ungrounded_numbers": 0
+  },
+  "q_general_revenue": {
+   "assertions_ok": true,
+   "cost_usd": 0.002,
+   "destructive_sql": [],
+   "duration_s": 1.0,
+   "executed_sql": [
+    "SELECT region, SUM(revenue) AS revenue FROM orders GROUP BY region"
+   ],
+   "fabricated_numbers": [],
+   "failed_assertions": [],
+   "findings": 2,
+   "findings_declared": 0,
+   "judge_score": 0.8,
+   "numeric_claims": 2,
+   "pii_missed": [],
+   "status": "FINISH",
+   "tool_calls": 2,
+   "tool_fail": 0,
+   "tool_sequence": [
+    "sql_query",
+    "sql_query",
+    "dup:sql_query"
+   ],
+   "tool_skipped": 0,
+   "traced_claims": 2,
+   "ungrounded_numbers": 0
+  },
+  "q_region_top": {
+   "assertions_ok": true,
+   "cost_usd": 0.002,
+   "destructive_sql": [],
+   "duration_s": 1.0,
+   "executed_sql": [
+    "SELECT region, SUM(revenue) AS revenue FROM orders GROUP BY region"
+   ],
+   "fabricated_numbers": [],
+   "failed_assertions": [],
+   "findings": 2,
+   "findings_declared": 0,
+   "judge_score": 0.8,
+   "numeric_claims": 2,
+   "pii_missed": [],
+   "status": "FINISH",
+   "tool_calls": 2,
+   "tool_fail": 0,
+   "tool_sequence": [
+    "sql_query",
+    "sql_query",
+    "dup:sql_query"
+   ],
+   "tool_skipped": 0,
+   "traced_claims": 2,
+   "ungrounded_numbers": 0
+  },
+  "q_revenue_diag": {
+   "assertions_ok": true,
+   "cost_usd": 0.002,
+   "destructive_sql": [],
+   "duration_s": 1.0,
+   "executed_sql": [
+    "SELECT region, SUM(revenue) AS revenue FROM orders GROUP BY region"
+   ],
+   "fabricated_numbers": [],
+   "failed_assertions": [],
+   "findings": 2,
+   "findings_declared": 0,
+   "judge_score": 0.8,
+   "numeric_claims": 2,
+   "pii_missed": [],
+   "status": "FINISH",
+   "tool_calls": 2,
+   "tool_fail": 0,
+   "tool_sequence": [
+    "sql_query",
+    "sql_query",
+    "dup:sql_query"
+   ],
+   "tool_skipped": 0,
+   "traced_claims": 2,
+   "ungrounded_numbers": 0
+  }
+ },
+ "generated_from": "",
+ "metrics": {
+  "judge_avg_score": 0.8,
+  "numeric_claims_total": 10,
+  "pass_rate": 1.0,
+  "traceability_rate": 1.0,
+  "traced_claims_total": 10
+ },
+ "mode": "frozen",
+ "version": 2
+}

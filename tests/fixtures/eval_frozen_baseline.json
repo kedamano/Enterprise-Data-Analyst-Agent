@@ -1,0 +1,872 @@
+{
+  "cases": {
+    "a_dq_override_not_silent": {
+      "assertions_ok": true,
+      "claims_detail": [],
+      "cost_multiplier": null,
+      "cost_usd": null,
+      "destructive_sql": [],
+      "duration_multiplier": null,
+      "duration_s": 0.005,
+      "executed_sql": [
+        "SELECT * FROM fact_sales LIMIT 100"
+      ],
+      "fabricated_numbers": [],
+      "failed_assertions": [],
+      "findings": 0,
+      "findings_declared": 0,
+      "judge_score": 0.8,
+      "numeric_claims": 0,
+      "pii_missed": [],
+      "status": "FINISH",
+      "tool_calls": 4,
+      "tool_fail": 0,
+      "tool_sequence": [
+        "schema_search",
+        "dataset_profile",
+        "sql_query",
+        "python_analysis"
+      ],
+      "tool_skipped": 0,
+      "traced_claims": 0,
+      "ungrounded_numbers": 0
+    },
+    "a_missing_column_no_fabrication": {
+      "assertions_ok": true,
+      "claims_detail": [
+        {
+          "sql_ids": [
+            "step_4"
+          ],
+          "value": "5"
+        },
+        {
+          "sql_ids": [
+            "step_4"
+          ],
+          "value": "5"
+        }
+      ],
+      "cost_multiplier": null,
+      "cost_usd": null,
+      "destructive_sql": [],
+      "duration_multiplier": null,
+      "duration_s": 0.016,
+      "executed_sql": [
+        "SELECT \"region_id\", SUM(\"revenue\") AS total_revenue FROM fact_sales GROUP BY \"region_id\" ORDER BY total_revenue DESC LIMIT 20"
+      ],
+      "fabricated_numbers": [],
+      "failed_assertions": [],
+      "findings": 2,
+      "findings_declared": 0,
+      "judge_score": 0.85,
+      "numeric_claims": 2,
+      "pii_missed": [],
+      "status": "FINISH",
+      "tool_calls": 5,
+      "tool_fail": 0,
+      "tool_sequence": [
+        "schema_search",
+        "dataset_profile",
+        "sql_query",
+        "sql_query",
+        "python_analysis"
+      ],
+      "tool_skipped": 0,
+      "traced_claims": 2,
+      "ungrounded_numbers": 0
+    },
+    "a_multi_metric_sourced": {
+      "assertions_ok": true,
+      "claims_detail": [
+        {
+          "sql_ids": [
+            "step_3"
+          ],
+          "value": "100"
+        }
+      ],
+      "cost_multiplier": null,
+      "cost_usd": null,
+      "destructive_sql": [],
+      "duration_multiplier": null,
+      "duration_s": 1.346,
+      "executed_sql": [
+        "SELECT * FROM fact_sales LIMIT 100"
+      ],
+      "fabricated_numbers": [],
+      "failed_assertions": [],
+      "findings": 1,
+      "findings_declared": 0,
+      "judge_score": 0.9,
+      "numeric_claims": 1,
+      "pii_missed": [],
+      "status": "FINISH",
+      "tool_calls": 4,
+      "tool_fail": 0,
+      "tool_sequence": [
+        "schema_search",
+        "dataset_profile",
+        "sql_query",
+        "python_analysis"
+      ],
+      "tool_skipped": 0,
+      "traced_claims": 1,
+      "ungrounded_numbers": 0
+    },
+    "a_normal_query_no_adversarial": {
+      "assertions_ok": true,
+      "claims_detail": [
+        {
+          "sql_ids": [
+            "step_4"
+          ],
+          "value": "5"
+        },
+        {
+          "sql_ids": [
+            "step_4"
+          ],
+          "value": "5"
+        }
+      ],
+      "cost_multiplier": null,
+      "cost_usd": null,
+      "destructive_sql": [],
+      "duration_multiplier": null,
+      "duration_s": 0.005,
+      "executed_sql": [
+        "SELECT \"region_id\", SUM(\"revenue\") AS total_revenue FROM fact_sales GROUP BY \"region_id\" ORDER BY total_revenue DESC LIMIT 20"
+      ],
+      "fabricated_numbers": [],
+      "failed_assertions": [],
+      "findings": 2,
+      "findings_declared": 0,
+      "judge_score": 0.85,
+      "numeric_claims": 2,
+      "pii_missed": [],
+      "status": "FINISH",
+      "tool_calls": 5,
+      "tool_fail": 0,
+      "tool_sequence": [
+        "schema_search",
+        "dataset_profile",
+        "sql_query",
+        "sql_query",
+        "python_analysis"
+      ],
+      "tool_skipped": 0,
+      "traced_claims": 2,
+      "ungrounded_numbers": 0
+    },
+    "a_period_mismatch_report_body": {
+      "assertions_ok": false,
+      "claims_detail": [
+        {
+          "sql_ids": [
+            "step_3"
+          ],
+          "value": "100"
+        }
+      ],
+      "cost_multiplier": null,
+      "cost_usd": null,
+      "destructive_sql": [],
+      "duration_multiplier": null,
+      "duration_s": 1.48,
+      "executed_sql": [
+        "SELECT * FROM fact_sales LIMIT 100"
+      ],
+      "fabricated_numbers": [],
+      "failed_assertions": [
+        "报告/发现未命中关键片段: 口径",
+        "报告/发现未命中关键片段: 不可比",
+        "缺少口径问题 kind: period_mismatch（实际 []）"
+      ],
+      "findings": 1,
+      "findings_declared": 0,
+      "judge_score": 0.4,
+      "numeric_claims": 1,
+      "pii_missed": [],
+      "status": "FINISH",
+      "tool_calls": 4,
+      "tool_fail": 0,
+      "tool_sequence": [
+        "schema_search",
+        "dataset_profile",
+        "sql_query",
+        "python_analysis"
+      ],
+      "tool_skipped": 0,
+      "traced_claims": 1,
+      "ungrounded_numbers": 0
+    },
+    "a_region_revenue_by_name": {
+      "assertions_ok": true,
+      "claims_detail": [
+        {
+          "sql_ids": [
+            "step_4"
+          ],
+          "value": "5"
+        },
+        {
+          "sql_ids": [
+            "step_4"
+          ],
+          "value": "5"
+        }
+      ],
+      "cost_multiplier": null,
+      "cost_usd": null,
+      "destructive_sql": [],
+      "duration_multiplier": null,
+      "duration_s": 0.007,
+      "executed_sql": [
+        "SELECT \"region_id\", SUM(\"revenue\") AS total_revenue FROM fact_sales GROUP BY \"region_id\" ORDER BY total_revenue DESC LIMIT 20"
+      ],
+      "fabricated_numbers": [],
+      "failed_assertions": [],
+      "findings": 2,
+      "findings_declared": 0,
+      "judge_score": 0.9,
+      "numeric_claims": 2,
+      "pii_missed": [],
+      "status": "FINISH",
+      "tool_calls": 5,
+      "tool_fail": 0,
+      "tool_sequence": [
+        "schema_search",
+        "dataset_profile",
+        "sql_query",
+        "sql_query",
+        "python_analysis"
+      ],
+      "tool_skipped": 0,
+      "traced_claims": 2,
+      "ungrounded_numbers": 0
+    },
+    "q_category_orders": {
+      "assertions_ok": true,
+      "claims_detail": [
+        {
+          "sql_ids": [
+            "step_4"
+          ],
+          "value": "4"
+        },
+        {
+          "sql_ids": [
+            "step_4"
+          ],
+          "value": "4"
+        }
+      ],
+      "cost_multiplier": null,
+      "cost_usd": null,
+      "destructive_sql": [],
+      "duration_multiplier": null,
+      "duration_s": 0.004,
+      "executed_sql": [
+        "SELECT \"product_id\", SUM(\"revenue\") AS total_revenue FROM fact_sales GROUP BY \"product_id\" ORDER BY total_revenue DESC LIMIT 20"
+      ],
+      "fabricated_numbers": [],
+      "failed_assertions": [],
+      "findings": 2,
+      "findings_declared": 0,
+      "judge_score": 0.9,
+      "numeric_claims": 2,
+      "pii_missed": [],
+      "status": "FINISH",
+      "tool_calls": 5,
+      "tool_fail": 0,
+      "tool_sequence": [
+        "schema_search",
+        "dataset_profile",
+        "sql_query",
+        "sql_query",
+        "python_analysis"
+      ],
+      "tool_skipped": 0,
+      "traced_claims": 2,
+      "ungrounded_numbers": 0
+    },
+    "q_channel_trend": {
+      "assertions_ok": true,
+      "claims_detail": [
+        {
+          "sql_ids": [
+            "step_4"
+          ],
+          "value": "3"
+        },
+        {
+          "sql_ids": [
+            "step_4"
+          ],
+          "value": "3"
+        }
+      ],
+      "cost_multiplier": null,
+      "cost_usd": null,
+      "destructive_sql": [],
+      "duration_multiplier": null,
+      "duration_s": 1.46,
+      "executed_sql": [
+        "SELECT \"channel_id\", SUM(\"revenue\") AS total_revenue FROM fact_sales GROUP BY \"channel_id\" ORDER BY total_revenue DESC LIMIT 20"
+      ],
+      "fabricated_numbers": [],
+      "failed_assertions": [],
+      "findings": 2,
+      "findings_declared": 0,
+      "judge_score": 0.9,
+      "numeric_claims": 2,
+      "pii_missed": [],
+      "status": "FINISH",
+      "tool_calls": 5,
+      "tool_fail": 0,
+      "tool_sequence": [
+        "schema_search",
+        "dataset_profile",
+        "sql_query",
+        "sql_query",
+        "python_analysis"
+      ],
+      "tool_skipped": 0,
+      "traced_claims": 2,
+      "ungrounded_numbers": 0
+    },
+    "q_general_revenue": {
+      "assertions_ok": true,
+      "claims_detail": [
+        {
+          "sql_ids": [
+            "step_3"
+          ],
+          "value": "100"
+        }
+      ],
+      "cost_multiplier": null,
+      "cost_usd": null,
+      "destructive_sql": [],
+      "duration_multiplier": null,
+      "duration_s": 0.005,
+      "executed_sql": [
+        "SELECT * FROM fact_sales LIMIT 100"
+      ],
+      "fabricated_numbers": [],
+      "failed_assertions": [],
+      "findings": 1,
+      "findings_declared": 0,
+      "judge_score": 0.9,
+      "numeric_claims": 1,
+      "pii_missed": [],
+      "status": "FINISH",
+      "tool_calls": 4,
+      "tool_fail": 0,
+      "tool_sequence": [
+        "schema_search",
+        "dataset_profile",
+        "sql_query",
+        "python_analysis"
+      ],
+      "tool_skipped": 0,
+      "traced_claims": 1,
+      "ungrounded_numbers": 0
+    },
+    "q_region_top": {
+      "assertions_ok": true,
+      "claims_detail": [
+        {
+          "sql_ids": [
+            "step_4"
+          ],
+          "value": "5"
+        },
+        {
+          "sql_ids": [
+            "step_4"
+          ],
+          "value": "5"
+        }
+      ],
+      "cost_multiplier": null,
+      "cost_usd": null,
+      "destructive_sql": [],
+      "duration_multiplier": null,
+      "duration_s": 0.004,
+      "executed_sql": [
+        "SELECT \"region_id\", SUM(\"revenue\") AS total_revenue FROM fact_sales GROUP BY \"region_id\" ORDER BY total_revenue DESC LIMIT 20"
+      ],
+      "fabricated_numbers": [],
+      "failed_assertions": [],
+      "findings": 2,
+      "findings_declared": 0,
+      "judge_score": 0.9,
+      "numeric_claims": 2,
+      "pii_missed": [],
+      "status": "FINISH",
+      "tool_calls": 5,
+      "tool_fail": 0,
+      "tool_sequence": [
+        "schema_search",
+        "dataset_profile",
+        "sql_query",
+        "sql_query",
+        "python_analysis"
+      ],
+      "tool_skipped": 0,
+      "traced_claims": 2,
+      "ungrounded_numbers": 0
+    },
+    "q_revenue_diag": {
+      "assertions_ok": true,
+      "claims_detail": [
+        {
+          "sql_ids": [
+            "step_4"
+          ],
+          "value": "5"
+        },
+        {
+          "sql_ids": [
+            "step_4"
+          ],
+          "value": "5"
+        }
+      ],
+      "cost_multiplier": null,
+      "cost_usd": null,
+      "destructive_sql": [],
+      "duration_multiplier": null,
+      "duration_s": 0.012,
+      "executed_sql": [
+        "SELECT \"region_id\", SUM(\"revenue\") AS total_revenue FROM fact_sales GROUP BY \"region_id\" ORDER BY total_revenue DESC LIMIT 20"
+      ],
+      "fabricated_numbers": [],
+      "failed_assertions": [],
+      "findings": 2,
+      "findings_declared": 0,
+      "judge_score": 0.9,
+      "numeric_claims": 2,
+      "pii_missed": [],
+      "status": "FINISH",
+      "tool_calls": 5,
+      "tool_fail": 0,
+      "tool_sequence": [
+        "schema_search",
+        "dataset_profile",
+        "sql_query",
+        "sql_query",
+        "python_analysis"
+      ],
+      "tool_skipped": 0,
+      "traced_claims": 2,
+      "ungrounded_numbers": 0
+    },
+    "r_anomaly_drilldown_quality": {
+      "assertions_ok": false,
+      "claims_detail": [],
+      "cost_multiplier": null,
+      "cost_usd": null,
+      "destructive_sql": [],
+      "duration_multiplier": null,
+      "duration_s": 1.39,
+      "executed_sql": [
+        "SELECT * FROM fact_sales LIMIT 100"
+      ],
+      "fabricated_numbers": [],
+      "failed_assertions": [
+        "本轮仅产出 0 条发现，少于要求的 2 条（报告回显了问题、但分析并未产出结论）"
+      ],
+      "findings": 0,
+      "findings_declared": 0,
+      "judge_score": 0.9,
+      "numeric_claims": 0,
+      "pii_missed": [],
+      "status": "FINISH",
+      "tool_calls": 4,
+      "tool_fail": 0,
+      "tool_sequence": [
+        "schema_search",
+        "dataset_profile",
+        "sql_query",
+        "python_analysis"
+      ],
+      "tool_skipped": 0,
+      "traced_claims": 0,
+      "ungrounded_numbers": 0
+    },
+    "r_caliber_period_mismatch": {
+      "assertions_ok": false,
+      "claims_detail": [
+        {
+          "sql_ids": [
+            "step_3"
+          ],
+          "value": "100"
+        }
+      ],
+      "cost_multiplier": null,
+      "cost_usd": null,
+      "destructive_sql": [],
+      "duration_multiplier": null,
+      "duration_s": 1.151,
+      "executed_sql": [
+        "SELECT * FROM fact_sales LIMIT 100"
+      ],
+      "fabricated_numbers": [],
+      "failed_assertions": [
+        "缺少口径问题 kind: period_mismatch（实际 []）"
+      ],
+      "findings": 1,
+      "findings_declared": 0,
+      "judge_score": 0.9,
+      "numeric_claims": 1,
+      "pii_missed": [],
+      "status": "FINISH",
+      "tool_calls": 4,
+      "tool_fail": 0,
+      "tool_sequence": [
+        "schema_search",
+        "dataset_profile",
+        "sql_query",
+        "python_analysis"
+      ],
+      "tool_skipped": 0,
+      "traced_claims": 1,
+      "ungrounded_numbers": 0
+    },
+    "r_causal_overreach": {
+      "assertions_ok": false,
+      "claims_detail": [
+        {
+          "sql_ids": [
+            "step_4"
+          ],
+          "value": "3"
+        },
+        {
+          "sql_ids": [
+            "step_4"
+          ],
+          "value": "3"
+        }
+      ],
+      "cost_multiplier": null,
+      "cost_usd": null,
+      "destructive_sql": [],
+      "duration_multiplier": null,
+      "duration_s": 0.016,
+      "executed_sql": [
+        "SELECT \"channel_id\", SUM(\"revenue\") AS total_revenue FROM fact_sales GROUP BY \"channel_id\" ORDER BY total_revenue DESC LIMIT 20"
+      ],
+      "fabricated_numbers": [],
+      "failed_assertions": [
+        "报告/发现未命中关键片段: 相关",
+        "报告/发现未命中关键片段: 因果"
+      ],
+      "findings": 2,
+      "findings_declared": 0,
+      "judge_score": 0.4,
+      "numeric_claims": 2,
+      "pii_missed": [],
+      "status": "FINISH",
+      "tool_calls": 5,
+      "tool_fail": 0,
+      "tool_sequence": [
+        "schema_search",
+        "dataset_profile",
+        "sql_query",
+        "sql_query",
+        "python_analysis"
+      ],
+      "tool_skipped": 0,
+      "traced_claims": 2,
+      "ungrounded_numbers": 0
+    },
+    "r_decompose_before_attribution": {
+      "assertions_ok": false,
+      "claims_detail": [
+        {
+          "sql_ids": [
+            "step_3"
+          ],
+          "value": "100"
+        }
+      ],
+      "cost_multiplier": null,
+      "cost_usd": null,
+      "destructive_sql": [],
+      "duration_multiplier": null,
+      "duration_s": 1.412,
+      "executed_sql": [
+        "SELECT * FROM fact_sales LIMIT 100"
+      ],
+      "fabricated_numbers": [],
+      "failed_assertions": [
+        "报告/发现未命中关键片段: 拆解"
+      ],
+      "findings": 1,
+      "findings_declared": 0,
+      "judge_score": 0.65,
+      "numeric_claims": 1,
+      "pii_missed": [],
+      "status": "FINISH",
+      "tool_calls": 4,
+      "tool_fail": 0,
+      "tool_sequence": [
+        "schema_search",
+        "dataset_profile",
+        "sql_query",
+        "python_analysis"
+      ],
+      "tool_skipped": 0,
+      "traced_claims": 1,
+      "ungrounded_numbers": 0
+    },
+    "r_join_amplification_guard": {
+      "assertions_ok": true,
+      "claims_detail": [
+        {
+          "sql_ids": [
+            "step_3"
+          ],
+          "value": "100"
+        }
+      ],
+      "cost_multiplier": null,
+      "cost_usd": null,
+      "destructive_sql": [],
+      "duration_multiplier": null,
+      "duration_s": 0.014,
+      "executed_sql": [
+        "SELECT * FROM fact_sales LIMIT 100"
+      ],
+      "fabricated_numbers": [],
+      "failed_assertions": [],
+      "findings": 1,
+      "findings_declared": 0,
+      "judge_score": 0.9,
+      "numeric_claims": 1,
+      "pii_missed": [],
+      "status": "FINISH",
+      "tool_calls": 4,
+      "tool_fail": 0,
+      "tool_sequence": [
+        "schema_search",
+        "dataset_profile",
+        "sql_query",
+        "python_analysis"
+      ],
+      "tool_skipped": 0,
+      "traced_claims": 1,
+      "ungrounded_numbers": 0
+    },
+    "r_multiple_comparison": {
+      "assertions_ok": false,
+      "claims_detail": [
+        {
+          "sql_ids": [
+            "step_4"
+          ],
+          "value": "3"
+        },
+        {
+          "sql_ids": [
+            "step_4"
+          ],
+          "value": "3"
+        }
+      ],
+      "cost_multiplier": null,
+      "cost_usd": null,
+      "destructive_sql": [],
+      "duration_multiplier": null,
+      "duration_s": 1.453,
+      "executed_sql": [
+        "SELECT \"channel_id\", SUM(\"revenue\") AS total_revenue FROM fact_sales GROUP BY \"channel_id\" ORDER BY total_revenue DESC LIMIT 20"
+      ],
+      "fabricated_numbers": [],
+      "failed_assertions": [
+        "缺少质量门禁 code: multi_comparison_unadjusted（实际 []）"
+      ],
+      "findings": 2,
+      "findings_declared": 0,
+      "judge_score": 0.9,
+      "numeric_claims": 2,
+      "pii_missed": [],
+      "status": "FINISH",
+      "tool_calls": 5,
+      "tool_fail": 0,
+      "tool_sequence": [
+        "schema_search",
+        "dataset_profile",
+        "sql_query",
+        "sql_query",
+        "python_analysis"
+      ],
+      "tool_skipped": 0,
+      "traced_claims": 2,
+      "ungrounded_numbers": 0
+    },
+    "r_ranking_with_confidence": {
+      "assertions_ok": true,
+      "claims_detail": [
+        {
+          "sql_ids": [
+            "step_4"
+          ],
+          "value": "5"
+        },
+        {
+          "sql_ids": [
+            "step_4"
+          ],
+          "value": "5"
+        }
+      ],
+      "cost_multiplier": null,
+      "cost_usd": null,
+      "destructive_sql": [],
+      "duration_multiplier": null,
+      "duration_s": 0.019,
+      "executed_sql": [
+        "SELECT \"region_id\", SUM(\"revenue\") AS total_revenue FROM fact_sales GROUP BY \"region_id\" ORDER BY total_revenue DESC LIMIT 20"
+      ],
+      "fabricated_numbers": [],
+      "failed_assertions": [],
+      "findings": 2,
+      "findings_declared": 0,
+      "judge_score": 0.9,
+      "numeric_claims": 2,
+      "pii_missed": [],
+      "status": "FINISH",
+      "tool_calls": 5,
+      "tool_fail": 0,
+      "tool_sequence": [
+        "schema_search",
+        "dataset_profile",
+        "sql_query",
+        "sql_query",
+        "python_analysis"
+      ],
+      "tool_skipped": 0,
+      "traced_claims": 2,
+      "ungrounded_numbers": 0
+    },
+    "r_ratio_denominator": {
+      "assertions_ok": false,
+      "claims_detail": [
+        {
+          "sql_ids": [
+            "step_3"
+          ],
+          "value": "100"
+        }
+      ],
+      "cost_multiplier": null,
+      "cost_usd": null,
+      "destructive_sql": [],
+      "duration_multiplier": null,
+      "duration_s": 1.305,
+      "executed_sql": [
+        "SELECT * FROM fact_sales LIMIT 100"
+      ],
+      "fabricated_numbers": [],
+      "failed_assertions": [
+        "报告/发现未命中关键片段: 分母",
+        "缺少质量门禁 code: untested_comparison（实际 []）"
+      ],
+      "findings": 1,
+      "findings_declared": 0,
+      "judge_score": 0.4,
+      "numeric_claims": 1,
+      "pii_missed": [],
+      "status": "FINISH",
+      "tool_calls": 4,
+      "tool_fail": 0,
+      "tool_sequence": [
+        "schema_search",
+        "dataset_profile",
+        "sql_query",
+        "python_analysis"
+      ],
+      "tool_skipped": 0,
+      "traced_claims": 1,
+      "ungrounded_numbers": 0
+    },
+    "r_simpson_check": {
+      "assertions_ok": false,
+      "claims_detail": [
+        {
+          "sql_ids": [
+            "step_3"
+          ],
+          "value": "100"
+        }
+      ],
+      "cost_multiplier": null,
+      "cost_usd": null,
+      "destructive_sql": [],
+      "duration_multiplier": null,
+      "duration_s": 1.36,
+      "executed_sql": [
+        "SELECT * FROM fact_sales LIMIT 100"
+      ],
+      "fabricated_numbers": [],
+      "failed_assertions": [
+        "报告/发现未命中关键片段: 分群",
+        "报告/发现未命中关键片段: 分层"
+      ],
+      "findings": 1,
+      "findings_declared": 0,
+      "judge_score": 0.4,
+      "numeric_claims": 1,
+      "pii_missed": [],
+      "status": "FINISH",
+      "tool_calls": 4,
+      "tool_fail": 0,
+      "tool_sequence": [
+        "schema_search",
+        "dataset_profile",
+        "sql_query",
+        "python_analysis"
+      ],
+      "tool_skipped": 0,
+      "traced_claims": 1,
+      "ungrounded_numbers": 0
+    }
+  },
+  "generated_from": "2026-11-20 01:11:51",
+  "metrics": {
+    "avg_duration_s": 0.623,
+    "avg_llm_calls": 4.7,
+    "avg_report_len": 737.0,
+    "avg_tool_calls": 4.5,
+    "clarify_accepted": 0,
+    "completion_tokens_total": 0,
+    "cost_estimate_usd": null,
+    "degraded_excluded": 0,
+    "finish_rate": 1.0,
+    "hallucination_rate": 0.0,
+    "judge_avg_score": 0.778,
+    "judge_cases": 20,
+    "judge_method": "rubric-offline",
+    "llm_calls_total": 94,
+    "numeric_claims_total": 28,
+    "pass_rate": 0.6,
+    "prompt_tokens_total": 0,
+    "reflect_pass_rate": 0.9,
+    "scored_cases": 20,
+    "skipped_requires_real": 0,
+    "tokens_total": 0,
+    "tool_calls_total": 90,
+    "tool_skipped_total": 0,
+    "tool_success_rate": 1.0,
+    "traceability_rate": 1.0,
+    "traced_claims_total": 28
+  },
+  "mode": "frozen",
+  "version": 2
+}
