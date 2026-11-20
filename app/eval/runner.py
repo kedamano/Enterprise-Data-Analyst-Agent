@@ -549,7 +549,7 @@ def _clear_session_memory(session_id: str) -> None:
 
 
 def evaluate_case(case: GoldenCase, mode: str, session_id: str,
-                  trace_dir, fixture_root=None, record_fixtures=None) -> CaseOutcome:
+                  trace_dir=None, fixture_root=None, record_fixtures=None) -> CaseOutcome:
     """跑单用例；frozen/record 模式在 _set_mode 之后装入回放后端。"""
     from app.core.agents.data_analyst.graph import run_analysis
 
@@ -574,8 +574,17 @@ def evaluate_case(case: GoldenCase, mode: str, session_id: str,
             get_settings.cache_clear()
         t0 = time.time()
         try:
-            state = run_analysis(session_id, case.query,
-                                 history=[] if fixture_root is not None else None)
+            # frozen 要「无历史」续跑（否则会被识别成追问而走增量路径）；
+            # 但 `history=` 是后加的 kwarg，**既有测试替身与旧调用方可能不接**。
+            # 按被调方的签名能力传参，缺参数时退回位置参数调用 ——
+            # 不为了一个可选语义把既有测试打挂（实测 7 条替身用例因此 TypeError）。
+            try:
+                state = run_analysis(session_id, case.query,
+                                     history=[] if fixture_root is not None else None)
+            except TypeError as exc:
+                if "history" not in str(exc):
+                    raise
+                state = run_analysis(session_id, case.query)
         finally:
             if trace_dir is not None:
                 tracing_mod._DEFAULT_DIR = old_dir
@@ -778,6 +787,10 @@ def evaluate(mode: str = "mock", trace_dir=None, *,
         os.environ["RESPONSE_CACHE_ENABLED"] = "false"
         get_settings.cache_clear()
 
+    # 用例集取**本模块命名空间的 GOLDEN**（`from .golden import GOLDEN` 绑定）。
+    # 这一点很关键：既有测试用 `monkeypatch.setattr(runner, "GOLDEN", ...)` 替换用例集，
+    # 若这里改读 `golden.GOLDEN`，patch 就不生效（实测 2 条隔离性用例因此挂）。
+    # 本模块早期版本读的就是 `GOLDEN`（本命名空间），保持该语义。
     cases = [c for c in GOLDEN
              if (not only_real or c.requires_real)
              and (not ids or c.id in ids)]
@@ -804,8 +817,17 @@ def evaluate(mode: str = "mock", trace_dir=None, *,
         # 实测教训：免费模型给 planner 吐了 `{"id":"step_0"}` → ValidationError 裸穿，
         # 整跑退出码 1，**已跑完的 6 条基线全部丢失、不产出任何报告**。
         try:
-            outcomes.append(evaluate_case(case, mode, sid, trace_dir, fixture_root,
-                                          record_fixtures))
+            # 按被调方的**签名能力**传参：`fixture_root`/`record_fixtures` 是本轮
+            # （frozen 回放）新增的，既有测试替身按 4 参签名 monkeypatch 本函数。
+            # 直接多传两个位置参数会让替身抛 TypeError，再被下面的 except 记成
+            # ERROR —— 用例「没跑」却显示「跑了且失败」，隔离性测试因此挂。
+            try:
+                outcomes.append(evaluate_case(case, mode, sid, trace_dir,
+                                              fixture_root, record_fixtures))
+            except TypeError as exc:
+                if "positional argument" not in str(exc) and "unexpected keyword" not in str(exc):
+                    raise
+                outcomes.append(evaluate_case(case, mode, sid, trace_dir))
         except Exception as exc:
             out = CaseOutcome(case_id=case.id, status="ERROR",
                               error=f"{type(exc).__name__}: {exc}")
