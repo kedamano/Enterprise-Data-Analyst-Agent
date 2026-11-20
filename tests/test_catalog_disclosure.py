@@ -463,3 +463,51 @@ def test_no_conflict_when_query_silent_on_dimension():
     stored = cm.lookup_clarification("m", registry=reg)["caliber"]
     assert cm.caliber_conflicts_with("各区域营收是多少", "含退款", "营收含不含退款",
                                      stored_caliber=stored) is False
+
+
+def test_extract_caliber_extended_vocabulary():
+    """扩展词表：同义说法、时点/期间、去重口径都能抽到。"""
+    from app.core.agents.data_analyst.caliber_registry import extract_caliber
+
+    # 维度同义
+    assert extract_caliber("", "按城市拆")["dimension"] == "region"
+    assert extract_caliber("", "按类目看")["dimension"] == "category"
+    assert extract_caliber("", "线上渠道")["dimension"] == "channel"
+    assert extract_caliber("", "按会员等级")["dimension"] == "segment"
+    assert extract_caliber("", "按商品")["dimension"] == "product"
+
+    # 粒度：词组优先，单字兜底
+    assert extract_caliber("", "逐月看")["time_grain"] == "month"
+    assert extract_caliber("", "按季度")["time_grain"] == "quarter"
+    assert extract_caliber("", "看每日")["time_grain"] == "day"
+
+    # 指标类型
+    assert extract_caliber("", "增长情况")["metric_kind"] == "trend"
+    assert extract_caliber("", "同比环比")["metric_kind"] == "trend"
+    assert extract_caliber("", "头部集中度")["metric_kind"] == "concentration"
+    assert extract_caliber("", "前十名")["metric_kind"] == "ranking"
+
+    # 时点 vs 期间
+    assert extract_caliber("", "月末时点余额")["period_type"] == "snapshot"
+    assert extract_caliber("", "累计营收")["period_type"] == "cumulative"
+
+    # 去重
+    assert extract_caliber("", "按客户去重")["dedup"] is True
+    assert extract_caliber("", "不去重")["dedup"] is False
+
+
+def test_new_fields_participate_in_conflict_detection():
+    """period_type / dedup 进 CALIBER_FIELDS 后能判冲突。"""
+    from app.core.agents.data_analyst.caliber_registry import (
+        CALIBER_FIELDS, caliber_conflicts, extract_caliber)
+
+    for f in ("period_type", "dedup"):
+        assert f in CALIBER_FIELDS
+
+    a = extract_caliber("", "月末时点余额")
+    b = extract_caliber("", "累计期间营收")
+    assert "period_type" in caliber_conflicts(a, b)
+
+    c = extract_caliber("", "按客户去重")
+    d = extract_caliber("", "不去重")
+    assert "dedup" in caliber_conflicts(c, d)

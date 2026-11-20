@@ -1,0 +1,184 @@
+{
+  "levels": [
+    {
+      "concurrency": 1,
+      "requests": 5,
+      "wall_s": 4.928,
+      "throughput_rps": 1.01,
+      "success_rate": 1.0,
+      "cache_hit_rate": 0.8,
+      "p50_ms": 14.9,
+      "p95_ms": 4867.3,
+      "p99_ms": 4867.3,
+      "max_ms": 4867.3,
+      "cache": "cold"
+    },
+    {
+      "concurrency": 4,
+      "requests": 20,
+      "wall_s": 11.267,
+      "throughput_rps": 1.78,
+      "success_rate": 1.0,
+      "cache_hit_rate": 0.8,
+      "p50_ms": 40.7,
+      "p95_ms": 11095.5,
+      "p99_ms": 11118.8,
+      "max_ms": 11118.8,
+      "cache": "cold"
+    },
+    {
+      "concurrency": 8,
+      "requests": 40,
+      "wall_s": 21.602,
+      "throughput_rps": 1.85,
+      "success_rate": 1.0,
+      "cache_hit_rate": 0.8,
+      "p50_ms": 91.5,
+      "p95_ms": 21271.7,
+      "p99_ms": 21292.9,
+      "max_ms": 21292.9,
+      "cache": "cold"
+    },
+    {
+      "concurrency": 16,
+      "requests": 80,
+      "wall_s": 42.344,
+      "throughput_rps": 1.89,
+      "success_rate": 1.0,
+      "cache_hit_rate": 0.8,
+      "p50_ms": 160.6,
+      "p95_ms": 41780.2,
+      "p99_ms": 41908.9,
+      "max_ms": 41959.0,
+      "cache": "cold"
+    },
+    {
+      "concurrency": 1,
+      "requests": 5,
+      "wall_s": 0.23,
+      "throughput_rps": 21.76,
+      "success_rate": 1.0,
+      "cache_hit_rate": 1.0,
+      "p50_ms": 12.9,
+      "p95_ms": 177.4,
+      "p99_ms": 177.4,
+      "max_ms": 177.4,
+      "cache": "warm"
+    },
+    {
+      "concurrency": 4,
+      "requests": 20,
+      "wall_s": 0.222,
+      "throughput_rps": 89.94,
+      "success_rate": 1.0,
+      "cache_hit_rate": 1.0,
+      "p50_ms": 41.0,
+      "p95_ms": 50.2,
+      "p99_ms": 55.8,
+      "max_ms": 55.8,
+      "cache": "warm"
+    },
+    {
+      "concurrency": 8,
+      "requests": 40,
+      "wall_s": 0.444,
+      "throughput_rps": 90.17,
+      "success_rate": 1.0,
+      "cache_hit_rate": 1.0,
+      "p50_ms": 83.3,
+      "p95_ms": 107.1,
+      "p99_ms": 109.2,
+      "max_ms": 109.2,
+      "cache": "warm"
+    },
+    {
+      "concurrency": 16,
+      "requests": 80,
+      "wall_s": 0.924,
+      "throughput_rps": 86.55,
+      "success_rate": 1.0,
+      "cache_hit_rate": 1.0,
+      "p50_ms": 170.2,
+      "p95_ms": 234.4,
+      "p99_ms": 257.4,
+      "max_ms": 269.8,
+      "cache": "warm"
+    }
+  ],
+  "stability": {
+    "rounds": [
+      {
+        "concurrency": 4,
+        "requests": 20,
+        "wall_s": 0.215,
+        "throughput_rps": 93.13,
+        "success_rate": 1.0,
+        "cache_hit_rate": 1.0,
+        "p50_ms": 39.0,
+        "p95_ms": 50.3,
+        "p99_ms": 53.9,
+        "max_ms": 53.9
+      },
+      {
+        "concurrency": 4,
+        "requests": 20,
+        "wall_s": 0.211,
+        "throughput_rps": 94.84,
+        "success_rate": 1.0,
+        "cache_hit_rate": 1.0,
+        "p50_ms": 33.1,
+        "p95_ms": 71.9,
+        "p99_ms": 77.4,
+        "max_ms": 77.4
+      },
+      {
+        "concurrency": 4,
+        "requests": 20,
+        "wall_s": 0.198,
+        "throughput_rps": 100.77,
+        "success_rate": 1.0,
+        "cache_hit_rate": 1.0,
+        "p50_ms": 34.9,
+        "p95_ms": 57.9,
+        "p99_ms": 61.0,
+        "max_ms": 61.0
+      },
+      {
+        "concurrency": 4,
+        "requests": 20,
+        "wall_s": 0.177,
+        "throughput_rps": 113.25,
+        "success_rate": 1.0,
+        "cache_hit_rate": 1.0,
+        "p50_ms": 34.8,
+        "p95_ms": 43.1,
+        "p99_ms": 45.8,
+        "max_ms": 45.8
+      },
+      {
+        "concurrency": 4,
+        "requests": 20,
+        "wall_s": 0.185,
+        "throughput_rps": 108.36,
+        "success_rate": 1.0,
+        "cache_hit_rate": 1.0,
+        "p50_ms": 36.2,
+        "p95_ms": 41.3,
+        "p99_ms": 44.3,
+        "max_ms": 44.3
+      }
+    ],
+    "rss_start_mb": 0.0,
+    "rss_end_mb": 0.0,
+    "rss_growth_mb": null,
+    "pool": {
+      "size": 5,
+      "checkedout": 0,
+      "overflow": -2,
+      "checkedin": 3
+    },
+    "suspected_leak": false,
+    "throughput_degraded": false
+  },
+  "note": "本机单进程 TestClient；生产容量需在目标部署形态下复测"
+}

@@ -55,10 +55,12 @@ class CaliberSpec(BaseModel):
 
 # 结构化口径的字段名（稳定契约，resolver 与沉淀两端共用）
 CALIBER_FIELDS = (
-    "includes_refund",   # 含/不含退款
+    "includes_refund",   # 含/不含退款（含税/含运费同理）
     "dimension",         # 区域 / 品类 / 渠道 …
     "time_grain",        # 日 / 周 / 月 / 季 / 年
-    "metric_kind",       # total | trend | structure | comparison
+    "metric_kind",       # total | trend | structure | comparison | ranking | concentration
+    "period_type",       # snapshot（时点）| cumulative（期间）
+    "dedup",             # 是否去重
 )
 
 
@@ -98,44 +100,74 @@ def extract_caliber(question: str, answer: str) -> dict[str, Any]:
     if "includes_refund" not in out:
         out.pop("includes_refund", None)
 
-    # 维度
+    # 维度（含常见同义说法）
     dims = {
-        "region": ("区域", "地区", "region"),
-        "category": ("品类", "产品类别", "类别", "category"),
-        "channel": ("渠道", "channel", "门店"),
-        "product": ("产品", "product"),
-        "segment": ("客群", "客户分群", "细分", "segment"),
+        "region": ("区域", "地区", "大区", "省份", "城市", "region", "省份维度"),
+        "category": ("品类", "产品类别", "类别", "类目", "一级品类", "category"),
+        "channel": ("渠道", "channel", "门店", "线上", "线下", "分销"),
+        "product": ("产品", "商品", "sku", "product"),
+        "segment": ("客群", "客户分群", "细分", "新老客", "会员等级", "segment"),
+        "customer": ("客户", "用户", "会员", "customer"),
+        "store": ("门店", "店铺", "卖场", "store"),
     }
     for key, kws in dims.items():
         if any(k in text for k in kws):
             out["dimension"] = key
             break
 
+    # 时点 vs 期间：**最先判**，并把时点短语从粒度文本里剔除 ——
+    # 「月末时点余额」里的「月末」会被单字粒度兜底抓成 time_grain=month（实测），
+    # 而它其实只是时点的修饰。
+    snapshot = bool(re.search(r"时点|截面|快照", text))
+    if snapshot:
+        out["period_type"] = "snapshot"
+    elif any(k in text for k in ("累计", "期间", "总量", "合计")):
+        out["period_type"] = "cumulative"
+
+    grain_text = text
+    if snapshot:
+        grain_text = re.sub(r"(年初|月末|季末|年末|期末|期初|月底|年底)时点", "", text)
+        grain_text = re.sub(r"时点|截面|快照", "", grain_text)
+
     # 时间粒度
     grains = {
-        "day": ("按天", "日", "daily"),
-        "week": ("按周", "周", "weekly"),
-        "month": ("按月", "月度", "月", "monthly"),
-        "quarter": ("按季", "季度", "quarterly"),
-        "year": ("按年", "年度", "年", "yearly"),
+        "day": ("按天", "逐日", "日粒度", "daily"),
+        "week": ("按周", "逐周", "周粒度", "weekly"),
+        "month": ("按月", "逐月", "月度", "月粒度", "monthly"),
+        "quarter": ("按季", "逐季", "季度", "季粒度", "quarterly"),
+        "year": ("按年", "逐年", "年度", "年粒度", "yearly"),
     }
     for key, kws in grains.items():
-        if any(k in text for k in kws):
+        if any(k in grain_text for k in kws):
             out["time_grain"] = key
             break
+    # 单字「日/周/月/季/年」单独兜底（放在词组之后，避免「每日」被「日」抢先）
+    if "time_grain" not in out:
+        for ch, key in (("日", "day"), ("周", "week"), ("月", "month"),
+                        ("季", "quarter"), ("年", "year")):
+            if ch in grain_text:
+                out["time_grain"] = key
+                break
 
     # 指标类型
     kinds = {
-        "structure": ("结构", "构成", "占比", "structure"),
-        "trend": ("趋势", "变化", "走势", "trend"),
-        "comparison": ("对比", "比较", "差异", "comparison"),
+        "structure": ("结构", "构成", "占比", "分布", "composition", "structure"),
+        "trend": ("趋势", "变化", "走势", "同比", "环比", "增长", "下降", "trend"),
+        "comparison": ("对比", "比较", "差异", "排名", "排行", "对比分析", "comparison"),
+        "ranking": ("排名", "排行", "top", "前十", "ranking"),
+        "concentration": ("集中度", "集中", "头部", "长尾", "concentration"),
     }
-    # 指标类型：**只在明确表达时写**（同 includes_refund 的理由：
-    # 默认成 total 会让「营收趋势」与「看总量」凭空冲突，而两者可能并不矛盾）。
     for key, kws in kinds.items():
         if any(k in text for k in kws):
             out["metric_kind"] = key
             break
+
+    # 去重口径（同一指标两种算法）
+    # ⚠️ 「不去重」含「去重」子串 → 必须否定先行，否则会被判成 True（实测）
+    if re.search(r"不\s*去重|未去重", text):
+        out["dedup"] = False
+    elif any(k in text for k in ("去重", "distinct", "唯一")):
+        out["dedup"] = True
 
     return out
 

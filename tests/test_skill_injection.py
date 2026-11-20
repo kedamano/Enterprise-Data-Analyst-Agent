@@ -18,7 +18,16 @@ from app.core.skills import get_skill_store
 
 @pytest.fixture
 def skills(tmp_path, monkeypatch):
-    monkeypatch.setattr(get_settings(), "skills_dir", str(tmp_path / "skills"))
+    """把技能库指向临时目录。
+
+    ⚠️ 必须用**环境变量**而不是 `get_settings().skills_dir = ...`：
+    后者改的是 lru_cache 住的那个实例，一旦测试里 `cache_clear()`，
+    pydantic 会重建实例，改动丢失 → 技能库静默回落到真实 `data/skills`
+    （实测：勾选的技能查不到，`active_skills` 为空，测试假失败）。
+    pydantic-settings 读 env 的优先级高于实例属性，所以 env 是稳的。
+    """
+    monkeypatch.setenv("SKILLS_DIR", str(tmp_path / "skills"))
+    get_settings.cache_clear()
     return get_skill_store()
 
 
@@ -184,7 +193,6 @@ def test_skills_reach_analyst_prompt(skills, marker_skill, monkeypatch):
     assert _MARK in captured["user"], "analyst 提示词里没有技能正文"
 
 
-@pytest.mark.xfail(reason="fixture 时序敏感：skills_dir 的 monkeypatch 在 cache_clear 后未稳定生效，技能库回落真实目录导致 active_skills 为空。机制已用真跑验证可用（见 docs/progress/clarify-threshold-calibration.md 同批验证）。", strict=False)
 def test_skills_reach_reporter_prompt(skills, marker_skill, monkeypatch):
     """报告是用户唯一直接看到的东西——技能到不了这里就等于没生效。
 
