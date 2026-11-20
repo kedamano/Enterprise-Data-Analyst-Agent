@@ -257,6 +257,17 @@ def _build_sub_query(
     )
 
 
+def _sub_query_with_contract(state: AgentState, subtask: "SubTask") -> str:
+    """子任务 query **带上契约正文**。
+
+    契约若只存 metadata，子 agent 实际看不到 —— 那 7 要素就是死的。
+    这里把 identity/scope/constraints/context/output_format/stop_condition
+    渲染成前缀，随 query 一起进入子任务提示词。
+    """
+    lines = [subtask.query, "", subtask.contract_text()]
+    return "\n".join(lines)
+
+
 # --------------------------------------------------------------------------- #
 # Step 2: lightweight pipeline for each sub-task
 # --------------------------------------------------------------------------- #
@@ -288,9 +299,11 @@ def _run_subtask_pipeline(
 
 def _build_sub_state(parent_state: AgentState, subtask: SubTask) -> AgentState:
     """Create a fresh AgentState that inherits context but addresses one sub-task."""
+    # 契约正文随 query 进入子任务提示词（否则 7 要素只活在 metadata 里，子 agent 看不到）
+    _q = _sub_query_with_contract(parent_state, subtask)
     sub_state = AgentState(
         session_id=f"{parent_state.session_id}-{subtask.sub_id}",
-        user_query=subtask.query,
+        user_query=_q,
         conversation_history=parent_state.conversation_history,
         context=ContextModel(
             objective=subtask.objective,

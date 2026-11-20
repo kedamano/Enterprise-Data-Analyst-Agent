@@ -448,3 +448,46 @@ def test_run_supervisor_master_uses_summary_not_full_report():
     meta = result.metadata["supervisor"]
     assert meta["full_reports"]["sub_0"]["full_report"] == "FULL-REPORT-华北 环比增长12% 分月明细见附录500行"
     assert meta["full_reports"]["sub_1"]["full_report"] == "FULL-REPORT-华南 环比下降3% 分月明细见附录500行"
+
+
+def test_contract_is_injected_into_subtask_query():
+    """**契约必须真的进入子任务的 user_query** —— 只存 metadata 等于死的。"""
+    from app.core.agents.data_analyst.supervisor import (
+        _build_sub_state,
+        _make_single_subtask,
+        plan_subtasks,
+    )
+    from app.core.agents.data_analyst.state import (
+        AgentState,
+        ContextModel,
+        PlanModel,
+        PlanStep,
+    )
+
+    st = AgentState(session_id="s", user_query="对比华北与华南的营收和订单数")
+    st.context = ContextModel(objective="对比两区域", metrics=["营收", "订单数"],
+                              dimensions=["华北", "华南"])
+    st.plan = PlanModel(goal="对比",
+                        steps=[PlanStep(id=f"s{i}", objective="o", action="a",
+                                        tool="sql_query") for i in range(4)])
+    subs = plan_subtasks(st)
+    assert len(subs) >= 2
+
+    sub_state = _build_sub_state(st, subs[0])
+    q = sub_state.user_query
+    assert "子任务契约" in q, f"子任务 query 未含契约正文：{q[:200]}"
+    assert subs[0].identity in q
+    assert "只分析" in q or "不跨维度" in q, "scope 未进 query"
+    assert "拿到 1 条可溯源结论即停" in q, "stop_condition 未进 query"
+
+
+def test_single_subtask_path_unchanged():
+    """单任务路径（回退主流水线）不应被契约注入影响。"""
+    from app.core.agents.data_analyst.supervisor import _make_single_subtask
+    from app.core.agents.data_analyst.state import AgentState, ContextModel
+
+    st = AgentState(session_id="s", user_query="营收多少")
+    st.context = ContextModel(objective="查营收")
+    sub = _make_single_subtask(st, ["营收"], [])
+    assert sub.sub_id == "sub_0"
+    assert sub.query == st.user_query, "单任务应保持原 query"
