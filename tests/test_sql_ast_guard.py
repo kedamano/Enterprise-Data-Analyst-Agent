@@ -239,3 +239,31 @@ def test_format_ast_error_contains_dialect_note():
     assert "SQL AST 校验未通过" in err
     assert "[AST-SQL-003]" in err
     assert "SQLite 方言" in err
+
+# ---------------------------------------------------------------------------
+# 回归：聚合探测查询不该被 LIMIT 规则拦（dataset_profile 的内部查询形态）
+# ---------------------------------------------------------------------------
+def test_scalar_aggregate_is_exempt_from_limit():
+    """`SELECT COUNT(*)` / `COUNT(DISTINCT c)` 返回单行标量，加 LIMIT 无意义。
+
+    背景：dataset_profile 的画像查询就是这种形态，此前一律强制 LIMIT
+    会把只读的画像查询判失败（实测 frozen 回放 tool_fail 0→1）。
+    """
+    sch = {"fact_sales": ["region_id", "revenue"]}
+    for sql in ("SELECT COUNT(*) FROM fact_sales",
+                "SELECT COUNT(DISTINCT region_id) FROM fact_sales"):
+        ok, violations, detail = check_sql(
+            sql, sch, engine="sqlite",
+            allowed_tables=set(sch), allow_columns=sch)
+        assert ok, f"聚合查询应放行：{sql} -> {violations}"
+        assert detail == "ok-sqlite"
+
+
+def test_grouped_detail_still_requires_limit():
+    """有 GROUP BY 的分组明细仍必须带 LIMIT（聚合豁免不适用）。"""
+    sch = {"fact_sales": ["region_id", "revenue"]}
+    sql = "SELECT region_id, SUM(revenue) FROM fact_sales GROUP BY region_id"
+    ok, violations, _ = check_sql(
+        sql, sch, engine="sqlite", allowed_tables=set(sch), allow_columns=sch)
+    assert not ok
+    assert any(v["code"] == "AST-SQL-005" for v in violations)

@@ -122,13 +122,22 @@ def test_warn_on_cost_soft_band():
     assert any("软区间" in w for w in res.warnings)
 
 
-def test_block_on_duration_hard_limit():
+def test_duration_hard_limit_only_warns():
+    """时延超硬限 → **WARN，不 BLOCK**。
+
+    设计依据：时延不是机器无关量。基线的 duration_s 是混合精度（真实计时
+    ~1.4s 与占位值 0.01s 并存），CI/共享机器比录制机慢 3~6 倍。任何倍数/绝对值
+    阈值都会要么误报跨机器噪声、要么漏掉真实变慢；而门禁一旦误报就会被绕过。
+    成本（token 数）机器无关，仍按硬限 BLOCK —— 见 test_block_on_cost_hard_limit。
+    """
     bl = _bl()
     cases = [_case(f"c{i}") for i in range(5)]
-    cases[0]["duration_s"] = 7.0            # 7x
+    cases[0]["duration_s"] = 7.0            # 相对基线显著变慢
+    cases[0]["duration_multiplier"] = 7.0
     res = compare(_report(cases), bl)
-    assert res.verdict == "BLOCK"
-    assert any("时延" in r for r in res.reasons)
+    assert res.verdict == "WARN", res.reasons + res.warnings
+    assert res.reasons == [], res.reasons
+    assert any("时延" in w for w in res.warnings), res.warnings
 
 
 def test_mean_drop_ci_not_crossing_zero_blocks():

@@ -257,6 +257,63 @@ jobs:
             git push
           }
 
+  eval-gate:
+    name: Eval regression gate (frozen, $0 / no keys)
+    runs-on: ubuntu-latest
+    needs: test
+    # 零成本离线门禁：frozen 模式走 tests/fixtures/eval_frozen/ 的录制响应，
+    # 不联网、不需要任何 LLM key。与 real-llm job 的分工：
+    #   eval-gate  → 「改动有没有让质量变差」（确定性、阻断）
+    #   real-llm  → 「真实模型行为契约」（受抖动影响、非阻断）
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+
+      - name: Install Python deps
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+          pip install pytest
+
+      - name: Frozen gate（与 baseline 对比；PASS/WARN=0，BLOCK=2）
+        env:
+          MOCK_LLM: "true"
+          AUTH_ENABLED: "false"
+          REDIS_URL: ""
+          POSTGRES_DSN: ""
+          MILVUS_HOST: ""
+        run: |
+          python -m app.eval.runner --mode frozen \
+            --baseline tests/fixtures/eval_frozen_baseline.json \
+            --gate --ci \
+            --out docs/progress/eval-frozen.md
+
+      - name: 种子回归（10 个预注册回归必须 10/10 被抓）
+        env:
+          MOCK_LLM: "true"
+        run: python -m pytest tests/test_eval_gate_seeds.py -q
+
+      - name: baseline 字节级可复现（同配置两次跑必须一致）
+        env:
+          MOCK_LLM: "true"
+        run: |
+          python -m app.eval.runner --mode frozen --out /tmp/frozen_a.md
+          python -m app.eval.runner --mode frozen --out /tmp/frozen_b.md
+          # 只在两次都为 PASS 时才要求字节一致；任一侧 BLOCK 说明有真实回归，
+          # 交给上面的 --gate 步骤去报，这里不重复判。
+          if cmp -s /tmp/frozen_a.md /tmp/frozen_b.md; then
+            echo "frozen 两次运行字节一致 ✅"
+          else
+            echo "⚠ frozen 两次运行不一致 —— 见上方 --gate 的 BLOCK 理由"
+            diff <(head -40 /tmp/frozen_a.md) <(head -40 /tmp/frozen_b.md) || true
+            exit 1
+          fi
+
   live:
     name: Live DB validation (MySQL + PG + Redis + Milvus Lite)
     runs-on: ubuntu-latest

@@ -10,6 +10,7 @@ system prompt), regardless of backend.
 """
 from __future__ import annotations
 
+import contextlib
 import json
 import threading
 from functools import lru_cache
@@ -34,6 +35,40 @@ _SENSITIVE_KEYS = {"credential", "secret", "api_key", "password"}
 
 def _effective_tenant(tenant: str | None) -> str:
     return (tenant or "").strip() or (get_settings().default_tenant or "").strip()
+
+
+# --- 会话隔离后端（评测/回放用） ------------------------------------------- #
+# frozen 回放要求「同一配置两次跑字节一致」。但 run_context 会读长期记忆注入
+# prompt，收尾又会写回 —— 跨轮共享就必然漂移。评测场景下记忆应当**每轮重置**，
+# 因此提供一个进程内、可被整体清空的内存后端，frozen 模式专用。
+_MEMORY_STORE: list[dict] = []
+_MEMORY_MODE = False
+
+
+@contextlib.contextmanager
+def isolated_memory():
+    """把长期记忆切到进程内隔离后端；退出时恢复原后端并清空。
+
+    用法::
+
+        with long_term.isolated_memory():
+            ...  # 读/写都落在内存里，不碰 JSONL/PG
+
+    任何异常也会恢复（``finally``），避免把主程序永久留在内存模式。
+    """
+    global _MEMORY_MODE
+    prev = _MEMORY_MODE
+    _MEMORY_MODE = True
+    try:
+        yield
+    finally:
+        _MEMORY_MODE = False
+        _MEMORY_STORE.clear()
+
+
+def clear_isolated_memory() -> None:
+    """清空隔离后端（每轮回放前调用，保证轮次间不共享记忆）。"""
+    _MEMORY_STORE.clear()
 
 
 def _sanitize(entry: dict) -> dict:
@@ -68,6 +103,10 @@ def _pg_engine():
 
 
 def _load() -> list[dict]:
+    if _MEMORY_MODE:
+        # 深拷贝：search() 返回的 dict 可能被调用方就地修改，浅拷贝会污染 store
+        import copy as _copy
+        return _copy.deepcopy(_MEMORY_STORE)
     if not _path().exists():
         return []
     out = []
@@ -82,6 +121,9 @@ def _load() -> list[dict]:
 
 
 def append(entry: dict, tenant: str | None = None) -> None:
+    if _MEMORY_MODE:
+        _MEMORY_STORE.append(_sanitize(entry))
+        return
     """Append a non-sensitive long-term memory entry (e.g. a resolved KPI def)."""
     entry = _sanitize(entry)
     # 时效因子的前提：落库必须带时间戳（ISO UTC，与 PG 的 ts 列语义一致）

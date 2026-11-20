@@ -148,8 +148,64 @@ def _satisfied_dims(metric: SemanticMetric, query_low: str) -> list[str]:
     return out
 
 
+def _dimension_signal(query_low: str, metrics: list) -> str:
+    """判断问题里的维度线索是「用户指定的」还是「指标名自带的」。
+
+    多指标并列时（如「渠道订单数 和 区域客户数」），每个指标名本身就含维度词
+    （渠道/区域/品类），据此判「有维度线索」会让**任何**多指标问句都不反问，
+    等于取消消歧。因此这里先剔除指标名覆盖到的片段，再看**剩余文本**里
+    是否还有维度词——那才是用户真正指定的查看维度。
+
+    **时间表达不算维度线索**：「每月」「近三个月」「按年」是时间范围/粒度，
+    不是切分维度。多指标 + 时间表达是合法问题（如「近三个月每月的订单量、
+    GMV 与平均客单价」），反问会把它误杀掉。
+
+    返回：``"user"``（用户指定切分维度）/ ``"metric_only"``（仅来自指标名）/ ``"none"``。
+    """
+    rest = query_low
+    for m in metrics:
+        for cand in [m.display_name, m.metric] + list(m.synonyms or []):
+            c = str(cand or "").strip().lower()
+            if c:
+                rest = rest.replace(c, " ")
+    if any(kw in rest for kws in _DIM_KEYWORDS.values() for kw in kws):
+        return "user"
+    if any(kw in query_low for kws in _DIM_KEYWORDS.values() for kw in kws):
+        return "metric_only"
+    return "none"
+
+
+_TIME_HINT_RE = re.compile(
+    r"(近\s*\d*\s*(?:个?[月年天周]|[年月日周天])|每\s*[月年天周]|按\s*[月年天周]|"
+    r"(?:上|下|前|后)\s*\d*\s*(?:个?[月年天周])|[0-9]{4}\s*年|季度|月度|年度|周度)"
+)
+
+
+def _has_time_hint(query_low: str) -> bool:
+    """问题是否含时间范围/粒度表达（每月、近三个月、2025年…）。"""
+    return bool(_TIME_HINT_RE.search(query_low or ""))
+
+
+_DIAGNOSTIC_RE = re.compile(
+    r"(为什么|为何|原因|成因|拆解|归因|导致|解释了?|下降|上升|增长|下滑|"
+    r"同比|环比|变化|趋势|异常|波动|找.*主要|贡献)"
+)
+
+
+def _is_diagnostic_query(query_low: str) -> bool:
+    """是否为诊断/归因型问题。
+
+    这类问题要的是**拆解与归因**（可能按多维度逐层下钻），不是「套模板出个数」。
+    因此即便命中模板指标，也**不**因「缺查看维度」反问——那会把诊断问题
+    硬塞进单指标模板，反而打断正常的下钻路径。
+    """
+    return bool(_DIAGNOSTIC_RE.search(query_low or ""))
+
+
 def _need_dimension_clarify(metric: SemanticMetric, query_low: str) -> bool:
     """模板里必填且无默认值的「维度」参数，若问题没给出查看维度 → 需要澄清。"""
+    if _is_diagnostic_query(query_low):
+        return False
     for p in (metric.parameters or []):
         if p.name == "维度" and p.required and not (p.default or "").strip():
             if not _satisfied_dims(metric, query_low):
@@ -200,14 +256,23 @@ def resolve_metrics(query_text: str, registry: Optional[SemanticRegistry] = None
             result.clarification_questions = ["当前语义注册表为空，请先录入指标模板后再分析。"]
         return result
 
-    # 多个指标都强命中（如「区域内营收和渠道订单数对比」）→ 指标歧义，反问
-    # 而不是硬猜一个（Qubot 纪律）。单指标命中但附带别的维度词（如
-    # 「先看区域营收再按产品下钻」）不受影响——那是同一条指标的下钻。
+    # 多个指标都强命中（如「区域内营收和渠道订单数对比」）。
+    # 判据不是「命中几个」，而是「这个问题能不能被拆开并行做」：
+    #   - 问题里已带维度（区域/品类/渠道…）→ 交给 Supervisor 并行拆子任务，**不反问**
+    #     （基线录的就是 FINISH：Supervisor 拆成「按品类比订单量」「按品类比客户数」）
+    #   - 问题里没有任何维度线索 → 指标歧义无法自行消歧，才反问（Qubot 纪律）
     strong_hits = [mm for mm in result.matched if mm.score >= _KEEP_SCORE]
     if len(strong_hits) > 1:
-        names = "、".join(mm.metric.display_name for mm in strong_hits)
-        result.needs_clarification = True
-        result.clarification_questions = [f"你的问题同时命中多个指标（{names}），请明确要分析哪一个。"]
+        signal = _dimension_signal(query_low, [mm.metric for mm in strong_hits])
+        # 有切分维度 → 交给 Supervisor 并行拆；只有时间表达（每月/近三月）
+        # 也是合法多指标问题，同样不反问。两者都没有才是真歧义。
+        if signal != "user" and not _has_time_hint(query_low):
+            names = "、".join(mm.metric.display_name for mm in strong_hits)
+            result.needs_clarification = True
+            result.clarification_questions = [
+                f"你的问题同时命中多个指标（{names}），请明确要分析哪一个、按什么维度看。"]
+            return result
+        result.needs_clarification = False
         return result
 
     best = result.matched[0]

@@ -15,6 +15,7 @@ import argparse
 import contextlib
 import hashlib
 import json
+import logging
 import os
 import re
 import shutil
@@ -496,6 +497,7 @@ def _llm_backend(mode: str, case_id: str, fixture_root, record_fixtures):
         yield
         return
     from app.infrastructure.llm import router as _router
+    from app.core.memory import long_term
 
     inner = _router.get_llm()
     replay = frozen_mod.FrozenReplay(Path(fixture_root), case_id,
@@ -503,12 +505,20 @@ def _llm_backend(mode: str, case_id: str, fixture_root, record_fixtures):
     hooked = FrozenLLM(inner, replay, recording=bool(record_fixtures))
     old = _router._llm
     _router._llm = hooked
-    try:
-        yield
-    finally:
-        _router._llm = old
-        if record_fixtures and hooked.entries:
-            _commit_fixture_manifest(Path(fixture_root), hooked.entries)
+    # frozen 回放要求跨轮字节一致，但 run_context 会读长期记忆、收尾又会写回；
+    # 共享记忆 ⇒ 第二轮 prompt 变了 ⇒ 路径漂移（实测 traced_claims 2→0）。
+    # 因此回放期间把长期记忆切到**进程内隔离后端**，每轮开始前清空。
+    # recording 模式不隔离：录制要保留真实行为，且录制只跑一次。
+    mem_ctx = long_term.isolated_memory() if not record_fixtures else contextlib.nullcontext()
+    with mem_ctx:
+        if not record_fixtures:
+            long_term.clear_isolated_memory()
+        try:
+            yield
+        finally:
+            _router._llm = old
+            if record_fixtures and hooked.entries:
+                _commit_fixture_manifest(Path(fixture_root), hooked.entries)
 
 
 def _commit_fixture_manifest(root: Path, entries: dict[str, dict[str, Any]]) -> None:
@@ -528,15 +538,14 @@ def _clear_session_memory(session_id: str) -> None:
     try:
         from app.core.memory import short_term
 
-        short_term.store.pop(session_id, None)
-        client = short_term._redis()
-        if client is not None:
-            try:
-                client.delete(f"da:st:{session_id}")
-            except Exception:
-                pass
+        # 注意：属性名是 `_store`（不是 `store`）。此前写成 short_term.store.pop(...)
+        # 会抛 AttributeError 并被下面的 try/except 吞掉 —— 结果是**每次清理都没生效**，
+        # 上一轮的 pending_clarification / clarify_rounds / 语义缓存全部残留，
+        # 第二轮走不同路径。修成显式调用 clear_session，且失败要可见（不再静默）。
+        short_term.clear_session(session_id)
     except Exception:
-        pass
+        logging.getLogger("da.eval").warning(
+            "清空会话记忆失败 session=%s", session_id, exc_info=True)
 
 
 def evaluate_case(case: GoldenCase, mode: str, session_id: str,

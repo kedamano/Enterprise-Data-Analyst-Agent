@@ -120,6 +120,33 @@ def _top_limit(root: Any) -> bool:
     return False
 
 
+# 聚合函数：只返回**单行标量**的查询不算「列数据查询」
+_AGG_FUNCS = {"count", "sum", "avg", "min", "max", "total", "group_concat", "string_agg"}
+
+
+def _is_scalar_aggregate(root: Any) -> bool:
+    """是否为「纯聚合、不返回明细列」的查询（如 SELECT COUNT(*) / COUNT(DISTINCT c)）。
+
+    判据：select 的 projections 里**只有**聚合函数调用（可有别名），
+    且没有 GROUP BY（有 GROUP BY 就是分组明细，仍要 LIMIT）。
+    dataset_profile 的画像查询正是这种形态。
+    """
+    node = _unwrap(root)
+    if not isinstance(node, _gexp.Select):
+        return False
+    if node.args.get("group_by"):
+        return False
+    projections = node.args.get("expressions") or []
+    if not projections:
+        return False
+    for p in projections:
+        # 去掉别名包装后看本体
+        inner = p.unalias() if hasattr(p, "unalias") else p
+        if not isinstance(inner, _gexp.AggFunc):
+            return False
+    return True
+
+
 def _cte_names(root: Any) -> set[str]:
     """所有 WITH 定义的名字（小写）——它们是查询内名字，不是物理表。"""
     names: set[str] = set()
@@ -356,8 +383,11 @@ def check_sql(
                 return False, violations, "missing-row-filter-column"
 
     # ---- 5. LIMIT（用户自己写的 SQL 必须带最外层 LIMIT） ----
-    # 无 schema / 无列许可时无法判定「是否业务查询」→ 不强制（SELECT 1 等探测不受扰）
-    if require_limit and has_column_data and not _top_limit(root):
+    # 只对「会返回列数据给下游」的查询强制。`SELECT COUNT(*)` /
+    # `SELECT COUNT(DISTINCT col)` 这类**聚合探测**返回单行标量，加 LIMIT 无意义，
+    # 而 dataset_profile 的内部画像查询正是这种形态 —— 此前一律强制 LIMIT
+    # 会把只读的画像查询判失败（实测 frozen 回放里 tool_fail 由 0 变 1）。
+    if require_limit and has_column_data and not _top_limit(root) and not _is_scalar_aggregate(root):
         violations.append({
             "code": "AST-SQL-005",
             "message": "缺少最外层 LIMIT（查询结果必须设上限）",

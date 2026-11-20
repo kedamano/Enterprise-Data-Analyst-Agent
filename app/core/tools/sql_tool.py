@@ -270,14 +270,25 @@ def _build_engine(url: str, timeout_s: int):
 
         @event.listens_for(engine, "connect")
         def _install_progress_handler(dbapi_conn, _record):
-            deadline = time.monotonic() + timeout
+            # 注意：deadline 必须在**每次语句执行前**刷新，不能在 connect 时定死。
+            # 引擎是缓存复用的，旧连接的 deadline 会随时间过期 —— 一旦过期，
+            # 该连接上的**每条**查询都会在第一次 progress 回调里立刻抛超时
+            # （实测 frozen 回放第二轮 tool_fail 由 0 变 1，全部报 statement timeout）。
+            state = {"deadline": None}
+
+            def _arm() -> None:
+                state["deadline"] = time.monotonic() + timeout
 
             def _check() -> None:
-                if time.monotonic() > deadline:
-                    raise sqlite3.OperationalError(f"查询超时 (statement timeout {timeout}s)")
+                deadline = state["deadline"]
+                if deadline is not None and time.monotonic() > deadline:
+                    raise sqlite3.OperationalError(
+                        f"查询超时 (statement timeout {timeout}s)")
 
-            # 每 5000 个 VM 指令检查一次，开销可忽略
             dbapi_conn.set_progress_handler(_check, 5000)
+            # 每次 begin 重新武装（连接可能来自池、已被用过多次）
+            event.listen(engine, "begin", lambda _c: _arm())
+            _arm()
         return engine
     # PostgreSQL / 其他方言
     connect_args = {"options": f"-c statement_timeout={timeout * 1000}"} \

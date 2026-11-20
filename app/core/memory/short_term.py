@@ -72,6 +72,21 @@ def get(session_id: str, key: str, default: Any = None) -> Any:
     return _store.get(session_id, {}).get(key, default)
 
 
+def clear_session(session_id: str) -> None:
+    """清空某会话的全部短期记忆（进程内 + Redis）。
+
+    评测回放/测试隔离用：确定性 session_id 下，上一轮的 history /
+    pending_clarification / clarify_rounds / 语义缓存残留会让第二轮走不同路径。
+    """
+    _store.pop(session_id, None)
+    client = _redis()
+    if client is not None:
+        try:
+            client.delete(f"da:st:{session_id}")
+        except Exception:
+            pass
+
+
 def get_all(session_id: str) -> dict[str, Any]:
     r = _redis()
     if r is not None:

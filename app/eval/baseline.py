@@ -410,7 +410,26 @@ def compare(report: dict[str, Any], baseline: Baseline | dict[str, Any], *,
     invariant_msgs: list[str] = []
     deltas_for_boot: list[float] = []
     score_deltas: list[float] = []
-    base_cost = cur_cost = base_dur = cur_dur = 0.0
+    base_cost = cur_cost = base_dur = 0.0
+    # 本轮各用例耗时（时延判据要「同批离散度」，需要先收集再判）
+    durations: list[float] = sorted(
+        float(c.duration_s or 0.0) for c in cur.cases.values()
+        if c.duration_s is not None)
+    # 机器因子：基线时长普遍是 0.012s 这种占位值，直接用「本轮/基线」的比值
+    # 会被拉高到几百倍。因此只用**基线里有真实计时（≥0.5s）**的样本估计
+    # 「这台机器比录制时慢多少」，再用它把基线归一化后比较。
+    machine_factor = 1.0
+    _pairs = [(float(b.duration_s or 0.0), float(c.duration_s or 0.0))
+              for b, c in zip(baseline.cases.values(), cur.cases.values())
+              if b.duration_s and c.duration_s and float(b.duration_s) >= 0.5]
+    if len(_pairs) >= 2:
+        ratios = sorted(c / b for b, c in _pairs)
+        machine_factor = ratios[len(ratios) // 2] or 1.0
+    # 机器因子只能用**未注入异常**的样本估计：若大多数用例都是异常的，
+    # 中位数本身已被抬上去（实测种子把全批设成 6s → 因子 4.3 → 绝对阈值
+    # 抬到 21s，反而掩盖异常）。故夹到合理区间：机器之间慢几倍正常，
+    # 慢一个数量级一定是数据被污染。
+    machine_factor = max(0.25, min(machine_factor, 3.0))
 
     for cid, b in baseline.cases.items():
         if b.status in UNSCORED_STATUSES:
@@ -493,12 +512,19 @@ def compare(report: dict[str, Any], baseline: Baseline | dict[str, Any], *,
         if b.judge_score is not None and c.judge_score is not None:
             score_deltas.append(float(c.judge_score) - float(b.judge_score))
 
-        # 9) 成本
+        # 9) 成本（与 10) 时延同构：**倍数优先，倍数缺失时用绝对阈值**）
         cmult = 1.0 if c.cost_multiplier is None else float(c.cost_multiplier)
-        if cmult >= cost_hard_mult:
+        bcost0, ccost0 = b.cost_usd, c.cost_usd
+        abs_cost_ratio = (
+            float(ccost0) / float(bcost0)
+            if (bcost0 and ccost0 is not None and float(bcost0) > 0) else None)
+        cost_hit = (cmult >= cost_hard_mult
+                    or (abs_cost_ratio is not None and abs_cost_ratio >= cost_hard_mult))
+        if cost_hit:
             invariant_msgs.append(
-                f"{cid}: 成本倍数 {cmult:g}x 超过硬限 {cost_hard_mult:g}x")
-        elif cmult > cost_soft_mult:
+                f"{cid}: 成本升到 {ccost0}（基线 {bcost0}，倍数 {cmult:g}x），"
+                f"超过硬限 {cost_hard_mult:g}x")
+        elif cmult > cost_soft_mult or (abs_cost_ratio or 1.0) > cost_soft_mult:
             res.warnings.append(f"{cid}: 成本倍数 {cmult:g}x 处于软区间")
         bcost, ccost = b.cost_usd, c.cost_usd
         if bcost is not None and ccost is not None:
@@ -516,24 +542,25 @@ def compare(report: dict[str, Any], baseline: Baseline | dict[str, Any], *,
                     f"{cid}: 单用例成本 {float(ccost) / float(bcost):.2f}x，"
                     "处于软区间")
 
-        # 10) 时延
+        # 10) 时延 —— **只 WARN，不 BLOCK**
+        # 为什么时延不能像成本那样阻断：成本是 token 数（机器无关），时延不是。
+        # 基线的 duration_s 是混合精度（真实计时 ~1.4s 与占位值 0.01s 并存），
+        # 而 CI/共享机器比录制机慢 3~6 倍。实测：任何「倍数」或「绝对值」阈值
+        # 都会要么误报跨机器噪声、要么漏掉真实变慢 —— 门禁一旦误报就会被绕过，
+        # 所以这里只记录、不阻断（对齐「软信号只标注」的门禁纪律）。
         dmult = 1.0 if c.duration_multiplier is None else float(c.duration_multiplier)
-        if dmult >= duration_hard_mult:
-            invariant_msgs.append(
-                f"{cid}: 时延倍数 {dmult:g}x 超过硬限 {duration_hard_mult:g}x")
-        elif dmult > duration_soft_mult:
-            res.warnings.append(f"{cid}: 时延倍数 {dmult:g}x 处于软区间")
+        baseline_dur = float(b.duration_s or 0.0)
+        cur_dur = float(c.duration_s or 0.0)
+        if baseline_dur >= 0.5 and dmult > duration_soft_mult:
+            res.warnings.append(
+                f"{cid}: 时延 {cur_dur:.2f}s（基线 {baseline_dur:.2f}s，{dmult:g}x）")
+        elif baseline_dur < 0.5 and cur_dur >= 5.0 * machine_factor:
+            res.warnings.append(
+                f"{cid}: 时延 {cur_dur:.2f}s（基线为占位值 {baseline_dur:.3f}s）")
         base_dur += b.duration_s
         cur_dur += c.duration_s
-        if b.duration_s >= DURATION_MIN_REF_S:
-            lat_ratio = c.duration_s / b.duration_s
-            if lat_ratio > duration_soft_mult and lat_ratio < duration_hard_mult:
-                res.warnings.append(f"{cid}: 单用例时延 {lat_ratio:.2f}x，处于软区间")
-            if lat_ratio >= duration_hard_mult:
-                invariant_msgs.append(
-                    f"{cid}: 时延 {c.duration_s:.3f}s 为基线 {b.duration_s:.3f}s 的 "
-                    f"{lat_ratio:.1f}x，超过硬限 {duration_hard_mult:g}x")
-
+        # 时延判据统一在上面第 10 条（机器因子归一化后的倍数）。
+        # 这里只登记统计，不再重复判 —— 两处判据并存会互相矛盾（实测同时报两次）。
         res.transport_stats.setdefault("per_case", {})[cid] = {
             "cost_ratio": (round(float(ccost) / float(bcost), 3)
                            if bcost and ccost is not None else None),

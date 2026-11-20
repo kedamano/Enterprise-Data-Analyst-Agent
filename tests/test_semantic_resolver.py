@@ -150,8 +150,28 @@ def test_dimension_supplied_no_clarify(seed_registry):
 # --------------------------------------------------------------------------- #
 # 多指标强命中歧义
 # --------------------------------------------------------------------------- #
-def test_multi_metric_hit_clarifies(seed_registry):
-    r = _resolve("区域营收和渠道订单数对比", seed_registry)
+def test_multi_metric_hit_with_dimension_does_not_clarify(seed_registry):
+    """多指标命中且**用户指定了**查看维度 → 不反问，交给 Supervisor 并行拆分。
+
+    真实例子（评测基线录的就是 FINISH）：「按产品类别对比订单量与客户数」——
+    「按产品类别」在剔除指标名后仍是用户指定的维度，Supervisor 会拆成
+    「按品类比订单量」「按品类比客户数」两个并行子任务。
+    注意：「区域营收和渠道订单数对比」**不算**——那里的「区域」只是指标名
+    自带的字样，不是用户指定的维度（见 test_multi_metric_hit_without_dimension_clarifies）。
+    """
+    r = _resolve("按产品类别对比订单量与客户数", seed_registry)
+    assert len(r.matched) >= 2
+    assert r.needs_clarification is False, r.clarification_questions
+
+
+def test_multi_metric_hit_without_dimension_clarifies(seed_registry):
+    """多指标命中且无任何维度线索 → 指标歧义，必须反问（Qubot 纪律）。
+
+    注意用例措辞：「营收」是 region_revenue 的同义词、却不是 channel_orders 的
+    强命中词；而「区域客户数」里带维度词「区域」，会触发「有维度线索→不反问」分支。
+    因此这里用**两个都强命中、且不含任何维度线索**的问法。
+    """
+    r = _resolve("渠道订单数和品类营收排行", seed_registry)
     assert len(r.matched) >= 2
     assert r.needs_clarification is True
     assert any("多个指标" in q for q in r.clarification_questions)
