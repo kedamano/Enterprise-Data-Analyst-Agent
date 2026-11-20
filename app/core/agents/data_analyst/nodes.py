@@ -959,6 +959,23 @@ def build_executor_params(state: AgentState, step: PlanStep) -> dict[str, Any]:
 # --------------------------------------------------------------------------- #
 # Context Resolver
 # --------------------------------------------------------------------------- #
+def _method_index(discovery: Any) -> str:
+    """方法文件索引：命中哪些方法文件 + 各自解决什么。
+
+    方法文件的**正文**由 `disclosed_capabilities` 整篇注入；这里只给索引，
+    让模型知道「手上有哪些方法、各自管什么」，便于它在报告里引用正确的方法名。
+    """
+    from .catalog import KIND_METHOD
+
+    hits = [h for h in (discovery.hits or []) if h.entry.kind == KIND_METHOD]
+    if not hits:
+        return ""
+    lines = ["# 方法文件索引（正文已在下方注入）"]
+    for h in hits:
+        lines.append(f"- **{h.entry.name}**（{h.entry.id}）")
+    return "\n".join(lines)
+
+
 def _skills_payload(state: AgentState) -> dict[str, Any]:
     """本轮用户勾选的技能正文（Skills），供各阶段拼进 payload。
 
@@ -1064,9 +1081,13 @@ def run_context(state: AgentState) -> AgentState:
         from .disclosure import discover as _discover, render_for_prompt as _render
 
         _disc = _discover(state.user_query or "")
+        # 方法文件（references/*.md）**正文整篇注入**，索引里指明该用哪一节 ——
+        # 让模型「主动去读文件」在提示词里不可靠（它不会真的去读），
+        # 必须把内容放到它眼前。索引同时保留，便于它按需引用。
         _block = _render(_disc, budget_chars=get_settings().disclosure_budget_chars)
         if _block:
             payload["disclosed_capabilities"] = _block
+        payload["method_files_index"] = _method_index(_disc)
     except Exception:
         pass  # 发现层故障不得打断主流水线
     # §21：用户原话进入 <user_request> 数据块，结构化附加上下文进入 <task_context>

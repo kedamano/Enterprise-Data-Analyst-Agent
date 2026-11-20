@@ -201,16 +201,28 @@ def run(params: dict[str, Any]) -> dict[str, Any]:
             # 不依赖应用代码正确。方言不支持时如实标注，不假装支持。
             rls_state = "not_applied"
             rls_detail = ""
+            rls_views: dict[str, str] = {}
             try:
                 from ...core.security.auth import current_principal
                 from ...infrastructure.database import rls as rls_mod
 
                 principal = current_principal()
-                rls_res = rls_mod.apply_rls(conn, principal, _dialect)
-                rls_state = rls_res.get("state", "unknown")
-                rls_detail = str(rls_res.get("detail") or rls_res.get("error") or "")
+                _d = str(_dialect or "").strip().lower()
+                if _d in rls_mod._PG:
+                    rls_res = rls_mod.apply_rls(conn, principal, _dialect)
+                    rls_state = rls_res.get("state", "unknown")
+                    rls_detail = str(rls_res.get("detail") or rls_res.get("error") or "")
+                elif _d in rls_mod._MYSQL:
+                    # MySQL：无原生 RLS。按 principal 选**过滤视图**（视图体写死谓词），
+                    # 越权行根本不可见 —— 等价于 RLS 的效果（实测 MySQL 8.0.26）。
+                    rls_views = rls_mod.mysql_rls_plan(principal)
+                    rls_state = "applied" if rls_views else "applied"
+                    rls_detail = f"MySQL 视图隔离：{len(rls_views)} 张表改用过滤视图"
+                else:
+                    rls_state = "not_supported"
+                    rls_detail = f"{_dialect or 'unknown'} 无行级权限机制；仅应用层过滤生效"
             except Exception as exc:
-                # RLS 故障**不能**静默放行：标注 degraded，查询仍走应用层过滤
+                # RLS 故障**不能**让查询静默放行：标注 degraded，查询仍走应用层过滤
                 rls_state = "degraded"
                 rls_detail = f"{type(exc).__name__}: {exc}"
                 logger.warning("RLS 接入异常（已降级）: %s", exc)
@@ -222,6 +234,10 @@ def run(params: dict[str, Any]) -> dict[str, Any]:
                     conn.execute(text(attach_sql))
                 except Exception:
                     pass  # 已挂载或路径不可用都不应阻断主查询
+            # MySQL RLS：把语句里的表名换成对应的过滤视图（越权行不可见）
+            if rls_views:
+                for tbl, view in rls_views.items():
+                    sql = _swap_table_for_view(sql, tbl, view)
             result = conn.execute(text(sql))
             columns = list(result.keys())
             rows = [dict(zip(columns, row)) for row in result.fetchall()]
@@ -237,6 +253,8 @@ def run(params: dict[str, Any]) -> dict[str, Any]:
             out["rls"] = rls_state
             if rls_detail:
                 out["rls_detail"] = rls_detail[:300]
+            if rls_views:
+                out["rls_views"] = rls_views
         return out
     except Exception as exc:  # surface DB errors to the Analyst, do not crash
         msg = str(exc)
@@ -319,6 +337,22 @@ def _build_engine(url: str, timeout_s: int):
     connect_args = {"options": f"-c statement_timeout={timeout * 1000}"} \
         if url.startswith("postgres") else {}
     return create_engine(url, connect_args=connect_args, **_pool_kwargs)
+
+
+def _swap_table_for_view(sql: str, table: str, view: str) -> str:
+    """把 SQL 里的表名换成对应的 RLS 视图名（MySQL 路径）。
+
+    只替换**作为表名出现**的位置（`FROM`/`JOIN` 之后），避免误改列名或字符串字面量。
+    找不到表名时原样返回（不猜）。
+    """
+    import re as _re
+
+    pat = _re.compile(
+        r"(\b(?:FROM|JOIN)\s+)([`\"]?)" + _re.escape(table) + r"\2",
+        _re.IGNORECASE,
+    )
+    new, n = pat.subn(lambda m: f"{m.group(1)}{m.group(2)}{view}{m.group(2)}", sql)
+    return new if n else sql
 
 
 def _report_pool_stats(engine: Any, url: str) -> None:

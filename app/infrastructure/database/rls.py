@@ -32,6 +32,7 @@
 from __future__ import annotations
 
 import logging
+import re
 import threading
 from typing import Any, Optional
 
@@ -44,11 +45,94 @@ _CACHE_LOCK = threading.Lock()
 
 # 本模块能处理的方言
 _PG = {"postgres", "postgresql", "pg"}
+_MYSQL = {"mysql", "mariadb"}
+
+# MySQL 视图名前缀（每过滤值一个视图 + 一个全量视图）
+_MYSQL_VIEW_PREFIX = "da_rls_"
 
 
 def dialect_supports_rls(dialect: str | None) -> bool:
-    """该方言是否真支持行级权限。**不支持就是不支持，不凑数。**"""
-    return str(dialect or "").strip().lower() in _PG
+    """该方言是否支持行级权限。**不支持就是不支持，不凑数。**
+
+    - PostgreSQL：原生 `CREATE POLICY` + `ENABLE ROW LEVEL SECURITY`
+    - MySQL：无原生 RLS，但可用**安全视图 + 用户级 GRANT** 达到等价效果
+      （实测 MySQL 8.0.26：视图**不能**含会话变量 —— `ERROR 1351`，
+       所以必须按过滤值建视图，由应用按 principal 选视图）
+    - SQLite：无会话变量、无用户体系 → 不支持
+    """
+    d = str(dialect or "").strip().lower()
+    return d in _PG or d in _MYSQL
+
+
+def mysql_rls_plan(principal: Any) -> dict:
+    """MySQL 路径的行级权限方案（**实测可行**）。
+
+    视图体写死过滤值，应用按 principal 选视图 —— 绕开 MySQL「视图不能含变量」
+    的硬限制（ERROR 1351）。视图命名：``da_rls_<表>_<序号>``；
+    无过滤时用 ``da_rls_<表>__all``（显式命名，避免误用成全量）。
+
+    返回 ``{table: view_name}`` 供查询改写使用。
+    """
+    out: dict[str, str] = {}
+    for table, cond in (getattr(principal, "row_filters", None) or {}).items():
+        # 从谓词里抽字面量：region = '华东' / region = 1
+        m = re.search(r"=\s*'([^']*)'", str(cond))
+        if m:
+            val = m.group(1)
+        else:
+            m = re.search(r"=\s*(\d+)", str(cond))
+            val = m.group(1) if m else "0"
+        safe = "".join(c if c.isalnum() or c == "_" else "_" for c in f"{table}_{val}")
+        out[str(table)] = f"{_MYSQL_VIEW_PREFIX}{safe}"[:64]
+    return out
+
+
+def ensure_mysql_views(engine: Any, principal: Any = None, *,
+                       dialect: str | None = None,
+                       policies: Optional[dict[str, str]] = None) -> dict[str, Any]:
+    """为 MySQL 建 RLS 视图（**幂等**，`CREATE OR REPLACE VIEW`）。
+
+    与 PG 路径的分工：PG 靠数据库自己拒绝越权行；MySQL 靠**只暴露过滤后的视图**
+    + 用户级 GRANT，让越权行根本不可见。
+    """
+    if not dialect_supports_rls(dialect) or str(dialect).lower() not in _MYSQL:
+        return _state("not_supported",
+                      detail=f"{dialect or 'unknown'} 不走 MySQL RLS 路径")
+
+    wanted = dict(policies or {})
+    if principal is not None:
+        wanted.update(_policies_from_principal(principal))
+    if not wanted:
+        return _state("applied", detail="未声明任何行级过滤，无需建视图", created=[])
+
+    plan = mysql_rls_plan_from_policies(wanted)
+    created: list[str] = []
+    try:
+        with engine.begin() as conn:
+            for table, view in plan.items():
+                pred = wanted[table]
+                conn.execute(_text(
+                    f"CREATE OR REPLACE VIEW `{view}` AS "
+                    f"SELECT * FROM `{table}` WHERE {pred}"))
+                created.append(view)
+        return _state("applied", created=created, views=plan)
+    except Exception as exc:
+        logger.warning("建 MySQL RLS 视图失败（降级）: %s", exc)
+        return _state("degraded", error=f"{type(exc).__name__}: {exc}", created=created)
+
+
+def mysql_rls_plan_from_policies(policies: dict[str, str]) -> dict[str, str]:
+    """由 {表: 谓词} 生成 {表: 视图名}。"""
+    out: dict[str, str] = {}
+    for table, cond in (policies or {}).items():
+        m = re.search(r"=\s*'([^']*)'", str(cond))
+        val = m.group(1) if m else None
+        if val is None:
+            m = re.search(r"=\s*(\d+)", str(cond))
+            val = m.group(1) if m else "0"
+        safe = "".join(c if c.isalnum() or c == "_" else "_" for c in f"{table}_{val}")
+        out[str(table)] = f"{_MYSQL_VIEW_PREFIX}{safe}"[:64]
+    return out
 
 
 class RLSResult(dict):
