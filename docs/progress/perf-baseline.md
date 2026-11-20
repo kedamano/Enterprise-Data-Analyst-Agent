@@ -55,18 +55,35 @@ MOCK_LLM=true AUTH_ENABLED=false REDIS_URL="" POSTGRES_DSN="" MILVUS_HOST="" \
 | 前端 `vite build` | ✅ 成功（有 chunk >500kB 的警告，非阻塞） |
 | 镜像构建 | ❌ 未能执行 —— daemon 未启动 |
 
-### 结论：**仍未实测**，但根因已定位
+### 结论：**本机仍未能实测**，但根因已彻底定位
 
-README 里「本机三个镜像源当时全部不可用」的表述**不准确**。真实原因是
-**Docker Desktop 的 daemon 没启动**（CLI 在，引擎不在）。启动 Docker Desktop 后即可构建。
+README 里「本机三个镜像源当时全部不可用」的表述**不准确**。真实原因是：
 
-启动后执行：
+| 层级 | 状态 |
+|---|---|
+| Docker CLI | ✅ 29.5.3（`D:\program\Docker\DockerDesktop\resources\bin\docker`） |
+| Docker Desktop 安装 | ✅ 正常（`install-log-admin.txt` 显示 2026-09-07 安装成功） |
+| WSL2 功能 / `docker-desktop` 发行版 | ✅ 已注册，但 **STATE=Stopped** |
+| Docker Desktop GUI 进程 | ❌ **无法常驻**（多次启动后 tasklist 中无进程） |
+| Linux 引擎（npipe） | ❌ 因 GUI 未起而不可用 |
 
-```bash
-docker build -f Dockerfile.prod -t da-agent:probe .
-docker image inspect da-agent:probe --format '{{.Size}}'   # 目标 < 2GB（2147483648 bytes）
-docker history da-agent:probe --format '{{.Size}}\t{{.CreatedBy}}' | head -20
-```
+即：CLI 在、Desktop 装了，但**承载 Linux 引擎的 WSL 发行版起不来**，GUI 进程也留不住
+（无交互桌面会话时常见）。前端 `vite build` 本身成功。
 
-CI 里已有体积门（`image` job 断言 `< 2GB`），所以**合入 main 后 CI 会给出真实数字**，
-本机的这次补测只是把「未实测」变成「有数字」。
+### 下一步（谁做都行）
+
+1. **手动**在 Windows 里双击「Docker Desktop」等它把引擎跑起来（界面右下角变绿），然后：
+
+   ```bash
+   docker build -f Dockerfile.prod -t da-agent:probe .
+   docker image inspect da-agent:probe --format '{{.Size}}'   # 目标 < 2GB
+   docker history da-agent:probe --format '{{.Size}}\t{{.CreatedBy}}' | head -20
+   ```
+
+2. **或等 CI**：`image` job（仅 main push 触发）有 `< 2GB` 硬门并输出体积，
+   合入 main 后即得真实数字 —— 这是本项目既有的保障，不必本机补测。
+
+### 已知非阻塞项
+
+- 前端构建有 `chunk > 500 kB` 警告（rolldown 提示可做 code-splitting），不影响功能。
+
