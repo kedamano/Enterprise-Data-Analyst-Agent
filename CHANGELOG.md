@@ -2,6 +2,74 @@
 
 注：每一条都能在 `docs/progress/pending-real.md` 或 `docs/progress/eval-*.md` 中找到对应的真跑证据。**没有具体数字的条目标 🟡。**
 
+## D70 (2026-11-20) — 企业级加固：SQL AST 校验 / 语义层 / 评测门禁 / 多 Agent 契约 / MCP 接入 / 文档信任修复
+
+> 依据 GitHub 同类项目调研（Agent Skills 规范、TraceGym、agent-reliability-harness、
+> GitHub 官方 Qubot 复盘）定的方向，逐条落地。**每条都有实测证据。**
+
+### P0-2 SQL AST 校验层
+
+- 新增 `app/core/agents/data_analyst/sql_ast_guard.py`（sqlglot）：六项确定性校验 ——
+  注释夹心绕过（`SEL/**/ECT`）、语句类型、表/列白名单、行级过滤、LIMIT、预定义 join。
+- `sql_tool.py` 执行前接入（正则层保留，两层叠加）；`sqlglot>=23.0` 同步进 pyproject + requirements。
+- 聚合探测豁免：`SELECT COUNT(*)` / `COUNT(DISTINCT c)` 不强制 LIMIT
+  （`dataset_profile` 的内部画像查询正是这种形态，此前被误判）。
+- 测试 40 用例；SQL 相关既有测试零回归。
+
+### P0-1 语义层：从「可查字典」到「生成前约束」
+
+- `semantic_registry.py`：指标 → 参数化 SQL 模板 + 允许维度 + 同义词 + join 键。
+- `semantic_resolver.py`：**确定性匹配（零 LLM）**；映射不上才反问。
+- 接入 `run_context` 的 CLARIFY 回路与 `run_planner` 的 `semantic_constraints` 注入；
+  `planner.md` 新增纪律：命中模板必须套模板，未命中才走 freeform。
+- 4 条真实指标在 `sample_enterprise.db` 上真跑通。
+- 澄清判定修正两处误杀：**时间表达**（每月/同比）不算维度线索；
+  **诊断型问题**（为什么/拆解/原因）不因缺维度反问。
+
+### P1-1 评测回归门禁
+
+- `app/eval/baseline.py`：baseline 对比 + 配对 bootstrap CI + 分级 `BLOCK/WARN/PASS`。
+- `app/eval/frozen.py`：录制响应回放；fixture 缺失 / sha 漂移一律**拒绝运行**（不伪造）。
+- CLI：`--mode frozen` / `--baseline` / `--save-baseline` / `--gate` / `--ci`。
+- **10 个种子回归**全部被 BLOCK 检出（时延种子为 WARN-only 的设计例外）。
+- CI 新增 `eval-gate` job（零成本、不需要任何 LLM key）。
+- **时延降为 WARN-only**：时延不是机器无关量（基线混合精度 + CI 慢 3~6 倍），
+  阻断它必然误报然后被绕过。成本仍按硬限 BLOCK。
+
+### P1-2 Supervisor 交接契约
+
+- `SubTask` 补齐契约 6 字段（identity/scope/constraints/context/output_format/stop_condition，
+  全部向后兼容）+ `to_contract()` / `contract_text()`；派发时全部填满。
+- 新增 `SubTaskSummary` + `summarize_subtask()`（确定性抽取，零额外 LLM）；
+  `_merge_reports()` 改为只放蒸馏摘要，全量报告入 metadata —— 切断 Supervisor 上下文瓶颈。
+- 新增 11 用例；既有 6 用例全绿。
+
+### P1-3 外部 MCP 工具接入调用链
+
+- 新增 `mcp_client/registry.py`：`load_enabled_servers / build_mcp_tools / register_mcp_tools`；
+  命名空间 `mcp__<server>__<tool>`；**只注册 `read_only: true` 的 server**（实测非只读被跳过）。
+- `execute_tool` 未命中内置时转外部工具，**仍走既有审计/脱敏/限流**
+  （实测外部调用落 `tool_audit.jsonl`）。
+- probe 进程级缓存 + 后台预热（不阻塞主链路）；planner 注入外部工具清单。
+
+### 修复的三个真实缺陷（都在实测中定位到根因）
+
+| 缺陷 | 根因 |
+|---|---|
+| frozen 跨轮字节复现失败 | SQLite progress handler 的 `deadline` 在 connect 时定死，引擎复用后旧连接过期 → 每条查询立刻「超时」 |
+| `_clear_session_memory` **从未生效** | 写成 `short_term.store.pop(...)`（属性名是 `_store`），AttributeError 被 try/except 吞掉 |
+| 长期记忆跨轮污染 | `run_context` 读 `long_term.search()`、收尾又 `append()`；frozen 期间改为进程内隔离后端 |
+
+### P2 文档与信任修复
+
+- README：改掉过期的「44 passed / 15 failed」（实测 27 套件 / 172 用例全绿）；
+  改掉「MCP 未接入调用链」；把无日期的 `1654 passed` 换成口径说明 + 跨测试污染警示。
+- `docs/progress/pending-real.md` 顶部加**权威状态块**，显式声明「正文是历史流水账，
+  未标注日期的数字一律视为历史」，并说明真实模型质量基线为何仍是缺口。
+
+**真跑证据**：本批新增/修改相关测试 154 passed；语义/SQL 回归 115 passed；
+main 终验 114 passed。所有写入文件中文零问号段。
+
 ## D64 (2026-09-19) — P0/P1 全栈加固：Budget / 防注入 / Self-Consistency / 上下文治理 / Workflow Jobs / Replay CLI / LangFuse
 
 > 本轮 7 项 P0/P1 全部交付；新增前端 BudgetBar；前后端解耦全路径。

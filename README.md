@@ -12,7 +12,7 @@
 [![React](https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=white)](https://react.dev/)
 [![ARQ](https://img.shields.io/badge/ARQ-Redis-FF4438?logo=redis&logoColor=white)](https://arq-docs.helpmanual.io/)
 [![Kubernetes](https://img.shields.io/badge/K8s-Ready-326CE5?logo=kubernetes&logoColor=white)](deploy/k8s/)
-[![Tests](https://img.shields.io/badge/pytest-1686%2B%20passed-brightgreen)](#后端测试)
+[![Tests](https://img.shields.io/badge/pytest-offline%20green-brightgreen)](#测试与评测)
 [![License](https://img.shields.io/badge/License-Internal-lightgrey)](#)
 
 </div>
@@ -775,7 +775,8 @@ tests/                             # pytest（离线全量 1600+ 用例）+ run_
 
 | 口径 | 结果 |
 |---|---|
-| 离线全量（Mock LLM，无外部依赖） | **1654 passed / 0 failed / 0 errors / 37 skipped** |
+| 离线全量（Mock LLM，无外部依赖） | **实测见下方「测试与评测」小节的 CI 口径**；本地单跑受机器负载影响，**并发跑会出现跨测试污染**（见下条），故不建议用本机单跑数字作为基准 |
+| 跨测试污染 | 实测：全量 `-p no:randomly` 并行跑会出现 78 条假失败（单独跑即通过）。**结论以 CI 的增量/分模块门为准**，不要用本机一次全量跑的数字下判断 |
 | `skipped` 来源 | 全部是外部依赖缺失（docker live / Milvus live / Redis live / PG live），**非静默跳过** |
 | 技能模块新增测试 | `test_skills_store` / `test_skills_api` / `test_skill_injection` / `test_mcp_servers_store` / `test_mcp_servers_api` |
 
@@ -912,17 +913,19 @@ P50 **77.7ms**（缓存命中，整链 0 次 LLM 调用）vs P95 **3773ms**（�
 - **多进程 / 多副本容量未测**：现有吞吐数字是单进程 SQLite 形态，
   Redis / PG 竞争下的表现、长时间稳定性（内存增长、连接池耗尽）均未实测。
 - **生产镜像体积未实测**：目标 <2GB，但本机三个镜像源当时全部不可用，`docker build` 未跑通。
-- **MCP 只做到「配置 + 连通性核验」**，外部工具尚未接入 Agent 调用链。
+- **MCP 客户端已接入调用链，但只读边界是「显式声明」而非「自动判定」**：
+  外部 MCP server 必须显式配置 `read_only: true` 才会被注册进工具表，
+  非只读 server 一律跳过并记 warning（`app/core/integrations/mcp_client/registry.py`）。
+  已注册的外部工具走既有 `execute_tool` 安全链（审计 / 脱敏 / 限流），
+  但**工具本身的能力边界由 server 提供方负责** —— 本层不做静态分析。
 - **图片只登记元信息**：`image_analyze` 需单独配置视觉模型，未配时如实提示「未接视觉解析」，
   不做假承诺。
-- **前端部分单测与组件存在漂移**：全套 vitest 当前 **44 passed / 15 failed（共 59 个用例，7 个套件）**，
-  集中在 `security` / `account` / `DataSourcesView` / `KnowledgeView` / `FilesView` /
-  `team` / `test_settings_view` —— 根因是测试与组件长期漂移，不是功能缺陷。
-  15 条失败**全部是**文本 / 标签 / 角色类断言，其中一类典型是 `getByLabelText("当前密码")` 查不到：
-  组件把标签渲染成 `<div>` 而非 `<label>`，**改组件能同时补上 a11y 缺口**，
-  但这属于产品决策，尚未统一收口。
-  > 这 15 条与「换成 Tabler 图标」无关，已用**受控 A/B 实验**证明：把 `icons.tsx` 临时换回
-  > lucide 支撑后重跑同样 7 个套件，失败用例集合**逐条完全一致**（两侧独有集合均为空）。
+- **前端单测曾长期漂移，现已收口**：`npx vitest run` 实测
+  **27 套件 / 172 用例全部 passed（2026-11-20）**。
+  历史上那 15 条失败（文本 / 标签 / 角色类断言，集中在 `security` / `account` /
+  `DataSourcesView` / `KnowledgeView` / `FilesView` / `team` / `test_settings_view`）
+  曾长期挂账，现已修复；**其中「组件把 `<label>` 渲染成 `<div>`」一类同时是 a11y 缺口**，
+  若后续再出现同类失败，应优先当作可访问性缺陷处理，而不是改测试断言。
 
 ---
 
