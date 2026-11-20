@@ -327,3 +327,25 @@ def test_conflict_embedding_unavailable_falls_back(monkeypatch):
 def test_thresholds_are_ordered():
     """两个阈值方向相反、用途不同，必须满足 low < high。"""
     assert cm.LOW_TOPIC_SIMILARITY < cm.CALIBER_SIMILARITY_THRESHOLD
+
+
+def test_embedding_path_works_with_real_model():
+    """**真跑**嵌入模型，钉住语义路径可用。
+
+    背景：这个路径曾静默失效 —— `_embedding_similarity` 里写成了
+    `from ..tools import knowledge_tool`（少一层），相对导入解析成
+    `app.core.agents.tools`（不存在），异常被 fail-open 吞掉，
+    于是语义判据从未生效、只有否定词在兜底。**单测用 mock 抓不到这种 bug**
+    （mock 直接替换了 `_embedding_similarity`），必须真跑。
+    """
+    import time
+
+    t0 = time.time()
+    sim = cm._embedding_similarity("各区域营收是多少", "按区域汇总营收")
+    assert sim is not None, (
+        "语义路径不可用 —— 检查相对导入层级（应为 `...tools`）与嵌入模型是否加载")
+    assert sim > 0.5, f"同口径换说法的相似度应较高：{sim}"
+    # 嵌入已缓存，重复调用应很快（不再付模型加载）
+    t1 = time.time()
+    cm._embedding_similarity("测试", "测试")
+    assert (time.time() - t1) < 5.0

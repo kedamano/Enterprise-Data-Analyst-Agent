@@ -164,7 +164,11 @@ def _embedding_similarity(a: str, b: str) -> Optional[float]:
     if not a or not b:
         return None
     try:
-        from ..tools import knowledge_tool
+        # 注意是**三个点**：本模块在 app/core/agents/data_analyst/，
+        # `..tools` 会解析成 app/core/agents/tools（不存在），必须 `...tools`。
+        # 这个 bug 让语义路径在真实环境静默失效（异常被 fail-open 吞掉），
+        # 只有否定词兜底在工作 —— 单测用 mock 抓不到，必须真跑 embedding 才能发现。
+        from ...tools import knowledge_tool
 
         model = knowledge_tool._get_embed_model()
         if model is None:
