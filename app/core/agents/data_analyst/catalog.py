@@ -285,26 +285,93 @@ def score_entry(query_low: str, q_bigrams: set[str], entry: CatalogEntry) -> tup
     id_low = entry.id.lower()
 
     strong: list[str] = []
+
+    # ① 锚点表（手写，覆盖口语问句 → 域）
     for anchor, targets in _ANCHORS.items():
         if anchor not in query_low:
             continue
         for want_kind, want in targets:
+            w = want.lower()
             if want_kind == "metric":
-                if want_kind == "metric" and entry.kind != "metric":
+                if entry.kind != "metric":
                     continue
             else:
                 if entry.kind != "method":
                     continue
-            w = want.lower()
-            # 目标匹配：条目名包含 或 id 相等
             if w in name_low or w == id_low or (w in text and w in want):
                 strong.append(anchor)
+                break
+
+    # ② 标签**双向子串**命中（无需手写词表，方法文件自己的标签即覆盖）
+    #    单向包含对中文变体无效：标签「早停规则」vs 问句「早停」——
+    #    `标签 in 问句` 不成立，`问句词 in 标签` 才成立。两个方向都判。
+    #
+    #    **但必须过 bigram 确认**：中文 2 字滑窗极宽松，「今天天气怎么样」
+    #    会蒙中标签「口径可能不可比」里的「口径」（实测）。所以标签命中后
+    #    再要求「问句与条目文本有 ≥1 个共同 2-gram」，否则不算。
+    for tag in entry.tags:
+        t = str(tag or "").strip().lower()
+        if len(t) < 2 or not _tag_enabled(tag):
+            continue
+        if t in query_low or query_low_has_token(query_low, t):
+            # 确认：问句与该**标签本身**有共同 2-gram（不是与整段文本 ——
+            # 整段文本会让「口径可能不可比」这类长标签在全文里必然沾上
+            # 「口径」的 bigram，等于没确认）。标签短（≤12 字），足够判别。
+            tag_bigrams = {t[i:i + 2] for i in range(len(t) - 1)}
+            if (tag_bigrams & q_bigrams) - _STOP_BIGRAMS:
+                strong.append(t)
                 break
 
     if not strong:
         return 0, []
     weak = sum(1 for b in q_bigrams if b in text)
     return len(set(strong)) * 3 + (1 if weak else 0), sorted(set(strong))[:5]
+
+
+# 标签里「加载时机」这类是文件结构的元信息，不参与语义匹配
+_TAG_SKIP = {"加载时机", "一句话"}
+
+# 通用疑问/功能词：它们与业务无关，单独构成 bigram 时不许作为命中依据。
+# 实测踩坑：「这个数怎么算的」vs「今天天气怎么样」共享 bigram「怎么」→ 误命中。
+_STOP_BIGRAMS = {
+    "怎么", "怎样", "如何", "什么", "哪些", "哪个", "是不是", "能不能",
+    "可以", "需要", "想要", "请问", "帮我", "分析", "看看", "一下",
+    "the ", "ing", "ion", "ent", "for", "wit", "tho", "ose", "hat",
+}
+
+
+def _tag_enabled(tag: Any) -> bool:
+    return str(tag).strip() not in _TAG_SKIP
+
+
+def query_low_has_token(query_low: str, tag: str) -> bool:
+    """问句里是否有**任意 ≥2 字的连续子串**落在标签内。
+
+    例：tag=「早停规则」，query=「实验早停怎么做」→ 「早停」在 tag 内 → 命中。
+    实现：滑窗取问句里所有 2..min(8,len(tag)) 字子串，任一在 tag 中即算。
+    """
+    if not query_low or not tag:
+        return False
+    n = len(query_low)
+    for size in (2, 3, 4):
+        if size > len(tag):
+            break
+        for i in range(0, max(0, n - size + 1)):
+            piece = query_low[i:i + size]
+            # 只比较「像词」的片段（全中文或全 ASCII），避免跨语噪声
+            if not _is_wordish(piece):
+                continue
+            if piece in tag:
+                return True
+    return False
+
+
+def _is_wordish(s: str) -> bool:
+    if not s:
+        return False
+    cjk = sum(1 for c in s if "\u4e00" <= c <= "\u9fff")
+    asc = sum(1 for c in s if c.isascii() and (c.isalnum() or c in "_-"))
+    return cjk == len(s) or asc == len(s)
 
 
 def match_catalog(query: str, catalog: Optional[Catalog] = None, *,

@@ -349,3 +349,37 @@ def test_embedding_path_works_with_real_model():
     t1 = time.time()
     cm._embedding_similarity("测试", "测试")
     assert (time.time() - t1) < 5.0
+
+
+# --------------------------------------------------------------------------- #
+# 发现层覆盖度：标签双向子串命中（不靠手写词表）
+# --------------------------------------------------------------------------- #
+@pytest.mark.parametrize("query,expect_kw", [
+    ("实验早停怎么做", "实验设计与增长分析"),
+    ("样本量多少才够", "统计严谨"),
+    ("漏斗转化率怎么提", "销售管道与商机分析"),
+    ("报表给管理层看", "决策简报"),
+    ("色盲也能看的图", "可视化工程"),
+    ("预算滚动预测", "FP&A"),
+    ("部门费用对比", "FP&A"),
+    ("归因贡献度", "拆解与归因"),
+])
+def test_tag_based_hit_without_handwritten_anchors(query, expect_kw):
+    """这些问法**不在锚点表里** —— 靠方法文件自身的标签命中。
+
+    背景：原先只有手写锚点表（~17 词），没覆盖的问法静默不注入（不出错，但没收益）。
+    改为标签双向子串后，方法文件里写的标签即覆盖。
+    """
+    d = cat.match_catalog(query, top_n=3)
+    names = " ".join(h.entry.name for h in d.hits)
+    assert expect_kw in names, f"{query} 应命中 {expect_kw}：{names}"
+
+
+@pytest.mark.parametrize("query", ["今天天气怎么样", "帮我写首诗", "公司战略是什么"])
+def test_irrelevant_queries_do_not_hit(query):
+    """无关问句必须**零命中** —— 否则「未命中不占预算」这条纪律失效。
+
+    踩过的坑：通用疑问词「怎么」让「今天天气怎么样」蒙中标签「这个数怎么算的」。
+    现在停用 bigram 表拦住。
+    """
+    assert cat.match_catalog(query, top_n=5).hits == [], query
