@@ -40,10 +40,26 @@ metadata:
 | 总量变化要归因、要拆贡献度 | `references/decomposition.md` |
 | 要做显著性/对比/样本量判断 | `references/statistical-rigor.md` |
 | 要选图表 / 避免图表误导 | `references/chart-selection.md` |
+| 要选图表 / 感知诚实 / 色盲安全 / 渲染性能 | `references/visualization-engineering.md` |
 | 要写业务报告 / 汇报 | `references/decision-briefs.md` |
 | 遇到异常模式、不确定怎么判 | `references/pitfalls.md` |
+| **财务**：三表、DCF、可比、单位经济、敏感性 | `references/finance.md` |
+| **FP&A**：预算、滚动预测、差异分析、MBR | `references/fpa.md` |
+| **销售**：管道速度、覆盖率、商机健康度、预测 | `references/sales-pipeline.md` |
+| **实验**：A/B 设计、样本量、功效、早停规则 | `references/experimentation.md` |
 
 **加载原则**：一次只加载当前任务需要的 1–2 个文件。不要全量读取。
+
+## Capability Map —— 六域能力
+
+| 域 | 触发信号 | 方法文件 |
+|---|---|---|
+| 通用分析（底座） | 所有任务 | metric-contracts / decomposition / statistical-rigor / pitfalls |
+| 财务分析 | 营收/成本/利润/预算/估值 | `finance.md` |
+| FP&A 规划 | 预算/预测/MBR/年度规划 | `fpa.md` |
+| 销售与管道 | 管道/商机/漏斗/佣金 | `sales-pipeline.md` |
+| 实验与增长 | 实验/A-B/灰度/功能开关 | `experimentation.md` |
+| 可视化工程 | 图表/看板/可视化交付 | `visualization-engineering.md` + `chart-selection.md` |
 
 ## Statistical Rigor Checklist（常驻，无需加载文件）
 
