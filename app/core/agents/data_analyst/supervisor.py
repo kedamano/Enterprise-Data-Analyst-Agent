@@ -15,6 +15,7 @@ otherwise the existing single-thread pipeline handles the request.
 """
 from __future__ import annotations
 
+import json
 import logging
 import time
 import uuid
@@ -44,6 +45,39 @@ class SubTask:
     dimensions: list[str] = field(default_factory=list)
     priority: int = 0      # 并行优先级（0 为最高；同 priority 可并发）
     depends_on: list[str] = field(default_factory=list)  # 依赖的 sub_id
+    # 标准交接契约（7 要素，全部带默认值，保持向后兼容）
+    identity: str = ""                      # 子任务身份/角色，如「区域营收分析员」
+    scope: str = ""                         # 做什么 / 不做什么
+    constraints: list[str] = field(default_factory=list)   # 约束，如「只用主源」「只读」「不得跨源 join」
+    context: list[str] = field(default_factory=list)       # 携带的父级上下文：父 objective / 时间范围 / 口径
+    output_format: dict[str, Any] = field(default_factory=dict)  # 期望产物
+    stop_condition: list[str] = field(default_factory=list)       # 停止条件
+
+    def to_contract(self) -> dict[str, Any]:
+        """序列化为标准交接契约（7 要素）。"""
+        return {
+            "identity": self.identity,
+            "objective": self.objective,
+            "scope": self.scope,
+            "constraints": list(self.constraints),
+            "context": list(self.context),
+            "output_format": dict(self.output_format),
+            "stop_condition": list(self.stop_condition),
+        }
+
+    def contract_text(self) -> str:
+        """把契约渲染成可读文本（交接给子 agent 的说明书）。"""
+        of = json.dumps(self.output_format, ensure_ascii=False) if self.output_format else "(未指定)"
+        return chr(10).join([
+            f"# 子任务契约 {self.sub_id}: {self.title}",
+            f"- identity: {self.identity}",
+            f"- objective: {self.objective}",
+            f"- scope: {self.scope or '(未指定)'}",
+            f"- constraints: {'; '.join(self.constraints) if self.constraints else '(无)'}",
+            f"- context: {'; '.join(self.context) if self.context else '(无)'}",
+            f"- output_format: {of}",
+            f"- stop_condition: {'; '.join(self.stop_condition) if self.stop_condition else '(无)'}",
+        ])
 
 
 # --------------------------------------------------------------------------- #
@@ -134,6 +168,7 @@ def plan_subtasks(state: AgentState, max_subtasks: int = 4) -> list[SubTask]:
         for met in metrics:
             if len(subtasks) >= max_subtasks:
                 break
+            _base = _contract_from_state(state)
             sub = SubTask(
                 sub_id=f"sub_{len(subtasks)}",
                 title=f"{dim}{met}分析",
@@ -143,6 +178,12 @@ def plan_subtasks(state: AgentState, max_subtasks: int = 4) -> list[SubTask]:
                 dimensions=[dim],
                 priority=priority,
                 depends_on=[],
+                identity=f"{dim}{met}分析员",
+                scope=f"只分析 {dim} 维度下的 {met} 指标，不跨维度对比，不下全局结论",
+                constraints=list(_base["constraints"]),
+                context=list(_base["context"]),
+                output_format={"report": "markdown", "metrics": ["数值结论"]},
+                stop_condition=["拿到 1 条可溯源结论即停"],
             )
             subtasks.append(sub)
         if len(subtasks) >= max_subtasks:
@@ -161,6 +202,7 @@ def _make_single_subtask(
     dimensions: list[str],
 ) -> SubTask:
     """Build a single SubTask that wraps the original query unchanged."""
+    _base = _contract_from_state(state)
     return SubTask(
         sub_id="sub_0",
         title="综合分析",
@@ -170,6 +212,12 @@ def _make_single_subtask(
         dimensions=dimensions,
         priority=0,
         depends_on=[],
+        identity="综合分析员",
+        scope="完整回答父级问题，不拆分、不遗漏指标与维度",
+        constraints=list(_base["constraints"]),
+        context=list(_base["context"]),
+        output_format={"report": "markdown", "metrics": ["数值结论"]},
+        stop_condition=["拿到可溯源结论即停"],
     )
 
 
@@ -307,6 +355,125 @@ def _topological_bands(subtasks: list[SubTask]) -> list[list[SubTask]]:
     return bands
 
 
+def _contract_from_state(state: AgentState) -> dict[str, Any]:
+    """从父级 AgentState 派生契约要素（确定性，不额外调 LLM）。
+
+    只派生父子任务共享的 constraints / context；objective、identity、scope、
+    output_format、stop_condition 由各构造点按子任务语义填写。
+    """
+    ctx = state.context
+    parent_objective = (ctx.objective if ctx and ctx.objective else state.user_query) or ""
+    context_list: list[str] = []
+    if parent_objective:
+        context_list.append(f"父目标: {parent_objective}")
+    if ctx:
+        tr = ctx.time_range
+        if tr and (tr.start or tr.end):
+            tr_text = f"{tr.start or '最早'} ~ {tr.end or '最新'}"
+            if tr.timezone:
+                tr_text += f"（时区 {tr.timezone}）"
+            context_list.append(f"时间范围: {tr_text}")
+        if ctx.comparison and (ctx.comparison.type or ctx.comparison.period):
+            comp = " / ".join(x for x in (ctx.comparison.type, ctx.comparison.period) if x)
+            context_list.append(f"口径/对比基准: {comp}")
+        if ctx.analysis_object:
+            context_list.append(f"分析对象: {', '.join(ctx.analysis_object)}")
+    if not context_list:
+        context_list.append(f"父查询: {state.user_query or '(空)'}")
+    constraints: list[str] = []
+    if ctx and ctx.constraints:
+        constraints.extend(list(ctx.constraints))
+    defaults = ("只读：禁止 DDL/DML", "不得跨源 join：只用子任务自身查询结果", "独立执行：不依赖兄弟子任务结果")
+    for d in defaults:
+        if d not in constraints:
+            constraints.append(d)
+    return {"constraints": constraints, "context": context_list}
+
+
+# --------------------------------------------------------------------------- #
+# Step 4a: worker 蒸馏摘要（schema 化输出，防 Supervisor 上下文饱和）
+# --------------------------------------------------------------------------- #
+@dataclass
+class SubTaskSummary:
+    """子任务交给 Supervisor 的**蒸馏摘要**（确定性抽取，不发 LLM）。
+
+    只汇总结论层面的信息：关键发现 / 指标 / 局限 / 证据数 / 置信度，
+    全量报告由调用方存入 metadata（``full_reports``）而不是塞进 master_report。
+    """
+    sub_id: str
+    title: str
+    status: str
+    objective: str
+    key_findings: list[str] = field(default_factory=list)
+    metrics: list[dict[str, Any]] = field(default_factory=list)
+    limitations: list[str] = field(default_factory=list)
+    evidence_count: int = 0
+    confidence: float = 0.0
+
+    def as_dict(self) -> dict[str, Any]:
+        return {
+            "sub_id": self.sub_id,
+            "title": self.title,
+            "status": self.status,
+            "objective": self.objective,
+            "key_findings": list(self.key_findings),
+            "metrics": [dict(m) for m in self.metrics],
+            "limitations": list(self.limitations),
+            "evidence_count": self.evidence_count,
+            "confidence": round(float(self.confidence), 4),
+        }
+
+
+def summarize_subtask(state: AgentState, subtask: SubTask) -> SubTaskSummary:
+    """确定性抽取子任务蒸馏摘要（不额外调 LLM）。
+
+    数据来源：
+    - key_findings: ``state.analysis.findings[].finding``
+    - metrics:      ``state.analysis.metrics``
+    - limitations:  ``state.analysis.limitations``
+    - evidence_count: 各 finding 的 evidence 条数之和
+    - confidence:   ``state.reflection.confidence``；无 reflection 时取 findings 置信度均值
+    """
+    analysis = state.analysis
+    findings = list(analysis.findings) if analysis else []
+    key_findings = [f.finding for f in findings if f.finding]
+    metrics = [dict(m) for m in (analysis.metrics if analysis else [])]
+    limitations = list(analysis.limitations) if analysis else []
+    evidence_count = sum(len(f.evidence) for f in findings)
+    if state.reflection is not None:
+        confidence = float(state.reflection.confidence or 0.0)
+    else:
+        confs = [float(f.confidence or 0.0) for f in findings if f.confidence is not None]
+        confidence = sum(confs) / len(confs) if confs else 0.0
+    return SubTaskSummary(
+        sub_id=subtask.sub_id,
+        title=subtask.title,
+        status=state.status or "UNKNOWN",
+        objective=subtask.objective,
+        key_findings=key_findings,
+        metrics=metrics,
+        limitations=limitations,
+        evidence_count=evidence_count,
+        confidence=confidence,
+    )
+
+
+def _render_metric(metric: dict[str, Any]) -> str:
+    """把 analysis.metrics 里的一个指标 dict 渲染成一行可读文本。"""
+    name = metric.get("metric") or metric.get("name") or metric.get("指标") or "(指标)"
+    value = metric.get("value")
+    if value is None:
+        value = metric.get("current") or metric.get("数值")
+    extra = []
+    for key in ("period", "comparison", "unit", "基准", "note"):
+        if key in metric and metric[key] not in (None, ""):
+            extra.append(f"{key}={metric[key]}")
+    text = f"{name}: {value}"
+    if extra:
+        text += "（" + "，".join(str(e) for e in extra) + "）"
+    return text
+
+
 # --------------------------------------------------------------------------- #
 # Step 4: merge all sub-reports into a master report
 # --------------------------------------------------------------------------- #
@@ -316,30 +483,58 @@ def _merge_reports(
     bands: list[list[SubTask]],
     total_wall_ms: float,
 ) -> tuple[str, dict[str, Any]]:
-    """Merge all sub-task reports into a single master report string."""
+    """把各子任务**蒸馏摘要**合并成 master_report（防 Supervisor 瓶颈）。
+
+    worker 返回的**全量报告**不进 master_report，只写入
+    ``supervisor_meta["full_reports"]``（metadata 兜底存取）。
+    失败子任务以错误占位呈现，不影响其它子任务与主报告的产出。
+    """
     sections: list[str] = []
-    sections.append("# 综合分析报告（Supervisor 并行子任务）\n")
+    sections.append("# 综合分析报告（Supervisor 并行子任务 · 蒸馏摘要）")
+    full_reports: dict[str, dict[str, Any]] = {}
     for subtask in subtasks:
         sub_state = subtask_results.get(subtask.sub_id)
+        full_reports[subtask.sub_id] = {
+            "title": subtask.title,
+            "status": sub_state.status if sub_state else "NOT_EXECUTED",
+            "error": sub_state.error if sub_state else None,
+            "full_report": (sub_state.report or "") if sub_state else "",
+            "contract": subtask.to_contract(),
+        }
         if sub_state is None:
-            sections.append(f"## {subtask.title}: [子任务 {subtask.sub_id} 未执行]\n")
+            sections.append(f"## {subtask.title}: [子任务 {subtask.sub_id} 未执行]")
             continue
         if sub_state.status in ("ERROR", "FAILED"):
             err = sub_state.error or sub_state.status
             sections.append(
-                f"## {subtask.title}: [子任务 {subtask.sub_id} 失败]\n\n"
-                f"> 错误信息: {err}\n"
+                chr(10).join([
+                    f"## {subtask.title}: [子任务 {subtask.sub_id} 失败]",
+                    f"> 错误信息: {err}",
+                ])
             )
             continue
-        report_text = sub_state.report or "(无报告)"
-        sections.append(f"## {subtask.title}:\n\n{report_text}\n")
+        summary = summarize_subtask(sub_state, subtask)
+        lines = [f"## {subtask.title}（{subtask.sub_id}）:"]
+        if summary.key_findings:
+            lines.append("**关键发现**")
+            lines.extend(f"- {f}" for f in summary.key_findings)
+        if summary.metrics:
+            lines.append("**指标**")
+            lines.extend(f"- {_render_metric(m)}" for m in summary.metrics)
+        if summary.limitations:
+            lines.append("**局限**")
+            lines.extend(f"- {lim}" for lim in summary.limitations)
+        lines.append(f"> 置信度 {summary.confidence:.2f} · 证据 {summary.evidence_count} 条")
+        sections.append(chr(10).join(lines))
 
-    master_report = "\n---\n".join(sections)
+    sep = chr(10) + "---" + chr(10)
+    master_report = sep.join(sec.rstrip(chr(10)) for sec in sections)
     supervisor_meta: dict[str, Any] = {
         "total_subtasks": len(subtasks),
         "parallel_bands": len(bands),
         "total_wall_time_ms": int(total_wall_ms),
         "subtask_ids": [st.sub_id for st in subtasks],
+        "full_reports": full_reports,
     }
     return master_report, supervisor_meta
 

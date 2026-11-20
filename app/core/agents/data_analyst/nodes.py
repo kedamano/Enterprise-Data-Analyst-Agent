@@ -908,6 +908,13 @@ def build_executor_params(state: AgentState, step: PlanStep) -> dict[str, Any]:
                 "title": ctx.objective[:30] or "chart"}
     if tool == "knowledge_search":
         return {"query": ctx.objective, "top_k": 4}
+    if tool.startswith("mcp__"):
+        # P1-3：外部工具的参数由计划步骤的 input 直接给（schema 来自 server 的 tools/list）。
+        # 只透传 JSON 可序列化的对象；下划线私有键不外发。
+        inp = getattr(step, "input", None) or {}
+        if isinstance(inp, dict):
+            return {str(k): v for k, v in inp.items() if not str(k).startswith("_")}
+        return {}
     if tool == "generate_report":
         return {"analysis": state.analysis.model_dump(),
                 "reflection": state.reflection.model_dump() if state.reflection else None,
@@ -971,6 +978,14 @@ def _skills_payload(state: AgentState) -> dict[str, Any]:
 @trace("context")
 def run_context(state: AgentState) -> AgentState:
     state.status = "UNDERSTAND"
+    # P1-3：外部 MCP 工具发现是慢操作（npx 冷启动几十秒）——只起后台 daemon 线程，
+    # 本轮主链路**不等它**；首次调用若还没探测完，execute_tool 会自己懒加载。
+    try:
+        from ....core.integrations.mcp_client.registry import warm_up_async
+
+        warm_up_async()
+    except Exception:
+        pass
 
     # 短期记忆召回；超限历史先做滚动摘要（05 记忆 Q8：有界不丢早期硬约束）
     short_mem = short_term.get_all(state.session_id)
@@ -1250,6 +1265,37 @@ def run_planner(state: AgentState) -> AgentState:
             task_context["available_tools"] = tool_names
             state.metadata["routed_tools"] = tool_names
             state.metadata["tool_routing"] = {"routed": True, "selected": len(tool_names)}
+        # P1-3：外部只读 MCP 工具也必须是 planner **看得见**的候选，否则注册了也调不到。
+        # 与内置同一原则：**小集合全给**（`routed=False` 时内置也没做路由），
+        # 只有内置已路由（工具多）时才对外部工具做同口径收敛。
+        try:
+            from ....core.integrations.mcp_client.registry import discover_mcp_specs
+
+            mcp_specs = discover_mcp_specs()
+            if mcp_specs:
+                names = sorted(mcp_specs)
+                if routed:
+                    from ....core.tools.routing import route_tools
+
+                    names = route_tools(
+                        state.user_query, specs=mcp_specs,
+                        top_k=int(getattr(get_settings(), "mcp_tool_top_k", 4) or 4))
+                current = task_context.get("available_tools")
+                if current is None:
+                    task_context["available_tools"] = names
+                elif isinstance(current, list):
+                    task_context["available_tools"] = list(current) + [
+                        n for n in names if n not in current]
+                else:
+                    task_context["available_tools"] = names
+                state.metadata["mcp_tools"] = names
+                task_context["external_tools"] = [
+                    {"name": n, "description": mcp_specs[n].description,
+                     "input_schema": mcp_specs[n].input_schema}
+                    for n in names
+                ]
+        except Exception as exc:  # 外部工具发现失败绝不影响内置链路
+            state.metadata["mcp_tools_error"] = str(exc)
     except Exception as exc:  # 路由故障不得打断规划（回退全量工具说明）
         state.metadata["tool_routing_error"] = str(exc)
     # ATTACH/03：把「用户上传了哪些可查询表」显式喂给 Planner。

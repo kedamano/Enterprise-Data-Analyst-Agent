@@ -89,6 +89,35 @@ def test_update_enabled_delete(client):
     assert client.get(f"/api/v1/mcp/servers/{sid}").status_code == 404
 
 
+def test_read_only_roundtrip_and_defaults_false(client):
+    """read_only 必须显式勾选；缺省为非只读（不注册进 Agent）。"""
+    r = client.post("/api/v1/mcp/servers", json={
+        "name": "legacy", "transport": "stdio", "command": "cmd"})
+    assert r.status_code == 201
+    assert r.json()["read_only"] is False
+
+    sid = client.post("/api/v1/mcp/servers", json={
+        "name": "ro", "transport": "stdio", "command": "cmd", "read_only": True}).json()["id"]
+    assert client.get(f"/api/v1/mcp/servers/{sid}").json()["read_only"] is True
+
+    upd = client.put(f"/api/v1/mcp/servers/{sid}", json={"read_only": False})
+    assert upd.status_code == 200 and upd.json()["read_only"] is False
+
+
+def test_agent_tools_lists_only_read_only(client, monkeypatch):
+    from app.config import get_settings
+
+    monkeypatch.setattr(get_settings(), "mcp_client_timeout_s", 1.0)
+    client.post("/api/v1/mcp/servers", json={
+        "name": "writer", "transport": "stdio", "command": "cmd"})
+
+    r = client.get("/api/v1/mcp/servers/agent/tools")
+    assert r.status_code == 200
+    body = r.json()
+    assert body["total"] == 0
+    assert any(s.get("reason") == "not_read_only" for s in body["skipped"])
+
+
 def test_unknown_id_404(client):
     assert client.get("/api/v1/mcp/servers/nope").status_code == 404
     assert client.put("/api/v1/mcp/servers/nope", json={"name": "x"}).status_code == 404

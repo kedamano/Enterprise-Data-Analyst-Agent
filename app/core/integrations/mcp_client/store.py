@@ -92,6 +92,9 @@ def normalize_server(data: dict[str, Any]) -> dict[str, Any]:
         "name": name,
         "transport": transport,
         "enabled": bool(data.get("enabled", True)),
+        # 只读是接入 Agent 的硬门槛：**缺省为 false**，必须显式勾选。
+        # 这样历史配置/手写 JSON 不会因为漏字段而被误当成只读放大权限。
+        "read_only": data.get("read_only") is True,
     }
     if transport == "stdio":
         command = str(data.get("command") or "").strip()

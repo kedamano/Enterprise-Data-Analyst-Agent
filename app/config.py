@@ -422,6 +422,9 @@ class Settings(BaseSettings):
     mcp_servers_path: str = "data/mcp_servers.json"
     # 连接测试/列工具的超时（秒）。外部 server 冷启动（npx 拉包）可能较慢，给足余量。
     mcp_client_timeout_s: float = 30.0
+    # P1-3：planner 已启用工具路由时，外部 MCP 工具最多注入几个（防 prompt 被撑爆）。
+    # 工具少时直接全给（与内置工具路由同一套“小集合不路由”原则）。
+    mcp_tool_top_k: int = 4
     # SEMANTIC/01 业务语义层：维表枚举采集上限与缓存时长
     profile_enum_max_cardinality: int = 20   # > 此基数的列不采枚举（避免高基数列）
     profile_enum_max_values: int = 20        # 每个维表最多取多少个取值

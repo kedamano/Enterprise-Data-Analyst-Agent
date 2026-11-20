@@ -20,7 +20,7 @@ from ..agents.data_analyst.state import ToolResult
 from ...config import get_settings
 from ...infrastructure.observability.metrics import record_tool_call
 from .errors import ErrorClass, classify_error
-from .specs import AUDIT_LOG, TOOL_SPECS, RateLimiter
+from .specs import AUDIT_LOG, TOOL_SPECS, RateLimiter, ToolPermission, ToolSpec
 from . import (
     freeform,
     knowledge_tool,
@@ -95,10 +95,98 @@ def session_workdir(session_id: str) -> Path:
     return wd
 
 
+
+def _is_mcp_tool(name: str) -> bool:
+    return str(name or "").startswith("mcp__")
+
+
+def _spec_for(tool: str):
+    """内置规格优先；外部 MCP 工具按只读数据面即时生成规格。
+
+    **不写回 TOOL_SPECS**：那份表是 `/mcp/tools` 的暴露权威，外部工具混进去
+    会被反向暴露给别的 MCP client。
+    """
+    spec = TOOL_SPECS.get(tool)
+    if spec is not None:
+        return spec
+    fn = REGISTRY.get(tool)
+    if getattr(fn, "is_external", False):
+        try:
+            return fn.spec
+        except Exception:
+            return None
+    if _is_mcp_tool(tool):
+        timeout_s = max(1, int(float(getattr(get_settings(), "mcp_client_timeout_s", 30.0) or 30.0)))
+        return ToolSpec(
+            name=tool,
+            description="外部 MCP 只读工具",
+            permission=ToolPermission.READ_DATA,
+            timeout_s=timeout_s,
+            data_scope="mcp:external",
+            rate_limit_per_min=30,
+            audit_policy="ALWAYS",
+        )
+    return None
+
+
+def _mcp_param_summary(tool: str, params: dict[str, Any]) -> dict[str, Any]:
+    """只留工具名 + 参数摘要：外部调用参数可能很大，不能原样进上下文/审计。"""
+    def _summ(value: Any) -> Any:
+        if isinstance(value, str):
+            return value[:200] + f"…[{len(value)}字符]" if len(value) > 200 else value
+        if isinstance(value, (list, tuple)):
+            return {"_type": "list", "count": len(value),
+                    "preview": [_summ(v) for v in list(value)[:3]]}
+        if isinstance(value, dict):
+            return {"_type": "dict", "count": len(value),
+                    "keys": [str(k) for k in list(value)[:10]]}
+        return value
+
+    return {"tool": tool,
+            "args": {str(k): _summ(v) for k, v in (params or {}).items()}}
+
+
+def _record_mcp_state(session_id: str, tool: str, result: ToolResult) -> None:
+    """把外部工具调用写进当前 AgentState.metadata（仅外部工具）。
+
+    `execute_tool` 的签名没有 state；这里沿调用栈找最近的同 session AgentState。
+    只读 metadata，不改任何内置工具行为；找不到 state 就静默跳过。
+    """
+    try:
+        record = {
+            "tool": tool,
+            "server_id": tool.split("__", 2)[1] if tool.count("__") >= 2 else "",
+            "step_id": result.step_id,
+            "status": result.status,
+            "error": (result.error or "")[:300] or None,
+            "error_class": result.error_class,
+            "execution_time_ms": result.execution_time_ms,
+            "attempts": result.attempts,
+        }
+        import sys
+
+        frame = sys._getframe(1)
+        for _ in range(12):
+            candidate = frame.f_locals.get("state")
+            if (candidate is not None
+                    and isinstance(getattr(candidate, "metadata", None), dict)
+                    and str(getattr(candidate, "session_id", "")) == str(session_id)):
+                calls = candidate.metadata.setdefault("mcp_calls", [])
+                if isinstance(calls, list):
+                    calls.append(record)
+                    del calls[:-50]  # 有界：只留最近 50 条，防长期运行膨胀
+                return
+            frame = frame.f_back
+            if frame is None:
+                return
+    except Exception:
+        return
+
+
 def _audit(step_id: str, tool: str, session_id: str, result: ToolResult | None = None,
            status: str = "", error: str | None = None, error_class: str | None = None) -> None:
     """Append one JSONL audit record (spec §22 audit_policy=ALWAYS)."""
-    spec = TOOL_SPECS.get(tool)
+    spec = _spec_for(tool)
     if spec is None or spec.audit_policy != "ALWAYS":
         return
     try:
@@ -121,22 +209,37 @@ def _audit(step_id: str, tool: str, session_id: str, result: ToolResult | None =
         from ...core.security.audit_store import record as _store_record
 
         _store_record("tool", record, path=AUDIT_LOG)
+        if _is_mcp_tool(tool) and result is not None:
+            _record_mcp_state(session_id, tool, result)
     except Exception:  # 审计绝不能打断工具调用
         return
 
 
 def execute_tool(step_id: str, tool: str, params: dict[str, Any], session_id: str = "") -> ToolResult:
     started = time.time()
+    is_external = _is_mcp_tool(tool)
+    mcp_error: str | None = None
+    if tool not in REGISTRY and is_external:
+        try:
+            from ..integrations.mcp_client.registry import resolve_mcp_binding_with_error
+
+            _binding, mcp_error = resolve_mcp_binding_with_error(tool)
+        except Exception as exc:
+            mcp_error = f"{type(exc).__name__}: {exc}"
     if tool not in REGISTRY:
         res = ToolResult(
             step_id=step_id, tool=tool, status="FAILED",
-            error=f"未知工具: {tool}", error_class="NON_RETRYABLE",
+            input=_mcp_param_summary(tool, params) if is_external else params,
+            error=(f"MCP 工具暂不可用：{mcp_error or '未找到可用的只读 server'}"
+                   if is_external else f"未知工具: {tool}"),
+            error_class="RETRYABLE" if is_external else "NON_RETRYABLE",
             execution_time_ms=int((time.time() - started) * 1000),
         )
         record_tool_call(tool, time.time() - started, False)
         _audit(step_id, tool, session_id, res)
         return res
-    spec = TOOL_SPECS.get(tool)
+    spec = _spec_for(tool)
+    input_for_result = _mcp_param_summary(tool, params) if is_external else params
     # 速率限制（per session+tool 滑动窗口，§22 rate_limit）
     if spec and not _RATE_LIMITER.allow((session_id, tool), spec.rate_limit_per_min):
         res = ToolResult(
@@ -186,14 +289,14 @@ def execute_tool(step_id: str, tool: str, params: dict[str, Any], session_id: st
             raw = _cap_output(raw or {}) if isinstance(raw, dict) else raw
             ok = bool(raw.get("ok", True)) if isinstance(raw, dict) else True
             if ok or attempt >= max_attempts:
-                res = _to_result(step_id, tool, params, raw or {}, ok, attempt, started, wd,
+                res = _to_result(step_id, tool, input_for_result, raw or {}, ok, attempt, started, wd,
                                  full_rows=full_rows, session_id=session_id)
                 _audit(step_id, tool, session_id, res)
                 return res
             # 失败且还有重试额度 → 仅 RETRYABLE 错误重试（错误处理协议 §23）
             last_raw = raw
             if classify_error(raw.get("error")) is not ErrorClass.RETRYABLE:
-                res = _to_result(step_id, tool, params, raw, False, attempt, started, wd,
+                res = _to_result(step_id, tool, input_for_result, raw, False, attempt, started, wd,
                                      session_id=session_id)
                 _audit(step_id, tool, session_id, res)
                 return res
@@ -201,7 +304,7 @@ def execute_tool(step_id: str, tool: str, params: dict[str, Any], session_id: st
             last_raw = {"ok": False, "error": str(exc)}
             if classify_error(str(exc)) is not ErrorClass.RETRYABLE or attempt >= max_attempts:
                 res = ToolResult(
-                    step_id=step_id, tool=tool, status="FAILED", input=params,
+                    step_id=step_id, tool=tool, status="FAILED", input=input_for_result,
                     error=str(exc),
                     error_class=classify_error(str(exc)).value, attempts=attempt,
                     execution_time_ms=int((time.time() - started) * 1000),
@@ -209,7 +312,7 @@ def execute_tool(step_id: str, tool: str, params: dict[str, Any], session_id: st
                 _audit(step_id, tool, session_id, res)
                 return res
     # 循环耗尽（理论上不可达，防御性兜底）
-    res = _to_result(step_id, tool, params, last_raw, False, max_attempts, started,
+    res = _to_result(step_id, tool, input_for_result, last_raw, False, max_attempts, started,
                      str(session_workdir(session_id)), session_id=session_id)
     _audit(step_id, tool, session_id, res)
     return res

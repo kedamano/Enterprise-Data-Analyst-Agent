@@ -4,7 +4,7 @@
 """
 from __future__ import annotations
 
-from .client import MCPClientError, probe
+from .client import MCPClientError, call_tool, probe
 from .store import MCPServerStore, get_mcp_server_store, normalize_server, redact
 
 __all__ = [
@@ -13,5 +13,6 @@ __all__ = [
     "normalize_server",
     "redact",
     "probe",
+    "call_tool",
     "MCPClientError",
 ]

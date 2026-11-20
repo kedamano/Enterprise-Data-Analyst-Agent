@@ -110,11 +110,74 @@
 
 **验收**：契约字段齐备；worker 输出强制 schema；子任务上下文隔离（互不污染）。
 
+**已落地（2026-11-20）**：
+
+- **交接契约 7 要素**：`SubTask` 新增 `identity / scope / constraints / context / output_format / stop_condition`（`objective` 原有），全部带默认值保持向后兼容；新增 `to_contract()`（dict 序列化）与 `contract_text()`（可读文本渲染）。
+- **契约必填**：`plan_subtasks()` 生成子任务（含单任务回退路径 `_make_single_subtask`）时从父 `AgentState` 派生 `context`（父目标 / 时间范围 / 口径 / 分析对象）与默认约束（只读、不得跨源 join、独立执行），并填 identity / scope / output_format / stop_condition，不留空。
+- **蒸馏摘要防瓶颈**：新增 `SubTaskSummary`（`sub_id / title / status / objective / key_findings / metrics / limitations / evidence_count / confidence`）与确定性 `summarize_subtask()`（无额外 LLM；从 `analysis.findings / analysis.metrics / analysis.limitations / analysis.reflection.confidence / tool evidence` 抽取）。`_merge_reports()` 的 master_report 只放蒸馏摘要（标题 + 关键发现 + 指标 + 局限 + 置信度/证据数），全量报告与契约存入 `metadata["supervisor"]["full_reports"]`。
+- **错误隔离**：失败子任务以错误占位呈现，其它子任务摘要正常合并，主报告状态仍为 FINISH。
+- **单任务路径不变**：`run_supervisor` 对单子任务直接返回 `parent_state`，不走蒸馏/merge。
+
+**真跑证据**（2026-11-20，`venv/Scripts/python.exe -m pytest -q tests/test_supervisor_contract.py tests/test_supervisor.py`）：
+
+```
+.................                                                        [100%]
+17 passed in 1.52s
+```
+
+
 ### P1-3 MCP 外部工具接入调用链（对应 G7）
 
 **目标**：已配置的外部 MCP server 工具进入 REGISTRY 可被 Agent 调用。
 
 **注意**：**只做只读工具**；接入后必须走现有 `execute_tool` 的鉴权/限流/审计，不重写安全。
+
+**已落地（2026-11-20）**：
+
+- **注册层**：新增 `app/core/integrations/mcp_client/registry.py`。`load_enabled_servers()` 读启用配置；`build_mcp_tools()` 逐个 `probe()` 发现工具；`register_mcp_tools()` 写入 `REGISTRY` 并返回 `{server_id: [工具名]}`。
+- **命名空间**：一律 `mcp__<server_id>__<tool>`。与内置同名（如外部也叫 `sql_query`）不会覆盖——内置键仍在，外部是另一个键；工具名自带 `__` 的会被拒绝（防解析歧义）。
+- **只读硬门槛**：server 配置 `read_only: true` 才注册；**缺省是 false**（历史 JSON / 手写配置漏字段不会被误放大）。工具级 `read_only: false` 再收紧一层；非只读 server 跳过并 warning，返回 `skipped.reason=not_read_only`。
+- **调用链**：`execute_tool` 先查内置，未命中且是 `mcp__` 命名空间才懒加载外部工具。**安全链路完全复用**：RBAC（`READ_DATA`）→ 限流（30/min）→ `_cap_output`（2000 行 / 20000 字符）→ `apply_masking` → `drop_denied_columns` → `_audit`。
+- **输入只留摘要**：`ToolResult.input` 为 `{tool, args}`，字符串 >200 字符、列表/字典只留计数与预览；不落外部原始大 payload。
+- **输出脱敏**：外部返回规整成顶层 `rows`（嵌套容器转字符串、单元格 2000 字符封顶），原始 `text`/`structured` **不透传**——否则会绕过 `mask_rows` 成为 PII 盲区。
+- **失败即结果**：`probe` 超时/抛错、调用超时、非 dict 返回都转结构化 `ToolResult(status="FAILED")`，外部工具错误类为 `RETRYABLE`；**永不抛异常**。
+- **冷启动**：probe 结果按 `server_id + 配置指纹` 进程级缓存（成功 5 分钟 / 失败 60 秒）；`run_context` 只起 daemon 线程预热，主流水线不等；首次调用仍可懒加载。
+- **可见性**：`run_planner` 把外部工具（小集合全给，大集合才按语义路由，`mcp_tool_top_k` 默认 4）注入 `available_tools` / `external_tools`，并写 `metadata["mcp_tools"]`；`build_executor_params` 对 `mcp__` 工具直接透传计划 `input`。
+- **溯源**：每次外部调用写 `state.metadata["mcp_calls"]`（tool/server/step/status/耗时，最多 50 条），内置工具行为不变。
+- **REST**：`MCPServerCreate/Update` 增加 `read_only`；新增 `GET /api/v1/mcp/servers/agent/tools`，返回 Agent 实际可用的外部工具与未注册原因。
+
+**如何配一个只读 MCP server**（`data/mcp_servers.json`）：
+
+```json
+{
+  "servers": [
+    {
+      "id": "time",
+      "name": "time",
+      "transport": "stdio",
+      "command": "cmd",
+      "args": ["/c", "npx", "-y", "@modelcontextprotocol/server-time"],
+      "env": {},
+      "enabled": true,
+      "read_only": true
+    }
+  ]
+}
+```
+
+保存后重启（或等首次调用懒加载）即可在 planner 看到 `mcp__time__get_current_time` 之类的工具。**不要**给写操作 server 标 `read_only`：它会被跳过，这是设计而非缺陷。
+
+**真跑证据**（2026-11-20，`venv/Scripts/python.exe -m pytest -q`）：
+
+```text
+tests/test_mcp_tool_bridge.py .................. 17 passed
+tests/test_mcp_servers_api.py + store + 审计/脱敏/权限/路由/守卫回归 → 139 passed in 53.92s
+```
+
+**未完成 / 边界**：
+
+- 本机 `venv` **未安装 `mcp` 包**，故本卡全部用 fake transport（注入 `client.probe` / `client.call_tool`）真跑；真实 stdio/SSE/HTTP 端到端未在本机验证。`tests/test_mcp_server.py`（服务端暴露方向）因同一原因 12 条基线失败，与本次改动无关（报错发生在未改的 `mcp_server.py` 导入处）。
+- 只读判定依赖配置显式声明，不做工具级语义推断（无法从 schema 可靠判断写操作）。
 
 ### P2 文档与信任修复（对应 G9 / G6）
 

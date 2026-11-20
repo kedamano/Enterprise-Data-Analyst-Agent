@@ -98,6 +98,143 @@ async def _list_tools_async(server: dict[str, Any], timeout_s: float) -> list[di
     raise MCPClientError(f"不支持的 transport: {transport}")
 
 
+
+def _call_result_view(res: Any) -> dict[str, Any]:
+    """把 SDK 的 CallToolResult 摊平成**有界** dict（防大 payload 进上下文）。"""
+    import json
+
+    blocks: list[dict[str, Any]] = []
+    for item in getattr(res, "content", None) or []:
+        text = getattr(item, "text", None)
+        if text is None:
+            try:
+                text = json.dumps(item.model_dump(), ensure_ascii=False, default=str)
+            except Exception:
+                text = str(item)
+        text = str(text)
+        if len(text) > 2000:
+            text = text[:2000] + "…[截断]"
+        blocks.append({"type": str(getattr(item, "type", "text") or "text"), "text": text})
+    joined = "\n".join(b["text"] for b in blocks)
+    if len(joined) > 20000:
+        joined = joined[:20000] + "…[截断]"
+
+    structured = getattr(res, "structuredContent", None)
+    if structured is None:
+        structured = getattr(res, "structured_content", None)
+    if structured is not None:
+        try:
+            serialized = json.dumps(structured, ensure_ascii=False, default=str)
+            if len(serialized) > 20000:
+                structured = {"_truncated": len(serialized), "preview": serialized[:2000]}
+        except Exception:
+            structured = {"_unserializable": type(structured).__name__}
+
+    is_error = bool(getattr(res, "isError", False) or getattr(res, "is_error", False))
+    out: dict[str, Any] = {
+        "ok": not is_error,
+        "content": blocks,
+        "text": joined,
+        "structured": structured,
+    }
+    if is_error:
+        out["error"] = joined[:500] or "MCP tool returned an error"
+    return out
+
+
+async def _call_tool_async(server: dict[str, Any], tool_name: str,
+                           arguments: dict[str, Any], timeout_s: float) -> dict[str, Any]:
+    _import_sdk()
+    from mcp import ClientSession
+
+    transport = str(server.get("transport") or "stdio").lower()
+
+    if transport == "stdio":
+        from mcp import StdioServerParameters
+        from mcp.client.stdio import stdio_client
+
+        if not server.get("command"):
+            raise MCPClientError("stdio 传输缺少 command")
+        env = {**os.environ, **(server.get("env") or {})}
+        params = StdioServerParameters(
+            command=str(server["command"]),
+            args=[str(a) for a in (server.get("args") or [])],
+            env=env,
+        )
+        async with stdio_client(params) as (read, write):
+            async with ClientSession(read, write) as session:
+                await session.initialize()
+                res = await session.call_tool(tool_name, arguments=arguments)
+                return _call_result_view(res)
+
+    if transport == "sse":
+        from mcp.client.sse import sse_client
+
+        url = str(server.get("url") or "")
+        if not url:
+            raise MCPClientError("sse 传输缺少 url")
+        headers = server.get("headers") or None
+        async with sse_client(url, headers=headers) as (read, write):
+            async with ClientSession(read, write) as session:
+                await session.initialize()
+                res = await session.call_tool(tool_name, arguments=arguments)
+                return _call_result_view(res)
+
+    if transport == "http":
+        from mcp.client.streamable_http import streamablehttp_client
+
+        url = str(server.get("url") or "")
+        if not url:
+            raise MCPClientError("http 传输缺少 url")
+        headers = server.get("headers") or None
+        async with streamablehttp_client(url, headers=headers) as (read, write, _sid):
+            async with ClientSession(read, write) as session:
+                await session.initialize()
+                res = await session.call_tool(tool_name, arguments=arguments)
+                return _call_result_view(res)
+
+    raise MCPClientError(f"不支持的 transport: {transport}")
+
+
+def call_tool(server: dict[str, Any], tool_name: str, arguments: Optional[dict[str, Any]] = None,
+              timeout_s: Optional[float] = None) -> dict[str, Any]:
+    """调用外部 MCP 工具（**同步**入口，超时封顶，**永不抛异常**）。
+
+    返回 ``{"ok", "content", "text", "structured", "error", "error_kind", "latency_ms"}``。
+    工具失败在 MCP 协议里是**结果**（``isError``），不是异常；连接失败同样如此。
+    """
+    if timeout_s is None:
+        try:
+            from ....config import get_settings
+
+            timeout_s = float(getattr(get_settings(), "mcp_client_timeout_s", 30.0) or 30.0)
+        except Exception:
+            timeout_s = 30.0
+
+    started = time.time()
+    args = dict(arguments or {})
+
+    async def _run() -> dict[str, Any]:
+        return await asyncio.wait_for(
+            _call_tool_async(server, tool_name, args, timeout_s), timeout=timeout_s)
+
+    try:
+        out = asyncio.run(_run())
+        out.setdefault("latency_ms", int((time.time() - started) * 1000))
+        return out
+    except asyncio.TimeoutError:
+        return {"ok": False, "content": [], "text": "", "structured": None,
+                "error": f"调用超时（>{timeout_s:.0f}s）", "error_kind": "timeout",
+                "latency_ms": int((time.time() - started) * 1000)}
+    except (MCPClientError, ValueError) as exc:
+        return {"ok": False, "content": [], "text": "", "structured": None,
+                "error": str(exc), "error_kind": "config",
+                "latency_ms": int((time.time() - started) * 1000)}
+    except Exception as exc:
+        return {"ok": False, "content": [], "text": "", "structured": None,
+                "error": f"{type(exc).__name__}: {exc}", "error_kind": "connection",
+                "latency_ms": int((time.time() - started) * 1000)}
+
 def probe(server: dict[str, Any], timeout_s: Optional[float] = None) -> dict[str, Any]:
     """连接测试 + 工具发现（**同步**入口，供 FastAPI 同步路由在线程池里调用）。
 

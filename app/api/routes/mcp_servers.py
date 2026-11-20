@@ -10,6 +10,7 @@ Spec: `docs/对标企业级Gap.md` §八（MCP 一行只覆盖了"出"的方向�
 - `POST   /mcp/servers/test`        —— **未保存前**测试一份配置（界面"测试连接"按钮）
 - `POST   /mcp/servers/{id}/test`   —— 测试已保存的 server
 - `GET    /mcp/servers/{id}/tools`  —— 拉取该 server 暴露的工具清单
+- `GET    /mcp/servers/agent/tools` —— 接入 Agent 的工具清单（仅只读，带命名空间）
 
 与既有的 `/mcp/tools`、`/mcp/call`（**服务端**方向：把我们的只读工具暴露出去）**互不冲突**，
 路径前缀不同。`mcp_servers_enabled=false` 时统一 503。
@@ -36,6 +37,7 @@ class MCPServerCreate(BaseModel):
     url: str = ""
     headers: dict[str, str] = Field(default_factory=dict)
     enabled: bool = True
+    read_only: bool = False
     description: str = ""
 
 
@@ -48,6 +50,7 @@ class MCPServerUpdate(BaseModel):
     url: Optional[str] = None
     headers: Optional[dict[str, str]] = None
     enabled: Optional[bool] = None
+    read_only: Optional[bool] = None
     description: Optional[str] = None
 
 
@@ -97,6 +100,26 @@ def test_ad_hoc(req: MCPServerCreate) -> dict[str, Any]:
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     return probe(cfg)
+
+
+@router.get("/agent/tools")
+def agent_tools() -> dict[str, Any]:
+    """Agent 调用链实际可用的外部工具（**只读**、已命名空间化）。
+
+    与 `/{server_id}/tools` 的区别：后者是“原始 server 暴露了什么”，
+    这里回答“Agent 真正能调到什么、为什么某些没进来”。
+    """
+    if not _enabled():
+        raise _DISABLED
+    from ...core.integrations.mcp_client.registry import build_mcp_tools_report
+
+    bindings, skipped = build_mcp_tools_report()
+    tools = [
+        {"name": b.name, "server_id": b.server_id, "tool": b.tool_name,
+         "description": b.description, "input_schema": b.input_schema}
+        for b in bindings.values()
+    ]
+    return {"tools": tools, "total": len(tools), "skipped": skipped}
 
 
 @router.get("/{server_id}")
