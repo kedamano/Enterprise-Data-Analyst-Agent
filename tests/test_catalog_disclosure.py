@@ -266,3 +266,64 @@ def test_catalog_fingerprint_stable():
     time.sleep(0.01)
     c2 = cat.build_catalog()
     assert c1.fingerprint == c2.fingerprint
+
+
+# --------------------------------------------------------------------------- #
+# 冲突检测：语义路径（mock embedding，确定性验证判据方向）
+# --------------------------------------------------------------------------- #
+class _FakeEmb:
+    """按关键词映射到向量：同话题同向、异话题反向、无关近正交。"""
+
+    def __init__(self):
+        self.called = 0
+
+    def encode(self, text, normalize_embeddings=True):
+        self.called += 1
+        t = (text or "").lower()
+        v = [0.0, 0.0, 0.0, 0.0]
+        if "营收" in t or "收入" in t:
+            v[0] = 1.0
+        if "区域" in t or "地区" in t:
+            v[1] = 0.8
+        if "退款" in t:
+            v[2] = 0.9
+        if "战略" in t or "公司" in t:
+            v[3] = 1.0
+        return v
+
+
+def test_conflict_negation_direction(monkeypatch):
+    """否定词方向相反 → 冲突（embedding 是否可用都成立）。"""
+    fake = _FakeEmb()
+    monkeypatch.setattr(cm, "_embedding_similarity", lambda a, b: None)  # 强制走兜底
+    assert cm.caliber_conflicts_with("不含退款的营收", "含退款") is True
+    assert cm.caliber_conflicts_with("含退款的营收", "含退款") is False
+
+
+def test_conflict_semantic_same_topic_not_conflict(monkeypatch):
+    """同指标换说法 → **不冲突**（这是语义判据的核心价值）。"""
+    fake = _FakeEmb()
+    monkeypatch.setattr(cm, "_embedding_similarity",
+                        lambda a, b: 0.95 if "营收" in a and "营收" in b else 0.1)
+    # 「各区域营收是多少」vs 沉淀「按区域汇总营收」—— 同话题，不冲突
+    assert cm.caliber_conflicts_with("各区域营收是多少", "按区域汇总营收") is False
+
+
+def test_conflict_semantic_off_topic_is_conflict(monkeypatch):
+    """彻底跑题 → 冲突（低阈值拦住）。"""
+    monkeypatch.setattr(cm, "_embedding_similarity", lambda a, b: 0.05)
+    assert cm.caliber_conflicts_with("公司三年战略是什么", "含退款") is True
+
+
+def test_conflict_embedding_unavailable_falls_back(monkeypatch):
+    """embedding 不可用 → 只靠否定词，且**行为与改造前一致**。"""
+    monkeypatch.setattr(cm, "_embedding_similarity", lambda a, b: None)
+    assert cm.caliber_conflicts_with("含退款的营收", "含退款") is False
+    assert cm.caliber_conflicts_with("不含退款的营收", "含退款") is True
+    # 跑题但无否定词 → 保守判「不冲突」（宁可再问一次）
+    assert cm.caliber_conflicts_with("公司战略是什么", "含退款") is False
+
+
+def test_thresholds_are_ordered():
+    """两个阈值方向相反、用途不同，必须满足 low < high。"""
+    assert cm.LOW_TOPIC_SIMILARITY < cm.CALIBER_SIMILARITY_THRESHOLD

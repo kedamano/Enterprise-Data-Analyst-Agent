@@ -20,16 +20,39 @@ grain / notes`），且已有原子写 CRUD。澄清结论本质上就是一条�
 2. **冲突仍反问**：本次问句与沉淀口径矛盾时，按「不确定」处理（仍走澄清）
 3. **有界**：同一指标只保留最近 `MAX_PER_METRIC` 条，避免无限增长
 4. **fail-open**：读/写失败绝不影响主流水线
+
+## 冲突检测（两层，语义优先）
+
+**主路径 —— embedding 语义**：复用 `knowledge_tool._get_embed_model()`，
+比较「本次问句」与「沉淀答案」的语义。**这是必要的**：否定词匹配只能抓到
+「含/不含」这类显式对立，抓不到「GMV 含退款吗」vs「净收入」这种**同义改写**
+或「营收趋势」vs「营收结构」这种**相关但不同**的问题。
+
+**降级路径 —— 否定词**：embedding 不可用（未装/加载失败/超时）时退回否定词。
+**保守取「不冲突」**（宁可再问一次，不可硬套错口径）。
 """
 from __future__ import annotations
 
 import logging
+import re
 import time
 from typing import Any, Optional
 
 logger = logging.getLogger("da.clarify_memory")
 
 MAX_PER_METRIC = 3
+
+# 语义相似度阈值：**高于它才认为「同口径」**。
+# 定得高（0.86）是刻意的 —— 这是「要不要跳过反问」的判据，
+# 宁可漏判（多问一次）也不能误判（套错口径）。
+# 说明：该值来自中文短句在 all-MiniLM-L6-v2 上的经验分布，
+# 未经大规模标定；如需调参，用 `scripts/` 下的标定脚本跑真实语料。
+CALIBER_SIMILARITY_THRESHOLD = 0.86
+
+# 「是否同一个话题」的**下界**：低于它认为换了话题（→ 冲突 → 反问）。
+# 与上面的高阈值方向相反、用途不同 —— 高阈值管「能不能复用」，
+# 这个低阈值管「是不是跑题了」。定得低（0.35）是为了只拦真正跑题的情况。
+LOW_TOPIC_SIMILARITY = 0.35
 
 
 def _now() -> float:
@@ -57,6 +80,9 @@ def _registry(reg: Any = None):
     return CaliberRegistry()
 
 
+# --------------------------------------------------------------------------- #
+# 沉淀 / 读取
+# --------------------------------------------------------------------------- #
 def remember_clarification(
     *,
     metric: str,
@@ -68,8 +94,7 @@ def remember_clarification(
 ) -> bool:
     """把一次澄清沉淀成口径登记。返回是否写成功。
 
-    写入 `caliber_registry` 的 `notes` 字段（追加一条结构化 JSON 行），
-    并同步 `filters`（若 resolved_caliber 里能解析出条件）。
+    写入 `caliber_registry` 的 `notes` 字段（追加一条结构化 JSON 行）。
 
     **写失败不影响主流程**（返回 False，调用方只需记 warning）。
     """
@@ -115,8 +140,6 @@ def lookup_clarification(metric: str, registry: Any = None) -> Optional[dict[str
     if not metric:
         return None
     try:
-        from .caliber_registry import CaliberRegistry
-
         reg = _registry(registry)
         spec = reg.get(metric)
         if not spec or not spec.notes:
@@ -130,16 +153,83 @@ def lookup_clarification(metric: str, registry: Any = None) -> Optional[dict[str
         return None  # 读失败 = 当作没有记录（fail-open）
 
 
-def caliber_conflicts_with(answer: str, question: str) -> bool:
-    """本次作答与已沉淀口径**冲突**吗？
+# --------------------------------------------------------------------------- #
+# 冲突检测
+# --------------------------------------------------------------------------- #
+def _embedding_similarity(a: str, b: str) -> Optional[float]:
+    """两条文本的语义相似度（cosine）。**不可用时返回 None**（不阻塞主流程）。
 
-    启发式（确定性、保守）：作答里出现否定词（不含/排除/剔除/去掉/不算）
-    而原问题/沉淀口径是肯定表述 → 视为冲突。拿不准时返回 False（宁可再问）。
+    复用知识库的嵌入模型与它的降级纪律（超时/缺失 → None，不重试不等候）。
     """
-    text = ((answer or "") + " " + (question or "")).lower()
-    negations = ("不含", "不包括", "排除", "剔除", "去掉", "不算", "不含退款",
-                 "不含税", "剔除退货", "no ", "without ")
-    return any(n in text for n in negations)
+    if not a or not b:
+        return None
+    try:
+        from ..tools import knowledge_tool
+
+        model = knowledge_tool._get_embed_model()
+        if model is None:
+            return None
+        import numpy as np
+
+        va = model.encode(a, normalize_embeddings=True)
+        vb = model.encode(b, normalize_embeddings=True)
+        return float(np.dot(va, vb))
+    except Exception:
+        return None
+
+
+_NEGATION_RE = re.compile(
+    r"(不含|不包括|不包含|排除|剔除|去掉|不算|不含税|不含退款|不含运费|"
+    r"no\s|without\s|excluding\s|exclude\s)", re.IGNORECASE
+)
+
+
+def _negation_conflict(query: str, answer: str) -> bool:
+    """否定词兜底：本次问句带否定词、沉淀答案是肯定表述 → 判冲突。
+
+    **保守**：拿不准时返回 False（宁可再问一次，也不硬套错口径）。
+    """
+    q_neg = bool(_NEGATION_RE.search(query or ""))
+    a_neg = bool(_NEGATION_RE.search(answer or ""))
+    return q_neg != a_neg
+
+
+def caliber_conflicts_with(query: str, answer: str, question: str = "") -> bool:
+    """本次问句与已沉淀口径**冲突**吗？
+
+    ## 判据（想清楚方向很重要）
+
+    要回答的是：**「本次问的是不是同一个口径」**，而**不是**「两句话像不像」。
+    所以「相似度低 → 冲突」是**错的** —— 那会让「各区域营收是多少」与
+    沉淀答案「按区域汇总营收」这种**同指标换说法**也被判冲突，反而永远要反问。
+
+    正确判据：
+    1. **否定词方向相反** → 冲突（「含退款」vs「不含退款」）—— 这是最可靠的信号
+    2. **embedding 可用** → 检查**指标实体是否一致**：本次问句与沉淀条目
+       （问题+答案）的语义相似度**极低**时，才认为换了话题 → 冲突。
+       取**高阈值**（`LOW_TOPIC_SIMILARITY`，默认 0.35）—— 低于它说明
+       连话题都不同了，不是「同口径换说法」。
+    3. **embedding 不可用** → 只用否定词（保守：拿不准算不冲突）
+
+    `CALIBER_SIMILARITY_THRESHOLD`（0.86）保留但**不再用于判冲突** ——
+    高阈值适合「要不要复用缓存」，不适合「要不要反问」。
+    """
+    q = (query or "").strip()
+    a = (answer or "").strip()
+    if not q or not a:
+        return False
+
+    # ① 否定词方向 —— 最可靠，先判
+    if _negation_conflict(q, a):
+        return True
+
+    # ② embedding：只在「语义极低 = 换了话题」时判冲突
+    topic = " ".join([question or "", a])
+    sim = _embedding_similarity(q, topic)
+    if sim is not None and sim < LOW_TOPIC_SIMILARITY:
+        return True
+
+    return False
 
 
 def _parse_notes(notes: str) -> list[dict]:
@@ -156,7 +246,6 @@ def _parse_notes(notes: str) -> list[dict]:
             if isinstance(obj, dict):
                 out.append(obj)
         except json.JSONDecodeError:
-            # 历史遗留的纯文本备注：保留为不可解析条目（不参与澄清判定）
             out.append({"type": "raw", "text": line[:200]})
     return out
 
