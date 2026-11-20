@@ -1,0 +1,10 @@
+{
+  "threshold_now": 0.35,
+  "threshold_best": 0.55,
+  "same_n": 15,
+  "diff_n": 11,
+  "same_min": 0.58,
+  "diff_max": 0.948,
+  "same_median": 0.778,
+  "diff_median": 0.447
+}
