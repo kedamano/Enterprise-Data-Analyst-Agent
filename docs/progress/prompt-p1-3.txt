@@ -1,0 +1,78 @@
+你要独立完成一条编码任务：**把外部 MCP 工具接入 Agent 调用链**（P1-3）。
+
+## 编码铁律（最重要，违反即全部白做）
+
+1. **禁止用 PowerShell 写任何文本文件**。不要用 `Set-Content`、`Out-File`、`>`、`>>`、`Add-Content` —— 本项目上一轮因此把 4 个文件的中文全变成 `?`，只能重做。
+2. 写文件**只用 bash heredoc**（`cat > f <<'EOF' ... EOF`）或 **python**（`open(p,'w',encoding='utf-8').write(...)`）。
+3. 写完每个文件**立刻自检**：
+   ```bash
+   python -c "import re,sys;t=open(sys.argv[1],encoding='utf-8').read();print('中文',len(re.findall(r'[\u4e00-\u9fff]',t)),'问号段',len(re.findall(r'\?{2,}',t)))" <文件>
+   ```
+   **中文字符 > 0 且连续问号段 = 0**，否则重写。
+4. Python 用 `venv/Scripts/python.exe`（`.venv` 里没 pytest）。命令尽量短。
+5. 如果 `mcp` 这个包没装（`venv/Scripts/python.exe -c "import mcp"` 失败），**不要 pip install**——用可注入的传输层写代码与测试，让测试用 fake transport 真跑。
+
+## 工作位置
+- 项目根：`D:/work/项目/Enterprise Data Analyst Agent`，分支 `opt/p1-contract-mcp`
+- **你可以动**：`app/core/integrations/mcp_client/`、`app/core/tools/`、`app/api/routes/mcp_servers.py`、新增测试、`docs/progress/OPTIMIZATION-2026-11.md`
+- **不要动** `app/core/agents/data_analyst/supervisor.py`（另一条线在做）
+
+## 背景（我已调研完，别重复调研）
+
+**现状**：MCP **客户端**已能连外部 server（`app/core/integrations/mcp_client/client.py`）：
+- 支持 `stdio` / `sse` / `http` 三种传输
+- `probe(server, timeout_s)` 是**同步**入口：连上 → initialize → list_tools → 立刻断开（一次性会话，不持有长连接）
+- 返回 `{"ok", "tools": [{name, description, input_schema}], "tool_count", "error", "error_kind", "latency_ms", "target"}`
+- **永不抛异常**（连接失败是「结果」不是「服务端错误」）
+- 配置：`mcp_servers_enabled`（默认 True）/ `mcp_servers_path`（`data/mcp_servers.json`）/ `mcp_client_timeout_s`（30s）
+- `app/api/routes/mcp_servers.py` 提供 CRUD + `/test` + `/{id}/tools`
+- **缺口**：外部工具**进不了 Agent 调用链** —— `REGISTRY`（`app/core/tools/__init__.py:36`）里只有内置 9 个工具，`execute_tool(step_id, tool, params, session_id)` 找不到就失败
+
+**项目纪律（必须遵守）**：
+- 接入后**必须走 `execute_tool` 的既有安全链路**（审计 / 限流 / 数据权限），**不重写安全**
+- 外部工具**只读**：只允许接入明确标注 `read_only=true` 的 server/工具；写操作类工具一律不注册
+- 遵循 `docs/specs/MCP/01-adapter.md` 的设计意图（先读它）
+
+## 目标
+
+### 1. 注册外部工具进 REGISTRY
+新增 `app/core/integrations/mcp_client/registry.py`：
+- `load_enabled_servers()`：从 `mcp_servers_path` 读已启用 server
+- `build_mcp_tools(timeout_s)`：对每个启用 server 调 `probe()` 拿工具清单，构造可调用对象
+- `register_mcp_tools(registry, servers=None) -> dict[str, list[str]]`：把外部工具注册进传入的 registry（默认 `REGISTRY`），返回 `{server_id: [已注册工具名]}`
+- 工具命名空间：`mcp__<server_id>__<tool_name>`（避免与内置工具冲突）
+- **只注册 `read_only` 的 server**（server 配置里 `read_only: true`）——非只读 server 跳过并记 warning
+
+### 2. 调用链接入（不重写安全）
+- 在 `execute_tool`（`app/core/tools/__init__.py:128`）里：**先查内置**，未命中再查外部 MCP 工具
+- 外部工具调用**必须**：
+  - 走既有的审计（`_audit`）与结果脱敏（`apply_masking`）—— 复用现有代码路径，不要新写
+  - 有**超时**（`mcp_client_timeout_s` 封顶），失败返回结构化 `ToolResult(status="FAILED", error=...)`，**永不抛异常**
+  - 在 `ToolResult.input` 里**只记工具名与参数摘要**，不落外部返回的原始大 payload（防上下文爆炸）；返回体按既有行数/字符上限截断
+- 外部工具调用要记进 `state.metadata`（便于溯源/排障），但**不改动内置工具的任何行为**
+
+### 3. 冷启动与缓存
+- 外部工具**发现**（probe）是慢操作（npx 冷启动可能几十秒）：
+  - 进程级缓存（按 server_id + 配置指纹），TTL 可用 `mcp_client_timeout_s` 或固定值
+  - 启动时**不阻塞**主流水线（lazy：首次调用时才 probe，或后台线程预热）
+  - probe 失败**不影响**主链路（记 warning，工具暂不可用）
+
+### 4. 测试（必须真跑，贴 `pytest -q` 尾部）
+新增 `tests/test_mcp_tool_bridge.py`：
+- 用 **fake transport**（monkeypatch `probe` 或注入假 server）验证：注册后 `execute_tool` 能调到外部工具
+- **只读过滤**：`read_only=false` 的 server 不被注册
+- **超时/失败**：probe 抛错或超时 → 返回结构化失败，不抛异常，主链路不受影响
+- **审计与脱敏**：外部工具调用后 `_audit` 被调用、返回体被截断（用大 payload 验证）
+- **内置工具零影响**：`REGISTRY` 里 9 个内置工具仍可用、行为不变
+- **命名冲突**：外部工具名与内置同名时被命名空间隔开
+- 既有 `tests/test_mcp_*.py` 必须仍全绿（自己 `ls tests | grep -i mcp` 确认文件名）
+
+### 5. 文档
+在 `docs/progress/OPTIMIZATION-2026-11.md` 的 P1-3 处补「已落地」小节（中文，含真跑证据与「如何配一个只读 MCP server」的示例）。
+
+## 硬要求
+- 必须真跑并贴输出；做不到的如实写「做不到 + 原因」
+- **不许把外部工具绕过 `execute_tool` 直接调用**（那样会绕过审计/脱敏/限流）
+- 最终回复中文，1200 字以内，按「改了什么 / 真跑证据 / 安全如何保持 / 未完成点」
+
+现在开始。

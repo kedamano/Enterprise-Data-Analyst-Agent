@@ -1,0 +1,73 @@
+你要独立完成一条编码任务：**给多 Agent Supervisor 加标准交接契约**（P1-2）。
+
+## 编码铁律（最重要，违反即全部白做）
+
+1. **禁止用 PowerShell 写任何文本文件**。不要用 `Set-Content`、`Out-File`、`>`、`>>`、`Out-File`、`Add-Content` —— 本项目上一轮因此把 4 个文件的中文全变成 `?`，只能重做。
+2. 写文件**只用 bash heredoc**（`cat > f <<'EOF' ... EOF`）或 **python**（`open(p,'w',encoding='utf-8').write(...)`）。
+3. 写完每个文件**立刻自检**：
+   ```bash
+   python -c "import re,sys;t=open(sys.argv[1],encoding='utf-8').read();print('中文',len(re.findall(r'[\u4e00-\u9fff]',t)),'问号段',len(re.findall(r'\?{2,}',t)))" <文件>
+   ```
+   **中文字符 > 0 且连续问号段 = 0**，否则重写该文件。
+4. Python 用 `venv/Scripts/python.exe`（`.venv` 里没 pytest）。命令尽量短。
+
+## 工作位置
+- 项目根：`D:/work/项目/Enterprise Data Analyst Agent`，分支 `opt/p1-contract-mcp`
+- **不要动** `app/core/integrations/`、`app/api/routes/mcp*.py`、`app/core/tools/__init__.py`（另一条线在做 MCP 接入）
+- 你可以动：`app/core/agents/data_analyst/supervisor.py`、新增测试、`docs/progress/OPTIMIZATION-2026-11.md`
+
+## 背景（我已调研完，别重复调研）
+
+多 Agent 设计的一条核心共识（来自 GitHub 上 agent-system-design 类项目）：
+> 子 agent 的存在理由是**隔离上下文**，不是角色扮演。因此**交接必须有契约**——
+> 标准 7 要素：**identity / objective / scope / constraints / context / output_format / stop_condition**。
+> 两条要防的失效模式：
+> - **Supervisor 瓶颈**：它累积所有 worker 的上下文会饱和 → worker 必须返回**蒸馏摘要**（用 schema 约束输出），而不是全量报告
+> - **错误传播**：一个子任务失败不能污染其它子任务与主报告
+
+**现状（我已读 `app/core/agents/data_analyst/supervisor.py`，445 行）**：
+- `SubTask` dataclass：`sub_id / title / query / objective / metrics / dimensions / priority / depends_on`
+- `plan_subtasks(state, max_subtasks=4)`：**无 LLM 的启发式**拆分（`_SPLIT_SIGNALS` / `_METRIC_KEYWORDS` / `_DIMENSION_KEYWORDS` 关键词表）
+- `_run_subtask_pipeline()`：轻链 SubContext → SubPlan → SubExecutor → SubAnalyst → SubReporter
+- `_merge_reports()`：把每个子任务的**完整 `report` 文本**拼成 master_report ← 这就是 Supervisor 瓶颈
+- `_error_sub_state()`：失败兜底
+- 配置：`supervisor_enabled` / `max_subtasks` / `supervisor_max_parallel` / `supervisor_timeout_per_subtask_s`
+
+## 目标
+
+### 1. 交接契约（`SubTask` 扩展 + 序列化）
+补齐契约字段（**全部带默认值，保持向后兼容**）：
+- `identity`（子任务身份/角色，如「区域营收分析员」）
+- `objective`（已有）
+- `scope`（做什么 / 不做什么）
+- `constraints`（list，如「只用主源」「只读」「不得跨源 join」）
+- `context`（list，需携带的父级上下文：父 objective / 时间范围 / 口径）
+- `output_format`（期望产物，如 `{"report": "markdown", "metrics": ["数值结论"]}`）
+- `stop_condition`（list，如「拿到 1 条可溯源结论即停」）
+
+新增 `to_contract() -> dict` 与 `contract_text() -> str`（渲染成可读文本）。
+**`plan_subtasks()` 生成子任务时必须填满契约**（可从父 context 派生，不许留空）。
+
+### 2. 蒸馏摘要（防 Supervisor 瓶颈）
+- 新增 `SubTaskSummary` dataclass：`sub_id / title / status / objective / key_findings: list[str] / metrics: list[dict] / limitations: list[str] / evidence_count: int / confidence: float`
+- 新增 `summarize_subtask(state) -> SubTaskSummary`：**确定性抽取，不额外调 LLM**（从 `state.analysis.findings` / `state.reflection.confidence` / `state.tool_results` 统计）
+- `_merge_reports()` 改为：master_report **只放各子任务的蒸馏摘要**（标题 + 关键发现 + 指标 + 局限）；全量报告放进 `parent_state.metadata["supervisor"]["full_reports"]`
+- **单任务路径保持原行为**（`_make_single_subtask` → 回退主流水线，不蒸馏）
+
+### 3. 测试（必须真跑，贴 `pytest -q` 尾部）
+新增 `tests/test_supervisor_contract.py`：
+- `to_contract()` 七要素齐全 + `contract_text()` 可渲染
+- `plan_subtasks()` 产出的每个子任务契约字段非空
+- `summarize_subtask()` 从构造的 AgentState 抽出正确字段
+- `_merge_reports()` 的 master_report **不含**全量报告文本，但 metadata 里有
+- **回归保护**：单任务路径行为不变
+- **既有 `tests/test_supervisor.py` 必须仍全绿**（若因你的改动失败就修到全绿；**不许删测试**）
+
+### 4. 文档
+在 `docs/progress/OPTIMIZATION-2026-11.md` 的 P1-2 处补「已落地」小节（中文，含真跑证据）。
+
+## 硬要求
+- 必须真跑并贴输出；做不到的如实写「做不到 + 原因」
+- 最终回复中文，1200 字以内，按「改了什么 / 真跑证据 / 契约如何生效 / 未完成点」
+
+现在开始。
