@@ -413,6 +413,9 @@ class Settings(BaseSettings):
     skill_max_chars: int = 8000
     # 单次请求最多注入多少个技能（防"全选"把上下文撑爆）。
     skill_max_per_request: int = 8
+    # G10 渐进式披露：命中项详情的注入预算（字符）。
+    # 未命中项不占预算；超出时保留名称占位并**显式标注**（不静默截断）。
+    disclosure_budget_chars: int = 6000
 
     # --- MCP 客户端管理（连接外部 MCP server 的配置面）---
     # 与上面的 `mcp_enabled`（服务端：把我们的只读工具暴露出去）**方向相反**：

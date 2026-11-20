@@ -52,6 +52,8 @@ class ResolveResult:
     unmatched_terms: list[str] = field(default_factory=list)
     needs_clarification: bool = False
     clarification_questions: list[str] = field(default_factory=list)
+    # G6：命中的已沉淀口径（有则不再反问）
+    resolved_caliber: Optional[dict] = None
 
     def best(self) -> Optional[MetricMatch]:
         return self.matched[0] if self.matched else None
@@ -276,6 +278,28 @@ def resolve_metrics(query_text: str, registry: Optional[SemanticRegistry] = None
         return result
 
     best = result.matched[0]
+
+    # G6：该指标若已有**用户澄清过的口径**，直接采用，不再反问
+    # （Qubot 纪律：澄清过一次，下次不再问）。与本次问句冲突时仍反问。
+    try:
+        from .clarify_memory import caliber_conflicts_with, lookup_clarification
+
+        _mem = lookup_clarification(best.metric.metric)
+        if _mem:
+            _ans = str(_mem.get("answer") or "")
+            # 冲突判据：本次问句本身带否定词，且与沉淀答案方向不一致
+            if caliber_conflicts_with(query_low, " ".join([_ans, str(_mem.get("question") or "")])):
+                result.needs_clarification = True
+                result.clarification_questions = [
+                    f"你之前澄清过「{_ans}」，但这次的问题似乎要求不同口径，请确认。"]
+                return result
+            result.needs_clarification = False
+            result.clarification_questions = []
+            result.resolved_caliber = _mem
+            return result
+    except Exception:
+        pass  # 读失败 = 当作没有记录（fail-open，行为与改造前一致）
+
     if _need_dimension_clarify(best.metric, query_low):
         dims = "、".join(best.metric.allowed_dimensions or ["（未配置）"])
         result.needs_clarification = True

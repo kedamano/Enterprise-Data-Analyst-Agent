@@ -36,6 +36,27 @@ def _now() -> float:
     return time.time()
 
 
+# 澄清沉淀的落点注册表。默认走 caliber_registry 的全局实例；
+# 测试/多租户可用 `set_caliber_registry()` 注入临时注册表（避免污染真实文件）。
+_CALIBER_REGISTRY: Any = None
+
+
+def set_caliber_registry(reg: Any) -> None:
+    """注入澄清沉淀用的口径注册表（测试用；传 None 恢复默认）。"""
+    global _CALIBER_REGISTRY
+    _CALIBER_REGISTRY = reg
+
+
+def _registry(reg: Any = None):
+    if reg is not None:
+        return reg
+    if _CALIBER_REGISTRY is not None:
+        return _CALIBER_REGISTRY
+    from .caliber_registry import CaliberRegistry
+
+    return CaliberRegistry()
+
+
 def remember_clarification(
     *,
     metric: str,
@@ -57,7 +78,7 @@ def remember_clarification(
     try:
         from .caliber_registry import CaliberRegistry, CaliberSpec
 
-        reg = registry or CaliberRegistry()
+        reg = _registry(registry)
         entry = {
             "type": "clarification",
             "question": (question or "")[:500],
@@ -96,7 +117,7 @@ def lookup_clarification(metric: str, registry: Any = None) -> Optional[dict[str
     try:
         from .caliber_registry import CaliberRegistry
 
-        reg = registry or CaliberRegistry()
+        reg = _registry(registry)
         spec = reg.get(metric)
         if not spec or not spec.notes:
             return None

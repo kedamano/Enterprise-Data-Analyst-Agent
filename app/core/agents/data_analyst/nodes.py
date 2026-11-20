@@ -966,6 +966,18 @@ def _skills_payload(state: AgentState) -> dict[str, Any]:
     每个会产出内容的阶段都要调用：只喂 context 的话，技能里写的输出格式/口径约束
     根本到不了真正写结论和报告的地方（实测：勾了技能，报告里完全看不到效果）。
     """
+    # G10：未勾选 → 按问题匹配命中项；勾选 → 强制纳入（用户显式意图优先）。
+    # 无论哪种，详情都受预算约束，放不下的**保留名称占位 + 显式标注**。
+    try:
+        from .disclosure import render_skills_for_prompt
+
+        out = render_skills_for_prompt(
+            state, budget_chars=get_settings().disclosure_budget_chars)
+        if out:
+            return out
+    except Exception:
+        logger.info("技能渐进式披露失败，回退全量注入", exc_info=True)
+
     text = state.metadata.get("skills_text")
     if not text:
         return {}
@@ -1046,6 +1058,17 @@ def run_context(state: AgentState) -> AgentState:
     sem_text = _semantics_text(state)
     if sem_text:
         payload["business_semantics"] = sem_text
+    # G10：渐进式披露 —— 只注入**本轮命中**的能力详情（指标模板 / 技能 / 方法文件），
+    # 未命中项完全不占预算；预算不足时显式标注（不静默截断）。
+    try:
+        from .disclosure import discover as _discover, render_for_prompt as _render
+
+        _disc = _discover(state.user_query or "")
+        _block = _render(_disc, budget_chars=get_settings().disclosure_budget_chars)
+        if _block:
+            payload["disclosed_capabilities"] = _block
+    except Exception:
+        pass  # 发现层故障不得打断主流水线
     # §21：用户原话进入 <user_request> 数据块，结构化附加上下文进入 <task_context>
     # 校验失败：回喂错误重试一次；仍失败则降级为空 Context（后续按原话推进），
     # 并把降级写进 state.error —— 绝不让一个阶段的畸形输出打挂整条链路。
@@ -1080,11 +1103,19 @@ def run_context(state: AgentState) -> AgentState:
                     "objective": ctx.objective,
                 }
                 state.metadata["semantic_clarify"] = True
-                short_term.put(state.session_id, "pending_clarification", {
+                _pending_payload = {
                     "questions": questions,
                     "original_query": (pending or {}).get("original_query") or state.user_query,
                     "created": time.time(),
-                })
+                }
+                # G6：记下本轮命中的指标（若有），供用户作答后沉淀口径
+                try:
+                    _sem = state.metadata.get("semantic_constraint") or {}
+                    if _sem.get("metric"):
+                        _pending_payload["metric"] = _sem["metric"]
+                except Exception:
+                    pass
+                short_term.put(state.session_id, "pending_clarification", _pending_payload)
                 short_term.put(state.session_id, "clarify_rounds", attempt)
                 return state
 
@@ -1111,6 +1142,25 @@ def run_context(state: AgentState) -> AgentState:
         state.metadata["clarify_forced"] = questions
         if ctx.assumptions:
             state.context.assumptions = list(ctx.assumptions)
+
+    # G6：用户已作答且本轮解析成功 → 把这次澄清**沉淀**进口径注册表，
+    # 下次同指标不再重复问（Qubot：澄清会被记住）。
+    # 只在确实有 pending（=用户在回答）时沉淀，普通轮次不写。
+    if pending:
+        try:
+            from .clarify_memory import remember_clarification
+
+            _metric = str((pending.get("metric") or "")).strip()
+            _answer = (state.user_query or "").strip()
+            if _metric and _answer:
+                remember_clarification(
+                    metric=_metric,
+                    question="；".join((pending.get("questions") or []))[:500],
+                    answer=_answer,
+                    resolved_caliber=_answer,
+                )
+        except Exception:
+            pass  # 沉淀失败不影响本轮（fail-open）
 
     # 解析成功 → 清除待澄清状态
     short_term.put(state.session_id, "pending_clarification", None)
@@ -1240,6 +1290,18 @@ def run_planner(state: AgentState) -> AgentState:
     sem_res = _semantic_resolution(state)
     if sem_res:
         task_context["semantic_constraints"] = sem_res
+    # G10：planner 也要看见命中详情（否则 context 吸收了但写 SQL 的看不到）
+    try:
+        from .disclosure import discover as _discover_p, render_for_prompt as _render_p
+
+        _disc_p = _discover_p(state.user_query or "")
+        _block_p = _render_p(
+            _disc_p, budget_chars=get_settings().disclosure_budget_chars,
+            title="语义与方法（planner 用：命中项详情）")
+        if _block_p:
+            task_context["disclosed_capabilities"] = _block_p
+    except Exception:
+        pass
 
     # E2/02：把**已发现的 schema** 交给 planner。没有它，planner 写不出 `input.sql`
     # （见 `_discovered_schema_text`）。没有 schema_search 结果时**不注入空壳键**——

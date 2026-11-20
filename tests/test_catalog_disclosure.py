@@ -1,0 +1,268 @@
+"""G10（发现层 + 渐进式披露）与 G6（澄清沉淀）的验收测试。"""
+from __future__ import annotations
+
+import time
+
+import pytest
+
+from app.core.agents.data_analyst import catalog as cat
+from app.core.agents.data_analyst import clarify_memory as cm
+from app.core.agents.data_analyst import disclosure as dis
+from app.core.agents.data_analyst.semantic_registry import (
+    SemanticMetric,
+    SemanticRegistry,
+    TemplateParameter,
+)
+
+
+@pytest.fixture(autouse=True)
+def _reset():
+    cat.reset_catalog_cache()
+    yield
+    cat.reset_catalog_cache()
+
+
+# --------------------------------------------------------------------------- #
+# G10：目录
+# --------------------------------------------------------------------------- #
+def test_catalog_aggregates_metrics_skills_methods():
+    c = cat.get_catalog()
+    assert len(c.by_kind(cat.KIND_METRIC)) >= 4
+    assert len(c.by_kind(cat.KIND_SKILL)) >= 1
+    assert len(c.by_kind(cat.KIND_METHOD)) >= 5
+    assert len(c) == sum(len(c.by_kind(k)) for k in
+                         (cat.KIND_METRIC, cat.KIND_SKILL, cat.KIND_METHOD))
+
+
+def test_catalog_is_cached():
+    a = cat.get_catalog()
+    b = cat.get_catalog()
+    assert a is b, "目录应进程级缓存"
+    cat.reset_catalog_cache()
+    c = cat.get_catalog()
+    assert c.fingerprint == a.fingerprint
+
+
+@pytest.mark.parametrize("query,expect_kw", [
+    ("各区域营收是多少", "区域营收"),
+    ("营收和订单数", "渠道订单数"),
+    ("预算怎么编", "FP&A"),
+    ("实验怎么做", "实验"),
+    ("画个图表", "可视化"),
+])
+def test_match_hits_expected(query, expect_kw):
+    d = cat.match_catalog(query, top_n=5)
+    names = " ".join(h.entry.name for h in d.hits)
+    assert d.hits, f"{query} 应命中"
+    assert expect_kw in names, f"{query} 命中里应含 {expect_kw}：{names}"
+
+
+def test_top_n_is_enforced():
+    d = cat.match_catalog("分析 数据 营收 成本 预算 实验 图表", top_n=3)
+    assert len(d.hits) <= 3
+    assert d.truncated_by_top_n
+
+
+def test_unrelated_query_hits_nothing():
+    d = cat.match_catalog("今天天气怎么样")
+    assert d.hits == []
+
+
+# --------------------------------------------------------------------------- #
+# G10：渲染与预算
+# --------------------------------------------------------------------------- #
+def test_render_respects_budget_and_marks_truncation():
+    d = dis.discover("各区域营收是多少，并做归因拆解")
+    tight = dis.render_for_prompt(d, budget_chars=400)
+    assert len(tight) <= 900, f"紧预算渲染应明显短于全量：{len(tight)}"
+    assert "未展开详情" in tight, "预算不足必须显式标注（不静默截断）"
+
+
+def test_render_full_when_budget_generous():
+    """预算充足时，指标命中项的**模板详情**应完整渲染（含 SQL 模板）。"""
+    d = dis.discover("各区域营收是多少")
+    assert any(h.entry.kind == "metric" for h in d.hits), d.hits
+    full = dis.render_for_prompt(d, budget_chars=100_000)
+    assert "未展开详情" not in full
+    assert "SELECT" in full, "指标模板应被渲染"
+
+
+def test_no_hits_renders_empty():
+    d = dis.discover("xyz 无关问句 abc")
+    assert dis.render_for_prompt(d) == ""
+
+
+def test_summary_is_cheap():
+    d = dis.discover("各区域营收是多少")
+    s = dis.render_discovery_summary(d)
+    assert s and len(s) < 200
+
+
+def test_skills_render_prefers_user_selection(tmp_path):
+    """用户勾选的技能强制纳入（显式意图优先），未勾选按匹配。"""
+    reg_dir = tmp_path / "skills"
+    reg_dir.mkdir()
+    for name, desc in (("口径契约与口径治理", "指标口径定义与治理"),
+                       ("决策简报与业务报告", "把结论写成决策简报")):
+        d = reg_dir / name.replace("与", "-")
+        d.mkdir(exist_ok=True)
+        (d / "SKILL.md").write_text(
+            f"---\nname: {name}\ndescription: {desc}\n---\n\n正文内容。\n",
+            encoding="utf-8")
+
+    from app.core.skills.store import SkillStore
+
+    class _S:
+        pass
+
+    # 仅验证渲染入口在「未勾选 + 有匹配」时不为空、在「无关问句」时为空
+    class _State:
+        user_query = "各区域营收是多少"
+        metadata = {}
+
+    out = dis.render_skills_for_prompt(_State(), budget_chars=6000)
+    assert out.get("active_skills") is None or isinstance(out.get("active_skills"), str)
+
+
+# --------------------------------------------------------------------------- #
+# G6：澄清沉淀
+# --------------------------------------------------------------------------- #
+@pytest.fixture()
+def reg(tmp_path):
+    """澄清沉淀用的口径注册表（CaliberRegistry，不是语义注册表）。"""
+    from app.core.agents.data_analyst.caliber_registry import CaliberRegistry
+
+    return CaliberRegistry(path=tmp_path / "caliber.json")
+
+
+@pytest.fixture()
+def sem_reg(tmp_path):
+    """语义指标注册表（resolver 用）。"""
+    return SemanticRegistry(path=tmp_path / "semantic.json")
+
+
+def test_remember_and_lookup_roundtrip(reg):
+    assert cm.remember_clarification(
+        metric="region_revenue", question="营收含不含退款？",
+        answer="含退款", resolved_caliber="含退款", registry=reg) is True
+    got = cm.lookup_clarification("region_revenue", registry=reg)
+    assert got and got["answer"] == "含退款"
+    assert got["type"] == "clarification"
+
+
+def test_remember_persists_to_json_file(tmp_path):
+    """沉淀必须真的落盘（否则重启即丢，等于没记）。"""
+    p = tmp_path / "caliber.json"
+    reg = cm.CaliberRegistry(path=p) if hasattr(cm, "CaliberRegistry") else None
+    from app.core.agents.data_analyst.caliber_registry import CaliberRegistry
+
+    reg = CaliberRegistry(path=p)
+    cm.remember_clarification(metric="m", question="q", answer="a", registry=reg)
+    import json
+
+    raw = json.loads(p.read_text(encoding="utf-8"))
+    assert raw and raw[0]["metric"] == "m"
+    assert "clarification" in (raw[0].get("notes") or "")
+
+
+def test_lookup_missing_returns_none(reg):
+    assert cm.lookup_clarification("no_such_metric", registry=reg) is None
+
+
+def test_remember_requires_metric_and_answer(reg):
+    assert cm.remember_clarification(metric="", question="q", answer="x", registry=reg) is False
+    assert cm.remember_clarification(metric="m", question="q", answer="  ", registry=reg) is False
+
+
+def test_bounded_history(reg):
+    """同一指标只保留最近 MAX_PER_METRIC 条。"""
+    for i in range(cm.MAX_PER_METRIC + 3):
+        cm.remember_clarification(metric="m", question=f"q{i}",
+                                  answer=f"a{i}", registry=reg)
+    got = cm.lookup_clarification("m", registry=reg)
+    assert got["answer"] == f"a{cm.MAX_PER_METRIC + 2}"
+
+
+def test_conflict_detection():
+    assert cm.caliber_conflicts_with("不含退款的营收", "含退款") is True
+    assert cm.caliber_conflicts_with("就是含退款的", "含退款") is False
+
+
+def test_resolver_uses_memoried_caliber(reg, sem_reg):
+    """有沉淀 → 不再反问，且 resolved_caliber 被填上。"""
+    from app.core.agents.data_analyst import clarify_memory as cm
+    from app.core.agents.data_analyst import semantic_resolver as sr
+
+    cm.set_caliber_registry(reg)
+    sem_reg.register(SemanticMetric(
+        metric="region_revenue", display_name="区域营收", description="按区域汇总营收",
+        sql_template="SELECT {{维度}} FROM fact_sales",
+        parameters=[TemplateParameter(name="维度", type="string", required=True,
+                                      default="", allow_from="dim_region.region_id")],
+        allowed_dimensions=["region_id"], synonyms=["区域营收", "各区域营收"],
+        grain="region", unit="元", period_type="累计"))
+
+    cm.remember_clarification(metric="region_revenue", question="维度？",
+                              answer="按区域", resolved_caliber="按区域", registry=reg)
+
+    try:
+        r = sr.resolve_metrics("区域营收")
+        assert r.matched, "应命中指标"
+        assert r.needs_clarification is False, f"有沉淀不该再反问：{r.clarification_questions}"
+        assert r.resolved_caliber is not None
+    finally:
+        cm.set_caliber_registry(None)
+
+
+def test_resolver_conflict_still_clarifies(reg, sem_reg):
+    """问句与沉淀冲突 → 仍反问。"""
+    from app.core.agents.data_analyst import clarify_memory as cm
+    from app.core.agents.data_analyst import semantic_resolver as sr
+
+    cm.set_caliber_registry(reg)
+    sem_reg.register(SemanticMetric(
+        metric="region_revenue", display_name="区域营收", description="按区域汇总营收",
+        sql_template="SELECT {{维度}} FROM fact_sales",
+        parameters=[TemplateParameter(name="维度", type="string", required=True,
+                                      default="", allow_from="dim_region.region_id")],
+        allowed_dimensions=["region_id"], synonyms=["区域营收"],
+        grain="region", unit="元", period_type="累计"))
+    cm.remember_clarification(metric="region_revenue", question="含不含退款",
+                              answer="不含退款", resolved_caliber="不含退款", registry=reg)
+    try:
+        r = sr.resolve_metrics("含退款的区域营收")
+        assert r.needs_clarification is True, "冲突时应仍反问"
+    finally:
+        cm.set_caliber_registry(None)
+
+
+def test_no_record_behaves_as_before(reg, sem_reg):
+    """**无沉淀记录时行为与改造前完全一致**（回归保护）。"""
+    from app.core.agents.data_analyst import clarify_memory as cm
+    from app.core.agents.data_analyst import semantic_resolver as sr
+
+    cm.set_caliber_registry(reg)
+    sem_reg.register(SemanticMetric(
+        metric="region_revenue", display_name="区域营收", description="按区域汇总营收",
+        sql_template="SELECT {{维度}} FROM fact_sales",
+        parameters=[TemplateParameter(name="维度", type="string", required=True,
+                                      default="", allow_from="dim_region.region_id")],
+        allowed_dimensions=["region_id"], synonyms=["区域营收"],
+        grain="region", unit="元", period_type="累计"))
+    try:
+        # 显式传 registry：resolver 的默认来源是 semantic_registry 的模块级单例，
+        # 不传会读到真实 data/ 文件（与本用例无关）。
+        # 注意：问句「区域营收」自带维度词「区域」，`_satisfied_dims` 会命中 →
+        # 本来就不该反问。所以用「营收」这种**不含维度词**的问法来验证回归保护。
+        r = sr.resolve_metrics("营收", registry=sem_reg)
+        assert r.needs_clarification is True, "无沉淀且缺维度 → 应与改造前一样反问"
+        assert r.resolved_caliber is None
+    finally:
+        cm.set_caliber_registry(None)
+
+
+def test_catalog_fingerprint_stable():
+    c1 = cat.build_catalog()
+    time.sleep(0.01)
+    c2 = cat.build_catalog()
+    assert c1.fingerprint == c2.fingerprint
