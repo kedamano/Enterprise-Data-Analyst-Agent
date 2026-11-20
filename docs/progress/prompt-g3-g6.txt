@@ -1,0 +1,105 @@
+你要完成两条相关任务：**G3 数据库行级权限（RLS）** + **G6 口径澄清沉淀**。它们都落在安全/记忆域，串行处理，由你一条线完成。
+
+## 编码铁律（最重要，违反即全部白做）
+
+1. **禁止用 PowerShell 写任何文本文件**（`Set-Content`/`Out-File`/`>`/`>>`/`Add-Content`）—— 本项目已因此把 4 个文件的中文全变成 `?`，只能重做。
+2. 写文件**只用 bash heredoc** 或 **python**（`open(p,'w',encoding='utf-8').write(...)`）。
+3. 写完每个文件**立刻自检**：
+   ```bash
+   python -c "import re,sys;t=open(sys.argv[1],encoding='utf-8').read();print('中文',len(re.findall(r'[\u4e00-\u9fff]',t)),'问号段',len(re.findall(r'\?{2,}',t)))" <文件>
+   ```
+   **中文字符 > 0 且连续问号段 = 0**。
+4. Python 用 `venv/Scripts/python.exe`。命令尽量短。
+
+## 工作位置
+- 项目根：`D:/work/项目/Enterprise Data Analyst Agent`，分支 `main`
+- **不要动** `app/core/skills/`、`app/core/agents/data_analyst/semantic_*` / `catalog.py` / `disclosure.py`（另一条线在做 G10）
+- 可动：`app/core/security/data_guard.py`、`app/core/memory/`、`app/core/tools/sql_tool.py`、`app/infrastructure/database/`、新增迁移与测试、`docs/specs/SEC/`
+
+---
+
+# G3：数据库行级权限（RLS）
+
+## 背景（已调研，别重复调研）
+
+调研结论（GitHub Qubot 复盘 + 企业 Text-to-SQL playbook）里的一条底线：
+> **权限必须下沉到数据库。** 应用层注入 `user_id` 过滤是必要的，但不够 ——
+> 工具层漏过滤时必须有第二道防线。做法：**工具层强制注入 + 数据库 RLS 双保险**。
+
+**现状（我已确认）**：
+- `app/core/security/data_guard.py`（217 行）：表/列/行**三级**权限，`row_filters` 是 `{表: SQL 表达式}` 形态（如 `{"fact_sales": "region='华东'"}`）
+- `app/core/tools/sql_tool.py` 已有 `apply_row_filters(sql, principal)`，在**应用层**把过滤条件拼进 WHERE
+- **没有数据库侧 RLS**：`data_guard.py` 里搜不到任何 RLS 代码
+- 样本库是 **SQLite**（`data/sample_enterprise.db`），但 `DATA_DB_URL` 支持 postgresql / mysql
+
+## 目标
+
+### 1. RLS 策略（PostgreSQL 主路径）
+- 新增 `app/infrastructure/database/rls.py`：
+  - `apply_rls(conn, principal, dialect)`：把当前会话的 principal 写入数据库会话变量
+    （PG：`SET LOCAL app.tenant_id / app.user_id / app.roles`；MySQL：`SET @user_id ...`；SQLite：**不支持会话变量 → 明确返回 not_supported**，不假装支持）
+  - `ensure_rls_policies(engine, dialect)`：为声明了行级过滤的表创建 policy
+    （PG：`CREATE POLICY ... USING (region_id = current_setting('app.region_id')::int)` 这类）
+- **幂等**：重复调用不报错（`IF NOT EXISTS` / 先查 pg_policies）
+- **方言降级要诚实**：SQLite/MySQL 下 RLS 不可用 → **不静默**，在 `/health` 或工具结果里如实标注「本方言无 RLS，仅应用层过滤」
+
+### 2. 接入 sql_tool（不绕过既有链路）
+- 在 `sql_tool.run()` 里：**先** `apply_rls`（若方言支持）**再**执行查询；应用层 `apply_row_filters` **保留**（双保险，不是替换）
+- RLS 失败**不得**让查询静默放行：若策略创建失败 → 记 warning + 在结果里带 `rls: "degraded"` 标记（对齐项目「降级要可见」的纪律）
+
+### 3. 迁移
+- 新增 alembic 迁移：为样本库的行级过滤表建 policy（幂等）
+- 迁移在 SQLite 下要能**安全跳过**并留下说明（不能因为 SQLite 不支持就炸）
+
+### 4. 测试（必须真跑）
+新增 `tests/test_rls.py`：
+- PG 路径用 **fake/mock engine** 验证 `ensure_rls_policies` 发出的 SQL 正确（表名/角色变量/幂等）
+- SQLite 路径验证 `apply_rls` 返回 `not_supported` 且**不抛异常**
+- `sql_tool` 在 RLS 不可用时仍走应用层过滤，且结果带 `rls` 标记
+- **回归保护**：`test_sec_04_row_filter_sql_injection.py` / `test_sql_readonly_guard.py` / `test_sql_tool*.py` 必须仍全绿
+
+---
+
+# G6：口径澄清沉淀
+
+## 背景
+
+调研结论（Qubot）：
+> **澄清会被记住** —— 用户澄清过「活跃用户 = 登录用户」，下次不再问。
+
+**现状（我已确认）**：`app/core/agents/data_analyst/nodes.py` 的 CLARIFY 回路里，
+`pending_clarification` 只写 **short_term**（`short_term.put(session_id, "pending_clarification", ...)`），
+`long_term` 里**搜不到** —— 澄清答完即丢，下次同问题再问一遍。
+
+## 目标
+
+### 1. 沉淀（不新造机制，复用既有存储）
+- 在 `nodes.py` 的 CLARIFY 分支里：把 `{指标/问题, 用户的澄清回答, 口径结论, 时间}` 写入 **`caliber_registry`**（`app/core/agents/data_analyst/caliber_registry.py`，已有原子写 CRUD）或 `long_term`（你选更合适的，**说明理由**）
+- 格式要**结构化**：`{metric_or_question, clarification, resolved_caliber, tenant?, created_at}`
+
+### 2. 复用（避免重复反问）
+- 在 `semantic_resolver.resolve_metrics()` 里：命中指标**且**注册表里有该指标的澄清结论 → **直接使用**该口径，不再走 `needs_clarification`
+- 若澄清结论与本次问句冲突（如上次说「营收=含退款」，这次问「不含退款的营收」）→ **仍要反问**（别硬套）
+
+### 3. 边界（重要）
+- **不伪造**：没有澄清记录的指标，行为与现在**完全一致**
+- 沉淀要**有界**：同一指标只保留最近 N 条（建议 3），避免无限增长
+- 读失败**绝不影响**主流水线（fail-open，与项目其它模块一致）
+
+### 4. 测试（必须真跑）
+新增 `tests/test_clarification_memory.py`：
+- 澄清写入后可被 resolver 读到
+- 有澄清记录时**不再反问**（断言 `needs_clarification is False`）
+- 问句与澄清**冲突**时仍反问
+- **无澄清记录时行为不变**（回归保护）
+- **回归保护**：`test_clarify_loop.py` / `test_semantic_resolver.py` / `test_caliber_registry.py` 必须仍全绿
+
+---
+
+## 硬要求
+- 必须真跑并贴输出；做不到的如实写「做不到 + 原因」
+- **不许把 RLS 做成「只写文档不做实现」**：必须真发 SQL，测试里断言 SQL 内容
+- **不许在 SQLite 上假装支持 RLS**（要显式 not_supported）
+- 最终回复中文，1500 字以内，按「G3 改了什么 / G6 改了什么 / 真跑证据 / 未完成点」
+
+现在开始。

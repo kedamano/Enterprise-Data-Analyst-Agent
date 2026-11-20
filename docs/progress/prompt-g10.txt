@@ -1,0 +1,79 @@
+你要独立完成一条编码任务：**G10 —— 技能/指标的「渐进式披露」（先发现、再按需加载）**。
+
+## 编码铁律（最重要，违反即全部白做）
+
+1. **禁止用 PowerShell 写任何文本文件**（`Set-Content`/`Out-File`/`>`/`>>`/`Add-Content`）—— 本项目已因此把 4 个文件的中文全变成 `?`，只能重做。
+2. 写文件**只用 bash heredoc**（`cat > f <<'EOF' ... EOF`）或 **python**（`open(p,'w',encoding='utf-8').write(...)`）。
+3. 写完每个文件**立刻自检**：
+   ```bash
+   python -c "import re,sys;t=open(sys.argv[1],encoding='utf-8').read();print('中文',len(re.findall(r'[\u4e00-\u9fff]',t)),'问号段',len(re.findall(r'\?{2,}',t)))" <文件>
+   ```
+   **中文字符 > 0 且连续问号段 = 0**，否则重写。
+4. Python 用 `venv/Scripts/python.exe`。命令尽量短。
+
+## 工作位置
+- 项目根：`D:/work/项目/Enterprise Data Analyst Agent`，分支 `main`
+- **不要动** `app/core/security/`、`app/core/agents/data_analyst/nodes.py`、`app/eval/`（另一条线在做 G3/G6）
+- 可动：`app/core/skills/`、`app/core/agents/data_analyst/semantic_registry.py` / `semantic_resolver.py`、`app/core/prompts/data_analyst/planner.md`、新增测试与文档
+
+## 背景（我已调研完，别重复调研）
+
+**问题**：当前技能/指标的注入是**全量**的 ——
+- 技能：`state.metadata["skills_text"]` 把**所有勾选技能**正文拼进本轮提示词（靠 `skill_max_chars=8000` / `skill_max_per_request=8` 截断）
+- 指标：`semantic_constraints` 注入命中项，但没有「发现层」概念，且**无排序、无 Top-N**
+
+**调研依据**（WorkBuddy「专家目录页」的可借鉴点）：
+一个可用目录的核心是 **名称 + 简介 + 标签 → 命中数 → 按匹配度排序 → 按需加载详情**。
+对应到本项目：
+- **发现层**（常驻，便宜）：`name` / `display_name` / `description` / `synonyms` / `tags`
+- **执行层**（命中才加载，贵）：`sql_template` / 参数约束 / 技能正文
+
+**现有基建（我已确认，可直接复用）**：
+- `app/core/agents/data_analyst/semantic_resolver.py`：`resolve_metrics(query)` **确定性匹配、零 LLM**，返回 `matched: list[MetricMatch]`（含 `score` / `matched_terms`）、`unmatched_terms`、`needs_clarification`。阈值 `_KEEP_SCORE=2`。
+- `app/core/agents/data_analyst/semantic_registry.py`：`SemanticMetric` 字段 `metric / display_name / description / sql_template / parameters / allowed_dimensions / synonyms / join_keys / grain / unit / period_type`。
+- `app/core/skills/store.py`：技能以 `SKILL.md` 目录存，frontmatter 有 `name` / `description`；旁挂 `.meta.json`（`enabled` / `created_at` / `origin`）。
+- 配置：`skills_enabled` / `skills_dir` / `skill_max_chars` / `skill_max_per_request` / `prompt_budget_tokens=16000`。
+
+## 目标
+
+### 1. 发现层（Catalog）
+新增 `app/core/agents/data_analyst/catalog.py`：
+- `build_catalog() -> Catalog`：聚合**两类条目**（指标 + 技能），每条只含**发现字段**：
+  - 指标：`kind="metric"` / `id` / `name` / `description` / `tags`（由 `synonyms` + `allowed_dimensions` 派生）
+  - 技能：`kind="skill"` / `id` / `name` / `description` / `tags`（可取 frontmatter 里的 `tags`，没有则用关键词派生）
+- `match_catalog(query, catalog, top_n=5) -> MatchResult`：**确定性、零 LLM** 的匹配（子串 + bigram + 词表，参考 `semantic_resolver` 的打分方式），返回 `hits`（含 score）与 `unmatched_terms`
+- **进程级缓存**：catalog 构建结果缓存（配置/文件指纹），避免每轮重建
+- 匹配**按 score 降序取 Top-N**，不做全量注入
+
+### 2. 执行层（按需加载）
+- `load_metric_detail(metric_id)` / `load_skill_detail(skill_id)`：返回**完整**内容（模板/参数约束/正文）
+- 新增 `app/core/agents/data_analyst/disclosure.py`：
+  - `discover(query, selected_skill_ids=None) -> Discovery`（发现层结果 + Top-N）
+  - `render_for_prompt(discovery, budget_chars) -> str`（把**命中项的详情**渲染成提示词片段，受预算约束；未命中的只留名称占位）
+  - 预算分配要**显式**（注释写清策略），不要静默截断
+
+### 3. 接入
+- **planner**：注入的 `semantic_constraints` 改为「**命中摘要 + Top-N 详情**」，而非全量
+- **技能**：`skills_text` 从「全量正文」改为「**命中技能的正文** + 未命中技能的名称清单」；未勾选的技能不进 prompt
+- ⚠️ **不要动 `nodes.py`**（另一条线在改）。你只提供函数 + 写清「接入点应该在哪一行调用」的说明文档，由我（Hermes）来接线。
+
+### 4. 测试（必须真跑，贴 `pytest -q` 尾部）
+新增 `tests/test_catalog_disclosure.py`：
+- catalog 聚合后条目数正确（指标 4 + 技能 N）
+- 匹配：正例命中、无关问句不命中、**同义词命中**
+- **Top-N 生效**：命中多于 N 时只返回 N 条
+- **缓存生效**：重复构建不重复读文件（可用 mtime/计数验证）
+- **预算生效**：`render_for_prompt` 在预算不足时**显式标注截断**（不静默），且**未命中项不占预算**
+- **回归保护**：`test_semantic_resolver.py` / `test_semantic_registry.py` / `test_skill_injection.py` 必须仍全绿
+
+### 5. 文档
+在 `docs/progress/OPTIMIZATION-2026-11.md` 的 G10 处补「已落地」小节（中文，含实测：改造前后单次 prompt 的字符数对比）。
+
+**实测要求**：用 `semantic_registry.json` 的真实数据，跑一次「发现→渲染」，贴出**渲染后的字符数**与命中清单。
+
+## 硬要求
+- 必须真跑并贴输出；做不到的如实写「做不到 + 原因」
+- **零 LLM 调用**做匹配（这是硬要求，不许为了效果去调模型）
+- 最终回复中文，1200 字以内，按「改了什么 / 真跑证据 / 省了多少 / 未完成点」
+
+现在开始。
