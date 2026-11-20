@@ -83,6 +83,15 @@ README 里「本机三个镜像源当时全部不可用」的表述**不准确**
 2. **或等 CI**：`image` job（仅 main push 触发）有 `< 2GB` 硬门并输出体积，
    合入 main 后即得真实数字 —— 这是本项目既有的保障，不必本机补测。
 
+### 补充：`wsl -d docker-desktop` 能让发行版转 Running，但引擎仍起不来
+
+实测：`wsl -d docker-desktop echo ok` 之后 `wsl -l -v` 显示 `docker-desktop STATE=Running`，
+但 `docker info` 仍报 npipe 不存在。原因：**引擎由 Docker Desktop GUI 编排启动**，
+GUI 进程在此环境留不住（无交互桌面会话），backend 日志停在
+「registering new settings subscriber」后进程退出。
+
+结论不变：本机无法补测镜像体积，**以 CI 的 `image` job 为准**（有 `< 2GB` 硬门）。
+
 ### 已知非阻塞项
 
 - 前端构建有 `chunk > 500 kB` 警告（rolldown 提示可做 code-splitting），不影响功能。
