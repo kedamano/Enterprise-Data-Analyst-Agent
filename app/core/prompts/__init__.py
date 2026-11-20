@@ -10,11 +10,19 @@ import functools
 import pathlib
 from typing import Literal
 
-PromptName = Literal["system", "context", "planner", "executor", "analyst", "reflection", "reporter"]
+PromptName = Literal[
+    "system", "context", "planner", "executor", "analyst", "reflection", "reporter",
+    "persona",
+]
 
 _PROMPT_DIR = pathlib.Path(__file__).parent / "data_analyst"
 
-_VALID = {"system", "context", "planner", "executor", "analyst", "reflection", "reporter"}
+_VALID = {
+    "system", "context", "planner", "executor", "analyst", "reflection", "reporter",
+    # 人设层：身份 / 判断准则 / 工作流程 / 交付标准。与 system.md 的分工见 persona.md §9。
+    # 常驻注入（很短，~3.5k 字符），方法细节仍按需从 SKILL.md 的 references/ 加载。
+    "persona",
+}
 
 
 @functools.lru_cache(maxsize=32)
@@ -89,15 +97,22 @@ def _neutralize(text: str) -> str:
     )
 
 
-def build_system_message(stage: str) -> str:
-    """SYSTEM PROMPT → AGENT ROLE PROMPT → SECURITY CLAUSE (§21 hierarchy)."""
-    return (
-        load_prompt("system")
-        + "\n\n"
-        + load_prompt(stage)
-        + "\n\n"
-        + SECURITY_CLAUSE
-    )
+def build_system_message(stage: str, *, with_persona: bool = True) -> str:
+    """SYSTEM PROMPT → AGENT ROLE PROMPT → SECURITY CLAUSE (§21 hierarchy).
+
+    当 ``with_persona=True``（默认）时，在 system 之后插入**人设层**（persona.md）。
+    分工：system.md = 方法与纪律；persona.md = 身份、判断准则、交付标准。
+    两者都短，常驻注入的成本可忽略；方法细节仍按需从 SKILL.md 的 references/ 加载。
+    """
+    parts = [load_prompt("system")]
+    if with_persona:
+        try:
+            parts.append(load_prompt("persona"))
+        except Exception:  # persona 缺失不得打挂主流水线
+            pass
+    parts.append(load_prompt(stage))
+    parts.append(SECURITY_CLAUSE)
+    return "\n\n".join(parts)
 
 
 def build_user_message(user_query: str, task_context: dict,

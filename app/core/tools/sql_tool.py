@@ -196,6 +196,25 @@ def run(params: dict[str, Any]) -> dict[str, Any]:
     started = time.time()
     try:
         with engine.connect() as conn:
+            # G3：数据库侧行级权限（第二道防线）。应用层的 apply_row_filters 已在
+            # 上面拼过 WHERE，但那是**唯一**防线；RLS 让数据库自己拒绝越权行，
+            # 不依赖应用代码正确。方言不支持时如实标注，不假装支持。
+            rls_state = "not_applied"
+            rls_detail = ""
+            try:
+                from ...core.security.auth import current_principal
+                from ...infrastructure.database import rls as rls_mod
+
+                principal = current_principal()
+                rls_res = rls_mod.apply_rls(conn, principal, _dialect)
+                rls_state = rls_res.get("state", "unknown")
+                rls_detail = str(rls_res.get("detail") or rls_res.get("error") or "")
+            except Exception as exc:
+                # RLS 故障**不能**静默放行：标注 degraded，查询仍走应用层过滤
+                rls_state = "degraded"
+                rls_detail = f"{type(exc).__name__}: {exc}"
+                logger.warning("RLS 接入异常（已降级）: %s", exc)
+
             # 内部 attach：仅挂载边车库，语句由服务端构造（非用户输入），安全；
             # 用户 SQL 随后照常执行（守卫已在前面把关）
             if attach_sql:
@@ -206,13 +225,19 @@ def run(params: dict[str, Any]) -> dict[str, Any]:
             result = conn.execute(text(sql))
             columns = list(result.keys())
             rows = [dict(zip(columns, row)) for row in result.fetchall()]
-        return {
+        out = {
             "ok": True,
             "columns": columns,
             "row_count": len(rows),
             "rows": rows,
             "execution_time_ms": int((time.time() - started) * 1000),
         }
+        # RLS 状态如实回传（降级要可见，不许静默放行）
+        if rls_state and rls_state != "not_applied":
+            out["rls"] = rls_state
+            if rls_detail:
+                out["rls_detail"] = rls_detail[:300]
+        return out
     except Exception as exc:  # surface DB errors to the Analyst, do not crash
         msg = str(exc)
         # progress handler 中止会被 SQLAlchemy 包装成 "interrupted"——还原超时语义，
