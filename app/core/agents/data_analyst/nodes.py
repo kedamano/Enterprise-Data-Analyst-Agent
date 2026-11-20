@@ -2016,6 +2016,17 @@ def run_reporter(state: AgentState) -> AgentState:
         # REP/01：报告必须能引用**原始证据**，而不只是 AnalysisResult。
         # 此前只传 analysis，模型看不到任何真实数字 → 只能输出"未显式计算指标"。
         evidence = _report_evidence(state)
+        # G10：报告也要拿到命中的方法文件（写报告的方法论同样影响交付物）。
+        # 与 context/planner 同一入口，失败静默降级（不影响报告产出）。
+        _rep_cap = ""
+        try:
+            from .disclosure import discover as _d, render_for_prompt as _r
+
+            _rep_cap = _r(_d(state.user_query or ""),
+                          budget_chars=get_settings().disclosure_budget_chars,
+                          title="语义与方法（reporter 用）")
+        except Exception:
+            _rep_cap = ""
         raw = _llm("reporter", json.dumps({
             "objective": state.context.objective,
             "analysis": state.analysis.model_dump(),
@@ -2024,6 +2035,7 @@ def run_reporter(state: AgentState) -> AgentState:
             # Skills：报告是用户唯一直接看到的东西，技能里的格式/口径/披露要求
             # 必须传到这一层，否则"勾了技能"对最终交付物零影响。
             **_skills_payload(state),
+            **({"disclosed_capabilities": _rep_cap} if _rep_cap else {}),
         }, ensure_ascii=False, default=str), json_mode=False)
         # REP/02：模型输出**净化**——报告必须是 Markdown。
         # 真跑实测：模型返回工具调用 JSON 时曾被原样当报告发出（见 _sanitize_report_output）。

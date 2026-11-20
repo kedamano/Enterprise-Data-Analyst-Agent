@@ -287,8 +287,10 @@ def resolve_metrics(query_text: str, registry: Optional[SemanticRegistry] = None
         _mem = lookup_clarification(best.metric.metric)
         if _mem:
             _ans = str(_mem.get("answer") or "")
-            # 冲突判据：本次问句本身带否定词，且与沉淀答案方向不一致
-            if caliber_conflicts_with(query_low, " ".join([_ans, str(_mem.get("question") or "")])):
+            # 结构化口径：优先用字段比对判冲突（确定性、可解释），
+            # 自由文本的答案只作为否定词/跑题兜底。
+            if caliber_conflicts_with(query_low, _ans, str(_mem.get("question") or ""),
+                                      stored_caliber=_mem.get("caliber") or None):
                 result.needs_clarification = True
                 result.clarification_questions = [
                     f"你之前澄清过「{_ans}」，但这次的问题似乎要求不同口径，请确认。"]

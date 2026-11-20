@@ -8,6 +8,7 @@ import pytest
 from app.core.agents.data_analyst import catalog as cat
 from app.core.agents.data_analyst import clarify_memory as cm
 from app.core.agents.data_analyst import disclosure as dis
+from app.core.agents.data_analyst.caliber_registry import CaliberRegistry
 from app.core.agents.data_analyst.semantic_registry import (
     SemanticMetric,
     SemanticRegistry,
@@ -383,3 +384,82 @@ def test_irrelevant_queries_do_not_hit(query):
     现在停用 bigram 表拦住。
     """
     assert cat.match_catalog(query, top_n=5).hits == [], query
+
+
+# --------------------------------------------------------------------------- #
+# 结构化口径（G6 升级版）：字段比对优先，语义只做粗筛
+# --------------------------------------------------------------------------- #
+def test_extract_caliber_refund():
+    """含/不含退款的抽取。
+
+    注意：问句**不参与**抽取（`extract_caliber("", answer)`）——
+    「营收含不含退款」里的「不含」会污染拼接结果，这是实测踩到的坑。
+    因此这里直接测「答案」一侧。
+    """
+    from app.core.agents.data_analyst.caliber_registry import extract_caliber
+
+    assert extract_caliber("", "含退款")["includes_refund"] is True
+    assert extract_caliber("", "不含退款")["includes_refund"] is False
+    assert extract_caliber("", "剔除退款后的")["includes_refund"] is False
+    assert extract_caliber("", "包括税收")["includes_refund"] is True
+    # 没提就是未知 —— 不许凭空生成默认值
+    assert "includes_refund" not in extract_caliber("", "按区域汇总")
+
+
+def test_extract_caliber_question_pollution_is_avoided():
+    """问句里的「不含」不得污染答案抽取（沉淀走的是答案侧）。"""
+    from app.core.agents.data_analyst.caliber_registry import extract_caliber
+
+    # 拼接会误判为 False；只从答案抽才是正确的 True
+    assert extract_caliber("营收含不含退款", "含退款")["includes_refund"] is False
+    assert extract_caliber("", "含退款")["includes_refund"] is True
+
+
+def test_extract_caliber_dimension_and_kind():
+    from app.core.agents.data_analyst.caliber_registry import extract_caliber
+
+    assert extract_caliber("x", "按品类拆")["dimension"] == "category"
+    assert extract_caliber("x", "按渠道看")["dimension"] == "channel"
+    assert extract_caliber("x", "看趋势")["metric_kind"] == "trend"
+    assert extract_caliber("x", "结构占比")["metric_kind"] == "structure"
+    # 未明确表达 → 不写（避免凭空与沉淀冲突）
+    assert "metric_kind" not in extract_caliber("各区域营收是多少", "按区域汇总")
+
+
+def test_caliber_conflicts_only_when_both_known():
+    """只对两边都有值的字段判冲突；一边未知不算。"""
+    from app.core.agents.data_analyst.caliber_registry import caliber_conflicts
+
+    a = {"includes_refund": True}
+    assert caliber_conflicts(a, {"includes_refund": False}) == ["includes_refund"]
+    assert caliber_conflicts(a, {}) == [], "一边未知不该判冲突"
+    assert caliber_conflicts(a, {"dimension": "category"}) == []
+
+
+def test_structured_conflict_beats_semantic():
+    """核心场景：沉淀「含退款」，问「不含退款」→ 必须反问。
+
+    这条正是纯语义判据抓不到的（相似度 0.948，比同口径句对还高）。
+    """
+    reg = CaliberRegistry(path=__import__("pathlib").Path(
+        __import__("tempfile").mkdtemp()) / "c.json")
+    cm.remember_clarification(metric="m", question="营收含不含退款",
+                              answer="含退款", registry=reg)
+    stored = cm.lookup_clarification("m", registry=reg)["caliber"]
+    assert stored["includes_refund"] is True
+
+    assert cm.caliber_conflicts_with("不含退款的营收", "含退款", "营收含不含退款",
+                                     stored_caliber=stored) is True
+    assert cm.caliber_conflicts_with("含退款的营收", "含退款", "营收含不含退款",
+                                     stored_caliber=stored) is False
+
+
+def test_no_conflict_when_query_silent_on_dimension():
+    """问句没提退款/维度时，不得凭空判冲突（否则每次都要反问）。"""
+    reg = CaliberRegistry(path=__import__("pathlib").Path(
+        __import__("tempfile").mkdtemp()) / "c.json")
+    cm.remember_clarification(metric="m", question="营收含不含退款",
+                              answer="含退款", registry=reg)
+    stored = cm.lookup_clarification("m", registry=reg)["caliber"]
+    assert cm.caliber_conflicts_with("各区域营收是多少", "含退款", "营收含不含退款",
+                                     stored_caliber=stored) is False

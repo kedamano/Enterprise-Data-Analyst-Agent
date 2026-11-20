@@ -101,7 +101,7 @@ def remember_clarification(
     if not metric or not (answer or "").strip():
         return False
     try:
-        from .caliber_registry import CaliberRegistry, CaliberSpec
+        from .caliber_registry import CaliberRegistry, CaliberSpec, extract_caliber
 
         reg = _registry(registry)
         entry = {
@@ -111,6 +111,9 @@ def remember_clarification(
             "resolved_caliber": (resolved_caliber or "").strip()[:500],
             "tenant": tenant or "",
             "ts": _now(),
+            # 结构化口径随条目一起存（resolver 读它做字段比对）。
+            # 只从**答案**抽，避免问句里的「含不含」污染。
+            "caliber": extract_caliber("", answer),
         }
         spec = reg.get(metric)
         notes = (spec.notes if spec else "") or ""
@@ -118,6 +121,14 @@ def remember_clarification(
         existing = [e for e in existing if e.get("type") == "clarification"]
         existing.append(entry)
         existing = existing[-MAX_PER_METRIC:]
+
+        # 结构化口径：从**答案**抽（问句「含不含退款」里的「不含」会污染拼接结果），
+        # 问句只在答案没给出信息时作为补充。
+        caliber = extract_caliber("", answer)
+        if not caliber:
+            caliber = extract_caliber(question, answer)
+        # 口径随最新一条澄清滚动（后澄清覆盖先澄清）
+        caliber = {**caliber, **extract_caliber("", entry["answer"])}
 
         new_spec = CaliberSpec(
             metric=metric,
@@ -127,6 +138,7 @@ def remember_clarification(
             denominator=(spec.denominator if spec else "") or "",
             grain=(spec.grain if spec else "") or "",
             notes=_serialize_notes(existing),
+            caliber=caliber,
         )
         reg.register(new_spec)
         return True
@@ -198,36 +210,50 @@ def _negation_conflict(query: str, answer: str) -> bool:
     return q_neg != a_neg
 
 
-def caliber_conflicts_with(query: str, answer: str, question: str = "") -> bool:
+def caliber_conflicts_with(query: str, answer: str, question: str = "",
+                           stored_caliber: dict | None = None) -> bool:
     """本次问句与已沉淀口径**冲突**吗？
 
-    ## 判据（想清楚方向很重要）
+    ## 判据（结构化优先，语义只做粗筛）
 
-    要回答的是：**「本次问的是不是同一个口径」**，而**不是**「两句话像不像」。
-    所以「相似度低 → 冲突」是**错的** —— 那会让「各区域营收是多少」与
-    沉淀答案「按区域汇总营收」这种**同指标换说法**也被判冲突，反而永远要反问。
+    口径冲突是**局部的、结构化的**（含/不含退款、区域/品类、趋势/结构），
+    而「问句 vs 原问题+答案」的整体语义相似度天然很高 —— 实测
+    「不含退款的营收」与「营收含不含退款/含退款」相似度 **0.948**，
+    比真同口径句对（0.845）还高。所以**整体相似度不能用来判口径冲突**。
 
-    正确判据：
-    1. **否定词方向相反** → 冲突（「含退款」vs「不含退款」）—— 这是最可靠的信号
-    2. **embedding 可用** → 检查**指标实体是否一致**：本次问句与沉淀条目
-       （问题+答案）的语义相似度**极低**时，才认为换了话题 → 冲突。
-       取**高阈值**（`LOW_TOPIC_SIMILARITY`，默认 0.35）—— 低于它说明
-       连话题都不同了，不是「同口径换说法」。
-    3. **embedding 不可用** → 只用否定词（保守：拿不准算不冲突）
+    1. **结构化字段冲突（确定性，主判据）**：若沉淀侧带 `caliber` 字段，
+       抽取本次问句的口径字段，任一同名字段两边都有值且不同 → 冲突。
+       只对「两边都有值」的字段判 —— 一边未知不算冲突（否则永远反问）。
+    2. **否定词方向**（无结构化字段时的兜底，最可靠）。
+    3. **embedding 粗筛**：只在语义**极低**（跑题）时判冲突；
+       且必须配合 `stored_caliber` 缺失时使用（有结构化字段时不依赖它）。
 
-    `CALIBER_SIMILARITY_THRESHOLD`（0.86）保留但**不再用于判冲突** ——
-    高阈值适合「要不要复用缓存」，不适合「要不要反问」。
+    任一命中即冲突。
     """
     q = (query or "").strip()
     a = (answer or "").strip()
     if not q or not a:
         return False
 
-    # ① 否定词方向 —— 最可靠，先判
+    # ① 结构化字段冲突 —— 主判据
+    # 只从**本次问句**抽字段：带上原问题会让「营收含不含退款」里的「不含」
+    # 污染判定（实测「各区域营收是多少」被抽出 includes_refund=False 而凭空冲突）。
+    if stored_caliber:
+        try:
+            from .caliber_registry import caliber_conflicts, extract_caliber
+
+            cur = extract_caliber("", q)
+            conflicts = caliber_conflicts(stored_caliber, cur)
+            if conflicts:
+                return True
+        except Exception:
+            pass  # 抽取失败退回下面的判据
+
+    # ② 否定词方向
     if _negation_conflict(q, a):
         return True
 
-    # ② embedding：只在「语义极低 = 换了话题」时判冲突
+    # ③ embedding 粗筛（跑题判定）
     topic = " ".join([question or "", a])
     sim = _embedding_similarity(q, topic)
     if sim is not None and sim < LOW_TOPIC_SIMILARITY:
