@@ -97,7 +97,7 @@
 | 现状 | 差距（原始判断） | 状态 | 复核证据 |
 |---|---|---|---|
 | `/ui` 对话控制台 | 非产品级：**无引用溯源 UI、无图内嵌、无导出** | **✅ 已消除** | **引用溯源 ✅**（`GET /analyze/trace/{session}` + 报告 `[src:step_id]`）；**导出 ✅**（`GET /analyze/export` zip/sql/report/csv + UI 导出按钮）；协作骨架 ✅（分享/评论/权限）；**D51 补齐图内嵌**（`charts.py` 采集 + 报告 `## 图表` + `GET /analyze/chart/{sid}/{name}`，白名单/目录双层防护，不含 svg）/ **指标卡 ✅**（FINISH 帧下发 `metrics`，归一在后端）+ **导出预览 ✅**（manifest 与 zip 共用 `_build_items`，逐项相等；脱敏版不含位图）。**残留**：报告图引用是绝对 URL，贴到外部平台会裂 |
-| 工具为进程内函数 | 无 **MCP** | **✅ 已消除** | D50 `integrations/mcp_server.py`：只读工具（READ_METADATA/READ_KNOWLEDGE/READ_DATA）按 MCP 协议暴露——**可发现**（`list_tools` 返回 schema 取自 `TOOL_SPECS`）/ **可授权**（每个 `call_tool` 走 `execute_tool`，RBAC/限流/守卫/审计全委托）/ **可观测**（权限被拒也落审计）。`python_analysis`/`visualization`/`generate_report` **绝不暴露**（代码执行面）；`image_analyze` 显式排除（耦合附件）。`mcp_enabled` 默认关 → 503。**残留**：与真实 MCP client 端到端握手未验 |
+| 工具为进程内函数 | 无 **MCP** | **✅ 已消除** | D50 `integrations/mcp_server.py`：只读工具（READ_METADATA/READ_KNOWLEDGE/READ_DATA）按 MCP 协议暴露——**可发现**（`list_tools` 返回 schema 取自 `TOOL_SPECS`）/ **可授权**（每个 `call_tool` 走 `execute_tool`，RBAC/限流/守卫/审计全委托）/ **可观测**（权限被拒也落审计）。`python_analysis`/`visualization`/`generate_report` **绝不暴露**（代码执行面）；`image_analyze` 显式排除（耦合附件）。`mcp_enabled` 默认关 → 503。**stdio 握手已验**（`test_mcp_stdio_handshake.py` 3 用例全过：真实 client↔子进程全链路；stdio 钉匿名 fail-closed，按身份放开走 HTTP 带 key）。**残留**：SSE / streamable HTTP 传输挂载未验 |
 | 多模态 | 不支持（输入纯文本；模型不读图） | **✅ 已消除** | `image_analyze` 工具 + vision 网关分支（`llm_vision_model`）+ Planner 感知；原图落盘。**残留**：报告内嵌图与图表自检（vision 回读） |
 
 ---
@@ -126,7 +126,7 @@
    ——等于**让模型的自我声明给自己作证**，E1 溯源反成洗白通道；改为
    「evidence 的值必须在**它声称的那条 SQL 输出里真能找到**才算出处」（修前抓到 8 条 → 修后 12 条）。
    **残留**：业务标注集 / 人工评审。
-8. ~~MCP 接入层~~ —— **已于 2026-09-14 完成**（D50 只读工具按 MCP 协议暴露：可发现 / 可授权 / 可观测）。**残留**：报告图内嵌 + 图表自检；与真实 MCP client 的端到端握手未验。
+8. ~~MCP 接入层~~ —— **已于 2026-09-14 完成**（D50 只读工具按 MCP 协议暴露：可发现 / 可授权 / 可观测）。**残留**：报告图内嵌 + 图表自检；与真实 MCP client 的端到端握手**已验**（stdio，2026-12-05）；SSE / streamable HTTP 传输挂载剩余。
 9. ~~`dataset_profile` 规模瓶颈~~ —— **已于 2026-09-13 修复**（`profile_column_batch` 合并聚合 +
    `profile_max_columns` 常数上界；121 列 1M 行 15.36s → **5.63s**，且成本与表宽无关）。
    见 `docs/specs/E4/01-profile-quality.md` §7 与 `metrics.md`。

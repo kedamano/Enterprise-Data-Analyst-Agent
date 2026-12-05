@@ -93,8 +93,19 @@ def invoke_tool(tool: str, arguments: Optional[dict] = None) -> dict:
 
     接入层不做任何安全判定，只把 `ToolResult` 摊平成可序列化的 dict。
     """
-    result = execute_tool(f"mcp-{tool}-{uuid.uuid4().hex[:8]}", tool,
-                          dict(arguments or {}), _session_id())
+    # AUTH/01：HTTP 面由中间件按 X-API-Key 设置 principal；stdio 传输没有
+    # 按请求的 key 通道，这里显式钉成**匿名**（fail-closed：AUTH 开启时匿名
+    # 无任何权限，绝不静默继承 AUTH_KEYS 里的身份）。要放开请走 HTTP 传输
+    # 并按请求带 key，不要给 stdio 开侧门。
+    from ..security import auth as _sec
+
+    token = _sec.set_current(_sec.anonymous_principal()) if _sec.enabled() else None
+    try:
+        result = execute_tool(f"mcp-{tool}-{uuid.uuid4().hex[:8]}", tool,
+                              dict(arguments or {}), _session_id())
+    finally:
+        if token is not None:
+            _sec.reset_current(token)
     return {
         "step_id": result.step_id,
         "tool": result.tool,
@@ -175,8 +186,29 @@ def build_mcp_server() -> MCPServer:
     return server
 
 
+def run_stdio() -> None:
+    """**stdio 传输入口**（被 MCP client 以子进程拉起时使用）。
+
+    用法（Claude Desktop / Cursor 的 MCP 配置，或本地自测）::
+
+        <项目根>/.venv/Scripts/python.exe -m app.core.integrations.mcp_server
+
+    stdio 协议约定：**任何**写到 stdout 的非 JSON-RPC 字节都会毁掉握手，
+    所以这里用 Mock LLM（不触外部网络、无任何启动噪音）；MCP client
+    只消费只读工具，不发起 chat。
+    """
+    import os
+
+    os.environ.setdefault("MOCK_LLM", "true")
+    build_mcp_server().run(transport="stdio")
+
+
+if __name__ == "__main__":
+    run_stdio()
+
+
 # 传输层（stdio / SSE / streamable HTTP）由部署方按需要挂载：
-#   build_mcp_server().run_stdio_async()            # stdio（本地 client）
+#   python -m app.core.integrations.mcp_server     # stdio（本地 client，见 run_stdio）
 #   build_mcp_server().streamable_http_app(...)     # HTTP（远端 client）
-# 本卡交付 server 对象 + REST 发现/调用面；与真实 MCP client 的端到端握手
-# 标 `[待真实验证]`（见规格 §4）。
+# 本卡交付 server 对象 + REST 发现/调用面 + **stdio 端到端握手测试**
+# （tests/test_mcp_stdio_handshake.py：真实 MCP client ↔ 真实子进程）。

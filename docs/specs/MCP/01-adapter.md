@@ -73,9 +73,12 @@
   不抛异常（MCP 协议里工具失败是**结果**而非**异常**）。
 - **零副作用**：接入层不写任何新状态；session_id 用 `mcp_session_id` 配置
   （默认 `"mcp"`）供限流/审计归集，不伪造真实会话。
-- `[待真实验证]`：与**真实 MCP client**（Claude Desktop / Cursor）的端到端握手
-  与工具调用未验——本卡验证的是 server 对象与协议契约（`list_tools` / `call_tool`
-  形状），transport 层由部署方接入。
+- **stdio 端到端握手已验**（`tests/test_mcp_stdio_handshake.py`，3 用例全过）：真实
+  MCP client（`ClientSession` + `stdio_client`）拉起子进程，走完 initialize →
+  `list_tools` → `call_tool` 全链路。**stdio 身份语义**：传输无按请求 key 通道，
+  接入层显式钉**匿名**（fail-closed：AUTH 开启时匿名无任何权限，绝不静默继承
+  `AUTH_KEYS` 里的身份）——权限被拒且工具不执行。**要按身份放开请走 HTTP 传输
+  并按请求带 `X-API-Key`**。SSE / streamable HTTP 传输挂载仍未验（由部署方接入）。
 
 ---
 
