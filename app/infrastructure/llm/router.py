@@ -311,6 +311,13 @@ def fallback_occurred() -> bool:
 
 def llm_last_degraded() -> bool:
     """最近一次真实 LLM 调用是否降级（观测值；与配置值 ``use_mock_llm`` 区分）。"""
+    # Configured-Mock is an intentional choice, never degradation (DEGRADE/01).
+    # Defense-in-depth: even if someone later calls record_fallback() on the
+    # configured-Mock path, /health still will not misreport it as degraded.
+    from ...config import get_settings
+
+    if get_settings().use_mock_llm:
+        return False
     return bool(_llm_state.get("last_degraded"))
 
 

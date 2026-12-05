@@ -129,6 +129,24 @@ def test_mock_mode_is_not_degraded(mock_mode_env):
     assert state.metadata.get("llm_fallbacks") == []
 
 
+def test_health_mock_mode_not_degraded(mock_mode_env):
+    """/health 在 configured-Mock 下必须报 llm_degraded=False（P0 防御回归）。
+
+    即便将来有人在 Mock 路径上误调 record_fallback，配置即 Mock 也不算降级。
+    """
+    from fastapi.testclient import TestClient
+
+    from app.main import app
+
+    c = TestClient(app)
+    c.post("/api/v1/chat/analyze", json={"query": "各区域营收如何", "session_id": "mock_health"})
+    h = c.get("/api/v1/health").json()
+    assert h["mock_llm"] is True, h          # 配置意图
+    assert h["llm_mode"] == "mock", h
+    assert h["llm_degraded"] is False, h     # 观测事实：配置即 Mock 不是降级
+    assert h["llm_fallbacks_total"] == 0, h
+
+
 # --------------------------------------------------------------------------- #
 # 3. API 暴露
 # --------------------------------------------------------------------------- #
