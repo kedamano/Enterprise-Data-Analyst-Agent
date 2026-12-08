@@ -99,6 +99,17 @@ def health():
     except Exception:
         kb_backend_name, kb_err = "sqlite", None
 
+    # 预算后端观测事实：budget.db 损坏/重建必须能被监控看见，
+    # 否则限额会静默 fail-open（看似正常、实际不再生效）。
+    try:
+        from ...infrastructure.budget import get_budget_manager
+
+        budget_health = get_budget_manager().health()
+        budget_backend = str(budget_health.get("backend") or "ok")
+        budget_error = budget_health.get("error")
+    except Exception as exc:  # noqa: BLE001
+        budget_backend, budget_error = "failed", str(exc)[:200]
+
     return HealthResponse(
         data_sources=source_names,
         status="ok",
@@ -113,6 +124,8 @@ def health():
         llm_fallbacks_by_stage=by_stage,
         knowledge_backend=kb_backend_name,
         milvus_error=kb_err,
+        budget_backend=budget_backend,
+        budget_error=budget_error,
     )
 
 

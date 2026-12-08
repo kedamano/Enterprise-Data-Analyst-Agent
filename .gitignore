@@ -89,6 +89,7 @@ _run_build.py
 _scan_asar*.py
 _seed_demo_assets.py
 _swap_icons.py
+_tmp_*.py
 _verify_*.py
 _ports.txt
 scripts/_gen_arch_pptx.py

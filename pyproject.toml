@@ -59,4 +59,5 @@ testpaths = ["tests"]
 markers = [
     "live: 需要外部服务（Postgres/Milvus/Redis/Docker/OpenRouter 等），本地默认 skip。",
     "llm_real: 需真实 LLM 端点的行为契约测试，结果受模型抖动影响，CI 中非阻塞运行。",
+    "quarantine: 已知隔离噪音 / 真实 API 依赖 / 历史 ordering flake。CI 单独非阻塞跑，不进「离线回归」阻塞门——只有非 quarantine 的新回归才阻塞（QUAR/01）。",
 ]
