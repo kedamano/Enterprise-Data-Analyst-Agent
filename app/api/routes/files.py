@@ -27,6 +27,7 @@ from ...models.schemas import (
     FsNode,
     FsPreviewResponse,
     FsRenameRequest,
+    FsResetResponse,
     FsSearchResponse,
     FsTreeResponse,
 )
@@ -87,6 +88,16 @@ def search(q: str = Query(..., min_length=1)):
     return FsSearchResponse(
         query=q, results=[FsNode(**n) for n in get_filestore().search(q)]
     )
+
+
+@router.post("/admin/reset-enterprise", response_model=FsResetResponse)
+def reset_enterprise_assets():
+    """清空文件库并重建统一的企业级分析资产树（运维面）。
+
+    资产内容来自 ``app.core.enterprise_assets``，与默认知识库共用同一数据源。
+    端点必须在服务进程内执行，避免外部进程并发操作 blob/SQLite。
+    """
+    return FsResetResponse(**get_filestore().seed_enterprise_assets(force=True))
 
 
 @router.post("/folder", response_model=FsNode)

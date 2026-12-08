@@ -21,6 +21,7 @@ from fastapi import APIRouter, File, HTTPException, Query, UploadFile
 
 from ...config import Settings
 from ...core.knowledge_catalog import get_catalog
+from ...core.kb_corpus import DEFAULT_KB_DESC, DEFAULT_KB_NAME, DOCS
 from ...core.safe_fs import purge_tree
 from ...core.tools.knowledge_tool import (
     get_store,
@@ -310,6 +311,66 @@ def kb_diagnostics(kb_id: str):
     """嵌入质量诊断：总数 / 各状态 / embed_failed aging 直方图。"""
     _require_base(kb_id)
     return get_store().chunk_diagnostics(kb_id=kb_id)
+
+
+@router.post("/admin/reset-default-kb")
+def admin_reset_default_kb(body: dict | None = None):
+    """把默认「企业知识库」重置为真实企业数据分析语料（运维面）。
+
+    背景：删文档走 delete_source（按 source 字符串过滤），实测 Milvus 后端
+    可能匹配不上（旧 chunk 残留、检索仍命中测试桩）。本端点改用
+    delete_kb_chunks 整库清空（按 kb 过滤，不依赖 source 匹配）+ 重建
+    catalog 文档 + 回填语料，幂等且可在服务进程内执行（持有 Milvus 锁，
+    外部脚本进程拿不到锁只能在 SQLite 回退里操作、碰不到真实数据）。
+    """
+    body = body or {}
+    kb_name = (body.get("kb_name") or DEFAULT_KB_NAME).strip() or DEFAULT_KB_NAME
+    catalog = get_catalog()
+    target = next((b for b in catalog.list_bases() if b["name"] == kb_name), None)
+    if target is None:
+        raise HTTPException(status_code=404, detail=f"知识库不存在：{kb_name}")
+    kb_id = target["id"]
+
+    store = get_store()
+    # 先清历史无归属残留（测试桩常以 kb_id 空值/空串形式留在向量库，
+    # 按库清空匹配不到它们），再清该库已归属分块。
+    purged_orphan = 0
+    purged = 0
+    try:
+        purged_orphan = store.delete_orphan_chunks()
+    except Exception:
+        purged_orphan = 0
+    try:
+        purged = store.delete_kb_chunks(kb_id)
+    except Exception:
+        purged = 0
+    for d in catalog.list_documents(kb_id):
+        catalog.delete_document(d["id"])
+
+    total = 0
+    added_docs = []
+    for name, text in DOCS:
+        chunks = ingest_text(text, source=name, kb_id=kb_id)
+        catalog.add_document(
+            kb_id, name=name, source=name, doc_type="text",
+            bytes=len(text.encode("utf-8")), chunks=chunks,
+        )
+        total += chunks
+        added_docs.append({"name": name, "chunks": chunks})
+
+    catalog.update_base(kb_id, description=DEFAULT_KB_DESC)
+    base = _with_live_counts(catalog.get_base(kb_id))
+    return {
+        "ok": True,
+        "kb_id": kb_id,
+        "kb_name": kb_name,
+        "purged_orphan_chunks": purged_orphan,
+        "purged_chunks": purged,
+        "documents": len(added_docs),
+        "chunks_added": total,
+        "chunks_total": base.get("chunks"),
+        "docs": added_docs,
+    }
 
 
 @router.post("/admin/embed-failed/retry")

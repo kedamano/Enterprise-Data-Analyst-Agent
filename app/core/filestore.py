@@ -27,6 +27,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from .enterprise_assets import ENTERPRISE_ASSETS, asset_folders
 from .safe_fs import purge_file
 
 _DB_PATH = Path("data") / "filestore.db"
@@ -36,7 +37,9 @@ _LOCK = threading.Lock()
 ROOT = ""  # parent_id 为空串表示根目录（NULL 在唯一索引里互不相等，不能用）
 MAX_NAME_LEN = 120
 # 预置目录骨架：空树什么都点不了，企业文件管理需要一组默认分类
-SEED_FOLDERS = ("数据集", "业务资料", "分析报告")
+SEED_FOLDERS = tuple(
+    sorted({path.split("/", 1)[0] for path in asset_folders()})
+)
 
 
 def _now() -> str:
@@ -293,6 +296,83 @@ class FileStore:
             c.execute(f"DELETE FROM fs_nodes WHERE id IN ({qs})", ids)
         return len(ids)
 
+    def clear(self) -> dict[str, int]:
+        """清空文件库，并回收全部注册 blob 与直接子级孤儿 blob。"""
+        with _LOCK, sqlite3.connect(self.db) as c:
+            node_ids = [r[0] for r in c.execute("SELECT id FROM fs_nodes").fetchall()]
+            c.execute("DELETE FROM fs_nodes")
+
+        blob_paths = {self.blobs / node_id for node_id in node_ids}
+        blob_paths.update(
+            entry for entry in self.blobs.iterdir()
+            if entry.is_file() or entry.is_symlink()
+        )
+        existing = [
+            path for path in blob_paths
+            if path.is_file() or path.is_symlink()
+        ]
+        for path in existing:
+            purge_file(path)
+        return {"nodes": len(node_ids), "blobs": len(existing)}
+
+    def _children_by_name(self, parent_id: str) -> dict[str, str]:
+        return {
+            item["name"].casefold(): item["id"]
+            for item in self.list_children(parent_id)
+            if item["is_dir"]
+        }
+
+    def _ensure_folder_path(self, path: str, cache: dict[str, str]) -> str:
+        """按 ``父/子`` 路径创建目录，返回叶子目录 id。"""
+        parent_id = ROOT
+        current = ""
+        for part in path.split("/"):
+            current = f"{current}/{part}" if current else part
+            if current in cache:
+                parent_id = cache[current]
+                continue
+            children = self._children_by_name(parent_id)
+            folder_id = children.get(part.casefold())
+            if folder_id is None:
+                folder_id = self.create_folder(parent_id, part)["id"]
+            cache[current] = folder_id
+            parent_id = folder_id
+        return parent_id
+
+    def seed_enterprise_assets(self, force: bool = False) -> dict[str, int | bool]:
+        """写入统一的企业级演示资产树，可按需先清空后重建。"""
+        cleared = {"nodes": 0, "blobs": 0}
+        if force:
+            cleared = self.clear()
+        elif self.list_all():
+            return {
+                "ok": True,
+                "seeded": False,
+                "cleared_nodes": 0,
+                "cleared_blobs": 0,
+                **self.stats(),
+            }
+
+        folder_cache: dict[str, str] = {"": ROOT}
+        for folder_path in asset_folders():
+            self._ensure_folder_path(folder_path, folder_cache)
+
+        for asset in ENTERPRISE_ASSETS:
+            parent_id = (
+                self._ensure_folder_path(asset.folder_path, folder_cache)
+                if asset.folder_path
+                else ROOT
+            )
+            self.save_file(parent_id, asset.name, asset.data, asset.mime)
+
+        return {
+            "ok": True,
+            "seeded": True,
+            "cleared_nodes": cleared["nodes"],
+            "cleared_blobs": cleared["blobs"],
+            **self.stats(),
+        }
+
     def _descendant_ids(self, node_id: str) -> list[str]:
         out: list[str] = []
         frontier = [node_id]
@@ -310,14 +390,10 @@ class FileStore:
         return out
 
     def ensure_seed(self) -> None:
-        """首次使用：建默认分类目录。幂等——根目录非空时不动。"""
+        """首次使用：写入企业级资产树。幂等——根目录非空时不动。"""
         if self.list_children(ROOT):
             return
-        for nm in SEED_FOLDERS:
-            try:
-                self.create_folder(ROOT, nm)
-            except ValueError:
-                pass
+        self.seed_enterprise_assets(force=False)
 
 
 _STORE: FileStore | None = None
