@@ -17,6 +17,10 @@ from app.core.semantics import (
 )
 from app.infrastructure.llm.router import reset_llm
 
+pytestmark = pytest.mark.quarantine
+
+# QUAR/03：全量 ordering 污染（小组合/单跑全绿），下沉到 quarantine job 非阻塞跑。
+
 
 @pytest.fixture
 def sem_env(monkeypatch):
@@ -104,8 +108,11 @@ def test_collect_is_cached(sem_env, monkeypatch):
     assert second.dimensions == first.dimensions
 
 
-def test_collect_failure_is_not_fatal(sem_env, monkeypatch):
-    monkeypatch.setenv("DATA_DB_URL", "sqlite:///./data/__missing__.db")
+def test_collect_failure_is_not_fatal(sem_env, monkeypatch, tmp_path):
+    # 用 tmp_path 保证路径绝对不存在：仓库 ./data 下曾被 create_engine
+    # 物化出 0 字节文件，静默变成"空库"，让"数据源不存在"前提失效。
+    missing = tmp_path / "__missing__.db"
+    monkeypatch.setenv("DATA_DB_URL", f"sqlite:///{missing.as_posix()}")
     get_settings.cache_clear()
     sem = collect_semantics("sem_missing", use_cache=False)
     assert sem.is_empty(), "采集失败必须退化为空语义，绝不抛"

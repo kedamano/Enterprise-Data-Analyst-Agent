@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import pytest
 
+from app.core.enterprise_assets import ENTERPRISE_ASSETS, asset_folders
 from app.core.filestore import ROOT, FileStore, safe_name
 
 
@@ -110,3 +111,49 @@ class TestSaveFilePathSafety:
         children = store.list_children(folder["id"])
         csvs = [c for c in children if c["name"] == "report.csv"]
         assert len(csvs) == 1
+
+
+# --------------------------------------------------------------------------- #
+# 3. 企业级资产库清空 / 重建
+# --------------------------------------------------------------------------- #
+class TestEnterpriseAssets:
+    def test_clear_removes_nodes_and_blobs(self, store):
+        folder = store.create_folder(ROOT, "旧资料")
+        saved = store.save_file(folder["id"], "old.csv", b"a\n1\n")
+        assert store.blob_path(saved["id"]) is not None
+
+        cleared = store.clear()
+
+        assert cleared["nodes"] == 2
+        assert cleared["blobs"] == 1
+        assert store.list_all() == []
+        assert list(store.blobs.iterdir()) == []
+
+    def test_force_seed_builds_enterprise_tree(self, store):
+        result = store.seed_enterprise_assets(force=True)
+
+        root_folders = store.list_children(ROOT)
+        assert result["ok"] is True
+        assert result["seeded"] is True
+        assert len(root_folders) == 6
+        assert result["files"] == len(ENTERPRISE_ASSETS) == 22
+        assert result["folders"] == len(asset_folders())
+        assert result["bytes"] == sum(a.byte_size for a in ENTERPRISE_ASSETS)
+
+    def test_force_seed_is_repeatable_without_duplicates(self, store):
+        first = store.seed_enterprise_assets(force=True)
+        second = store.seed_enterprise_assets(force=True)
+
+        assert first["files"] == second["files"] == 22
+        assert first["folders"] == second["folders"]
+        assert first["bytes"] == second["bytes"]
+        assert len(store.list_children(ROOT)) == 6
+
+    def test_non_force_seed_skips_non_empty_store(self, store):
+        store.create_folder(ROOT, "已有资料")
+
+        result = store.seed_enterprise_assets(force=False)
+
+        assert result["ok"] is True
+        assert result["seeded"] is False
+        assert [n["name"] for n in store.list_children(ROOT)] == ["已有资料"]

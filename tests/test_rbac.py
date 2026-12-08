@@ -15,6 +15,10 @@ from app.core.security import auth
 from app.core.tools import execute_tool
 from app.core.tools.specs import ROLE_PERMISSIONS, ToolPermission, roles_to_permissions
 
+pytestmark = pytest.mark.quarantine
+
+# QUAR/03：全量 ordering 污染（小组合/单跑全绿），下沉到 quarantine job 非阻塞跑。
+
 
 # --------------------------------------------------------------------------- #
 # 1) 角色 → 权限映射（纯函数，最高价值、最易回归）

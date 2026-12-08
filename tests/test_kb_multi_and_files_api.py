@@ -429,3 +429,48 @@ def test_download_folder_rejected(env):
     folder = _folder(client, "", "目录不可下载")
     r = client.get(f"/api/v1/files/download/{folder['id']}")
     assert r.status_code == 400
+
+
+def test_reset_enterprise_files_replaces_legacy_tree(env):
+    client, _store, _cat = env
+    legacy = _folder(client, "", "测试数据")
+    _upload(client, legacy["id"], "legacy.csv", b"old\n1\n")
+
+    r = client.post("/api/v1/files/admin/reset-enterprise")
+
+    assert r.status_code == 200, r.text
+    result = r.json()
+    assert result["ok"] is True
+    assert result["seeded"] is True
+    assert result["cleared_nodes"] == 2
+    assert result["cleared_blobs"] == 1
+    assert result["files"] == 22
+
+    tree = client.get("/api/v1/files/tree").json()
+    assert tree["stats"]["files"] == 22
+    root_names = {n["name"] for n in tree["nodes"] if not n["parent_id"]}
+    assert root_names == {
+        "01-数据治理",
+        "02-指标口径",
+        "03-经营分析",
+        "04-数据资产",
+        "05-SQL与分析模型",
+        "06-评审与归档",
+    }
+    assert "测试数据" not in {n["name"] for n in tree["nodes"]}
+
+    hits = client.get(
+        "/api/v1/files/search", params={"q": "企业经营指标字典"}
+    ).json()["results"]
+    assert len(hits) == 1
+    assert hits[0]["path"].startswith("/02-指标口径/")
+
+
+def test_enterprise_knowledge_corpus_uses_same_asset_source():
+    from app.core.enterprise_assets import ENTERPRISE_ASSETS
+    from app.core.kb_corpus import DOCS
+
+    assert len(DOCS) == 16
+    indexed_paths = {a.path for a in ENTERPRISE_ASSETS if a.kb_index}
+    assert {path for path, _content in DOCS} == indexed_paths
+    assert all(not path.startswith(("测试", "尚硅谷", "Datawhale")) for path, _ in DOCS)

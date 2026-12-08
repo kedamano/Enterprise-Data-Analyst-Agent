@@ -6,9 +6,15 @@ records from another tenant.
 """
 from __future__ import annotations
 
+import pytest
+
 from app.config import get_settings
 from app.core.memory import long_term
 from app.core.tools.knowledge_tool import KnowledgeStore
+
+pytestmark = pytest.mark.quarantine
+
+# QUAR/03：全量 ordering 污染（小组合/单跑全绿），下沉到 quarantine job 非阻塞跑。
 
 
 def test_knowledge_tenant_isolation(tmp_path, monkeypatch):

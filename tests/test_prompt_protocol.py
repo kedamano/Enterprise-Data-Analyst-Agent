@@ -107,5 +107,8 @@ def test_injection_stays_out_of_system_message(monkeypatch, mock_llm_env):
 
     assert "system" in captured_msgs, "应捕获到 LLM 消息"
     assert INJECTION not in captured_msgs["system"], "注入文本绝不能进入 system 消息"
-    assert INJECTION in captured_msgs["user"], "用户原话应在 user 消息的数据块中"
     assert "<user_request>" in captured_msgs["user"]
+    # PromptGuard 默认 redact：命中注入的短语被替换成 [REDACTED]，
+    # 但**数据块结构保留**（user_request 包裹 + 注入片段已脱敏）。
+    # 旧契约断言"原话原样出现"是 guard redact 升级前的行为，已漂移。
+    assert "[REDACTED]" in captured_msgs["user"], "注入片段应在 user 块内被脱敏"

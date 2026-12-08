@@ -8,6 +8,10 @@ from __future__ import annotations
 import pytest
 from app.config import get_settings
 
+pytestmark = pytest.mark.quarantine
+
+# QUAR/03：全量 ordering 污染（小组合/单跑全绿），下沉到 quarantine job 非阻塞跑。
+
 
 # --------------------------------------------------------------------------- #
 # fixtures

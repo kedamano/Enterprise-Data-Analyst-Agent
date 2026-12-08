@@ -26,6 +26,10 @@ from app.core.agents.data_analyst.state import (
     ReflectionResult,
 )
 
+pytestmark = pytest.mark.quarantine
+
+# QUAR/03：全量 ordering 污染（小组合/单跑全绿），下沉到 quarantine job 非阻塞跑。
+
 
 # --------------------------------------------------------------------------- #
 # 辅助

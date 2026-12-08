@@ -8,7 +8,16 @@
 > 状态口径：**✅ 已消除**（该行差距整体不再成立）/ **⚠️ 部分**（仍有明确残留，见证据列）
 > / **❌ 仍缺**（整体仍成立）。
 >
-> **复核结果（D57 重数，2026-09-15）：22 条能力差距中，✅ 6 条完全消除 · ⚠️ 13 条只剩部分残留 · ❌ 3 条仍成立。**
+> **复核结果（D63，2026-12-05）：22 条能力差距中，✅ 8 条完全消除 · ⚠️ 14 条只剩部分残留 · ❌ 0 条仍成立。**
+> （D63 翻了 §一「tool_choice」「子Agent」两行 ❌→✅、§六「异步任务」❌→⚠️，并同步本汇总行。）
+>
+> **D64（2026-12-05）可视化交付收敛**（不改计数，均在 §八 D51 已落地行上继续补强）：
+> ① 报告强制配图——Reporter 定稿后基于真实证据行自动补 1-2 张图（`report_viz.py`，
+> `auto_report_charts_enabled` 默认开，fail-open），把"偶尔有图"变"必有图"；
+> ② 结构化可视化端点 `GET /analyze/report/viz/{sid}`，返回 `{metrics, charts[], table, summary}`，
+> 前端可渲染成仪表板（卡片+图表+表格联动）；③ 交互式图表——`viz_tool` 在静态 PNG 之外
+> 额外产出结构化 `chart_spec`（类型+数据），前端用 ECharts/Recharts 按 spec 渲染（hover/缩放），
+> 后端 renderer-agnostic。
 >
 > 上版此行写的是 `✅ 3 / ⚠️ 13 / ❌ 6`——**与表里的实际标记对不上**：
 > 表确实有 22 行（总数没写错），但后续几天**有 3 行升了级**（按总数差可推：3 行进了 ✅，
@@ -30,8 +39,8 @@
 |---|---|---|---|---|
 | Executor 确定性参数合成 + 固定 7 工具模板（`nodes.build_executor_params`） | LLM **自由写 SQL/Python**、按需调用，沙箱执行 | 最大短板：只移植了沙箱，没移植自由写码 | **✅ 已消除** | E2 已落地自由写码：`freeform` 工具（模型给只读 SQL）+ `pycode.deliver_python_code`（模型写脚本 → AST 守卫 → 沙箱验证 → 失败结构化回注重试）。工具 **7 → 9**（+`freeform`/`image_analyze`）。**残留**：真实模型下写码**质量**未单独度量（见 §七） |
 | 六节点串行流水线（`graph._drive_sync`） | 动态并行子任务、按需扩展 | 全串行、无 DAG / 并行调度 | **✅ 已消除** | `run_executor_all`（`nodes.py:857`）+ `parallel_executor_workers`（默认 4），`graph.py:161/320` 同步与流式都接入；实测多工具步骤并发峰值 ≥2 |
-| JSON schema 阶段输出 | 原生 tool_calls + **并行工具调用** | 无 parallel tool calling；无 tool_choice 强制某阶段 | **❌ 仍缺** | 全项目无 `tool_choice` / 原生 `tools=[...]`；工具并行是**自研波次调度**，不是协议层能力 |
-| 单 Agent 多角色阶段 | 需要时多 Agent / 子 Agent 委托 | 无（如"报告评审 Agent"做第二意见） | **❌ 仍缺** | 无子 Agent 委托机制 |
+| JSON schema 阶段输出 | 原生 tool_calls + **并行工具调用** | 无 parallel tool calling；无 tool_choice 强制某阶段 | **✅ 已消除** | D63：LLM 层新增 `BaseLLM.complete_with_tools(system, user, tools, tool_choice)`（`router.py`），`OpenAILLM` 把 `tools`/`tool_choice` 透传到 OpenAI 兼容端点、解析 `message.tool_calls`；Planner 在 `native_tool_calling_enabled=True` 时走协议层路径（`planner_native.py`），把 `tool_calls` 映射成线性 `PlanStep`，失败/不支持回退 JSON 计划器。开关默认关，Mock 返回空 tool_calls |
+| 单 Agent 多角色阶段 | 需要时多 Agent / 子 Agent 委托 | 无（如"报告评审 Agent"做第二意见） | **✅ 已消除** | D63：同行评审子 Agent `review.py`（独立上下文，`build_system_message("reviewer")`），报告产出后做证据对齐/口径一致性/过度推断/遗漏风险四项检查，产出结构化 `{verdict, issues, suggestions, confidence}` 附加为「同行评审」小节；`review_enabled` 开关 + fail-open（评审失败不打断交付）；结论写 `metadata["review"]` 并经 `AnalyzeResponse.review` 透出 |
 
 ---
 
@@ -77,7 +86,7 @@
 
 | 现状 | 差距（原始判断） | 状态 | 复核证据 |
 |---|---|---|---|
-| 三态熔断 + 多模型路由 + 降级 + 重试；checkpoint 续跑 | 无 **k8s / 优雅伸缩 / 差异化探针**；无背压 / 排队；无**异步任务 + 回调** | **❌ 仍缺** | 无变化（长分析仍只有同步 / SSE） |
+| 三态熔断 + 多模型路由 + 降级 + 重试；checkpoint 续跑 | 无 **k8s / 优雅伸缩 / 差异化探针**；无背压 / 排队；无**异步任务 + 回调** | **⚠️ 部分** | D63 补齐异步任务：`POST /chat/analyze/async`（202 + task_id）、`GET /chat/analyze/task/{id}`（轮询，done 附完整结果）、后台线程池执行 `run_analysis` + checkpoint 落盘；任务表有界（`async_analysis_max_tasks`）+ TTL（`async_analysis_task_ttl_s`）+ fail-safe（异常落表）；`async_analysis_enabled` 开关。**残留**：无回调 / webhook（仍需轮询）；无 k8s / 优雅伸缩 / 差异化探针 |
 | 结构化 span JSONL + `/debug/traces` | 无 **OTel / 指标 / 告警 / SLI-SLO**；日志无采样；无分布式 trace；**无 P95 监控** | **⚠️ 部分** | **OTel 钩子 ✅**（`metrics.export_otel()`，`opentelemetry` 缺失则返回 False 不影响主流程）；**Prometheus `/metrics` ✅**；**P50/P95/P99 ✅**；告警规则 ✅（`docs/observability-alerts.md`）；降级可见化 ✅（`degraded`/`llm_fallbacks`/`/health/llm`）；**SLI/SLO ✅**（D44：6 条 SLI + 口径纪律；顺带补 `llm_fallbacks_total`——降级率此前**算不出来**）；**日志采样 ✅**（D44：只采正常、失败永不采样）。**残留**：多服务分布式 trace；采样后的日志未接入聚合 |
 | Dockerfile + `run-container.sh` | 镜像 11.3GB 未瘦身；无 CI/CD / 镜像仓库 / schema 迁移 | **⚠️ 部分** | `Dockerfile.prod` ✅（多阶段 / 非 root / HEALTHCHECK / **默认不装 torch**）；**CI ✅**（`.github/workflows/ci.yml` 四 job：离线回归 → Playwright E2E → live（MySQL 容器 + Milvus Lite）→ 镜像构建 + **`<2GB` 硬断言**）。**残留**：**镜像体积 `<2GB` 仍未实测**（本机镜像源全不可达，非"无 Docker"）；镜像仓库、schema 迁移 |
 
@@ -96,7 +105,7 @@
 
 | 现状 | 差距（原始判断） | 状态 | 复核证据 |
 |---|---|---|---|
-| `/ui` 对话控制台 | 非产品级：**无引用溯源 UI、无图内嵌、无导出** | **✅ 已消除** | **引用溯源 ✅**（`GET /analyze/trace/{session}` + 报告 `[src:step_id]`）；**导出 ✅**（`GET /analyze/export` zip/sql/report/csv + UI 导出按钮）；协作骨架 ✅（分享/评论/权限）；**D51 补齐图内嵌**（`charts.py` 采集 + 报告 `## 图表` + `GET /analyze/chart/{sid}/{name}`，白名单/目录双层防护，不含 svg）/ **指标卡 ✅**（FINISH 帧下发 `metrics`，归一在后端）+ **导出预览 ✅**（manifest 与 zip 共用 `_build_items`，逐项相等；脱敏版不含位图）。**残留**：报告图引用是绝对 URL，贴到外部平台会裂 |
+| `/ui` 对话控制台 | 非产品级：**无引用溯源 UI、无图内嵌、无导出** | **✅ 已消除** | **引用溯源 ✅**（`GET /analyze/trace/{session}` + 报告 `[src:step_id]`）；**导出 ✅**（`GET /analyze/export` zip/sql/report/csv + UI 导出按钮）；协作骨架 ✅（分享/评论/权限）；**D51 补齐图内嵌**（`charts.py` 采集 + 报告 `## 图表` + `GET /analyze/chart/{sid}/{name}`，白名单/目录双层防护，不含 svg）/ **指标卡 ✅**（FINISH 帧下发 `metrics`，归一在后端）+ **导出预览 ✅**（manifest 与 zip 共用 `_build_items`，逐项相等；脱敏版不含位图）。**D64 交付可视化收敛**：**强制配图 ✅**（`report_viz.py` 基于真实证据行自动补图，不依赖 Planner 调度）+ **结构化仪表板端点 ✅**（`GET /analyze/report/viz/{sid}` → `{metrics,charts,table,summary}`）+ **交互式图表 ✅**（`viz_tool` 产 `chart_spec`，前端按 spec 交互渲染）。**残留**：报告图引用是绝对 URL，贴到外部平台会裂 |
 | 工具为进程内函数 | 无 **MCP** | **✅ 已消除** | D50 `integrations/mcp_server.py`：只读工具（READ_METADATA/READ_KNOWLEDGE/READ_DATA）按 MCP 协议暴露——**可发现**（`list_tools` 返回 schema 取自 `TOOL_SPECS`）/ **可授权**（每个 `call_tool` 走 `execute_tool`，RBAC/限流/守卫/审计全委托）/ **可观测**（权限被拒也落审计）。`python_analysis`/`visualization`/`generate_report` **绝不暴露**（代码执行面）；`image_analyze` 显式排除（耦合附件）。`mcp_enabled` 默认关 → 503。**stdio 握手已验**（`test_mcp_stdio_handshake.py` 3 用例全过：真实 client↔子进程全链路；stdio 钉匿名 fail-closed，按身份放开走 HTTP 带 key）。**残留**：SSE / streamable HTTP 传输挂载未验 |
 | 多模态 | 不支持（输入纯文本；模型不读图） | **✅ 已消除** | `image_analyze` 工具 + vision 网关分支（`llm_vision_model`）+ Planner 感知；原图落盘。**残留**：报告内嵌图与图表自检（vision 回读） |
 
@@ -141,8 +150,9 @@
 
 本项目把「**安全执行、可观测、可评测、工程护栏**」做得很像企业级，且这一轮又补齐了
 **自由写码、并行执行、真实库 / 真实向量库 live、浏览器 E2E、首个有效真实基线**——
-至 D62 复核：E8 知识库深度三连 + E9 多跳检索/改写/echo 共**六连**闭环（D57 表格感知+版本+坏 chunk、D58 嵌入失败自愈、D59 嵌入版本迁移、D60 多跳拆分、D61 query 改写+行业词表、D62 字面 echo 降置信）。**22 条中 8 条完全消除、11 条只剩残项、3 条仍成立**（§一
-「tool_choice」「子Agent」、§六「异步任务」）。**真正还差的三块**是：**真实业务数据验证
+至 D63 复核：E8 知识库深度三连 + E9 多跳检索/改写/echo 共**六连**闭环（D57 表格感知+版本+坏 chunk、D58 嵌入失败自愈、D59 嵌入版本迁移、D60 多跳拆分、D61 query 改写+行业词表、D62 字面 echo 降置信），
+D63 补齐协议层原生工具调用、同行评审子 Agent、长任务异步化三项。**22 条中 8 条完全消除、14 条只剩残项、0 条仍成立**。
+**真正还差的三块**是：**真实业务数据验证
 （真业务库 + 真业务问句）、可运维部署体系（镜像体格 + 真实业务数据）、检索深度与数据治理
 （跨副本一致性、Milvus 真后端 embedding 版本迁移、~~字面重合同语义误判~~ ✅ **D62**、向量与源文档权限对齐、版面理解 / OCR / 父子 chunk），
 以及多租户**（跨副本一致性、结构化偏好槽位）。

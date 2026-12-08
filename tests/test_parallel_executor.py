@@ -92,6 +92,8 @@ def test_sequential_fallback_when_workers_le(monkeypatch):
 
     class _S:
         parallel_executor_workers = 1  # 关闭并行
+        # run_executor_all 现读 fail_guard_max 做失败熔断；桩补齐避免 AttributeError
+        fail_guard_max = 3
 
     monkeypatch.setattr(nd, "get_settings", lambda: _S())
     monkeypatch.setattr(nd, "execute_tool", fake_execute)

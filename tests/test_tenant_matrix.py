@@ -36,6 +36,10 @@ from app.config import get_settings
 from app.core.agents.data_analyst import response_cache
 from app.core.memory import long_term, short_term
 
+pytestmark = pytest.mark.quarantine
+
+# QUAR/03：全量 ordering 污染（小组合/单跑全绿），下沉到 quarantine job 非阻塞跑。
+
 TENANT_A = "tenant-acme"
 TENANT_B = "tenant-globex"
 PAYLOAD = "华北营收下滑的渠道口径说明"

@@ -145,6 +145,9 @@ def test_e2e_test_timeout_exceeds_every_explicit_expect_timeout():
     assert m, "playwright.config.ts 里找不到 timeout"
     test_timeout = int(m.group(1).replace("_", ""))
 
+    # 仍只对齐 spec 顶层显式写的 timeout 数值（含 expect 等待与 action 等待）。
+    # webServer.timeout 在 config 里、setTimeout() 在浏览器内、均不在 spec 文件，
+    # 自然不进入这个统计 —— 契约关注的是 spec 自己声明的等待上限。
     worst = 0
     for p in (_WEB / "e2e").glob("*.spec.ts"):
         body = _strip_ts_comments(p.read_text(encoding="utf-8"))

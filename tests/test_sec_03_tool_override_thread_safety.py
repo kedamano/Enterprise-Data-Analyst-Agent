@@ -45,7 +45,8 @@ def test_apply_and_clear_single_request(clean_overrides):
     _apply_tool_overrides({"sql_query": mock_tool})
     stack = _get_tool_override_stack()
     assert len(stack) == 1
-    assert "sql_query" in stack[0]
+    # 栈帧结构：{"overrides": {name: fn}, "original": {name: 原实现 or None}}
+    assert "sql_query" in stack[0]["overrides"]
 
     _clear_tool_overrides()
     stack = _get_tool_override_stack()

@@ -12,7 +12,7 @@ import app.infrastructure.jobs.jobs
 from app.core.agents.data_analyst.graph import (
     _apply_tool_overrides,
     _clear_tool_overrides,
-    _TOOL_OVERRIDE_STACK,
+    _get_tool_override_stack,
 )
 
 
@@ -79,11 +79,16 @@ def test_apply_tool_overrides_patches_and_restores():
     original_sql = REGISTRY.get("sql_query")
     mock_fn = lambda p: {"mock": True}
     _apply_tool_overrides({"sql_query": mock_fn})
-    # 栈顶已推入
-    assert len(_TOOL_OVERRIDE_STACK) >= 1
+    # 栈顶已推入（_TOOL_OVERRIDE_STACK 是 ContextVar，读当前请求栈用 getter）
+    assert len(_get_tool_override_stack()) >= 1
     _clear_tool_overrides()
-    # 清完后恢复原值（或删除覆盖项）
-    assert "sql_query" not in _TOOL_OVERRIDE_STACK[-1] if _TOOL_OVERRIDE_STACK else True
+    # 清完后必须**还原原实现**（而非删除）：覆盖前 sql_query 存在，
+    # clear 后仍需在 REGISTRY 且是原 fn——否则下游所有 sql 调用都会挂（实测真回归）。
+    from app.core.tools import REGISTRY as _REG
+    assert _REG.get("sql_query") is original_sql
+    # 栈已清空
+    stack = _get_tool_override_stack()
+    assert stack == []
 
 
 def test_diff_lists_traces(_tmp_traces, capsys):

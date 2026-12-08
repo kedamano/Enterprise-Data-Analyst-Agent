@@ -1,0 +1,169 @@
+"""VIZ/01-03：报告强制配图 + 结构化可视化报告端点 + 交互式 chart_spec。
+
+断在哪：图能否出现此前完全取决于 Planner 是否调度 `visualization` 工具，
+于是"偶尔有图"；报告本体只是一段 Markdown，前端没法渲染成仪表板。
+本卡验证：① Reporter 定稿后能基于**真实证据行**自动补图；②
+`/analyze/report/viz` 返回 {metrics, charts[], table, summary} 结构化 JSON；
+③ viz_tool 额外产出结构化 chart_spec（类型+数据）供前端交互渲染。
+"""
+from __future__ import annotations
+
+import base64
+
+import pytest
+
+from app.config import get_settings
+from app.core.memory import short_term
+from app.infrastructure.llm.router import reset_llm
+
+# 1x1 透明 PNG —— FileResponse 要能当图片读出去
+PNG_BYTES = base64.b64decode(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk"
+    "YPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=="
+)
+
+
+@pytest.fixture
+def env(monkeypatch, tmp_path):
+    monkeypatch.setenv("MOCK_LLM", "true")
+    monkeypatch.setenv("REDIS_URL", "")
+    monkeypatch.setenv("CHECKPOINT_DIR", str(tmp_path / "ck"))
+    get_settings.cache_clear()
+    reset_llm()
+    short_term._store.clear()
+    workdir = tmp_path / "work"
+    workdir.mkdir()
+    monkeypatch.setattr("app.core.tools.session_workdir", lambda sid: workdir)
+    yield workdir
+    get_settings.cache_clear()
+    reset_llm()
+    short_term._store.clear()
+
+
+def _sql_step(step_id: str, rows: list[dict]) -> object:
+    from app.core.agents.data_analyst.state import ToolResult
+
+    return ToolResult(
+        step_id=step_id, tool="sql_query", status="SUCCESS",
+        input={"sql": "SELECT 日期, 营收 FROM t"},
+        output={"rows": rows, "row_count": len(rows)},
+    )
+
+
+def _state(session_id: str, *results):
+    from app.core.agents.data_analyst.state import AgentState
+
+    st = AgentState(session_id=session_id, user_query="营收分析")
+    st.tool_results = list(results)
+    st.status = "FINISH"
+    return st
+
+
+SALES_ROWS = [
+    {"日期": "2026-01", "营收": 120},
+    {"日期": "2026-02", "营收": 150},
+    {"日期": "2026-03", "营收": 180},
+]
+
+
+def test_auto_charts_generates_from_real_evidence(env):
+    """有数值证据行时自动补图，产出与 collect_charts 同构的图字典。"""
+    from app.core.agents.data_analyst.report_viz import auto_charts
+
+    st = _state("s1", _sql_step("step1", SALES_ROWS))
+    charts = auto_charts(st, max_charts=2)
+    assert charts, "有数值证据时应至少补出 1 张图"
+    c = charts[0]
+    assert c["name"].endswith(".png")
+    assert c["chart_spec"]["y"] == "营收"
+    assert len(c["chart_spec"]["data"]) == 3
+    # 文件真的落在会话目录、且是合法字节
+    p = env / c["name"]
+    assert p.is_file() and p.read_bytes()[:8] == PNG_BYTES[:8]
+
+
+def test_auto_charts_skips_when_no_numeric(env):
+    """全是非数值列时凑不出图，返回空（不是错误）。"""
+    from app.core.agents.data_analyst.report_viz import auto_charts
+
+    rows = [{"姓名": "甲"}, {"姓名": "乙"}]
+    st = _state("s2", _sql_step("step1", rows))
+    assert auto_charts(st, max_charts=2) == []
+
+
+def test_auto_charts_respects_max(env):
+    from app.core.agents.data_analyst.report_viz import auto_charts
+
+    st = _state("s3", _sql_step("step1", SALES_ROWS),
+                _sql_step("step2", [{"地区": "华东", "成本": 30},
+                                    {"地区": "华北", "成本": 40}]))
+    charts = auto_charts(st, max_charts=1)
+    assert len(charts) == 1
+
+
+def test_viz_tool_emits_chart_spec(env):
+    """VIZ/03：viz_tool 在静态 PNG 之外产出结构化 chart_spec。"""
+    from app.core.tools import viz_tool
+
+    if not viz_tool._HAVE_MPL:  # pragma: no cover
+        pytest.skip("本机未安装 matplotlib")
+    out = viz_tool.run({"data": [{"d": "1月", "v": 10}, {"d": "2月", "v": 20}],
+                        "x": "d", "y": "v", "chart_type": "line",
+                        "title": "营收趋势"}, workdir=str(env))
+    assert out["ok"] and out["chart_spec"]["type"] == "line"
+    assert out["chart_spec"]["data"][1]["v"] == 20
+
+
+def test_report_viz_endpoint(env, monkeypatch):
+    """VIZ/02：/analyze/report/viz 返回结构化仪表板 JSON。"""
+    from fastapi.testclient import TestClient
+
+    from app.core.agents.data_analyst import checkpoint
+    from app.core.agents.data_analyst.charts import embed_charts
+    from app.core.agents.data_analyst.report_viz import auto_charts
+    from app.core.security import auth as auth_mod
+    from app.main import app
+
+    st = _state("sviz", _sql_step("step1", SALES_ROWS))
+    charts = auto_charts(st, max_charts=2)
+    st.report = embed_charts("## 结论\n营收逐月上升。", charts, "sviz")
+    checkpoint.save(st)
+
+    monkeypatch.setattr(auth_mod, "enabled", lambda: False)
+    client = TestClient(app)
+    resp = client.get("/api/v1/chat/analyze/report/viz/sviz")
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert set(body) >= {"metrics", "charts", "table", "summary"}
+    assert body["table"]["columns"] == ["日期", "营收"]
+    assert len(body["table"]["rows"]) == 3
+    assert "结论" in body["summary"]
+    assert body["charts"], "强制配图后端点应带回至少一张图"
+    ch = body["charts"][0]
+    assert ch["url"].startswith("/api/v1/chat/analyze/chart/sviz/")
+    assert ch["chart_spec"]["y"] == "营收"
+
+
+def test_report_viz_404_when_no_run(env, monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from app.core.security import auth as auth_mod
+    from app.main import app
+
+    monkeypatch.setattr(auth_mod, "enabled", lambda: False)
+    client = TestClient(app)
+    resp = client.get("/api/v1/chat/analyze/report/viz/nope")
+    assert resp.status_code == 404
+
+
+def test_auto_charts_off_does_not_break_reporter(env, monkeypatch):
+    """开关关闭时报告照常交付（不补图），不抛异常。"""
+    from app.core.agents.data_analyst import nodes
+
+    monkeypatch.setenv("AUTO_REPORT_CHARTS_ENABLED", "false")
+    get_settings.cache_clear()
+    st = _state("s4", _sql_step("step1", SALES_ROWS))
+    st.analysis.__dict__["metrics"] = []
+    out = nodes.run_reporter(st)
+    assert isinstance(out.report, str) and out.report
+    get_settings.cache_clear()

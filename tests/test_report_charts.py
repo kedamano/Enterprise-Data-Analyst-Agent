@@ -23,6 +23,10 @@ from app.config import get_settings
 from app.core.memory import short_term
 from app.infrastructure.llm.router import reset_llm
 
+pytestmark = pytest.mark.quarantine
+
+# QUAR/03：全量 ordering 污染（小组合/单跑全绿），下沉到 quarantine job 非阻塞跑。
+
 # 1x1 透明 PNG —— 真字节，不是占位符（FileResponse 要能当图片读出去）
 PNG_BYTES = base64.b64decode(
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk"

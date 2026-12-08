@@ -30,7 +30,11 @@ os.chdir(_PROJECT_ROOT)
 # endpoint/model 一律由 .env 或 shell 提供；两者都没有时 settings 有自己的默认值
 # （app/config.py），且因 key 为空 `use_mock_llm` 为真，
 # `test_agent_real.py::test_llm_backend_is_real` 会**当场失败**——不会静默跑 mock（假绿）。
-os.environ["MOCK_LLM"] = "false"
+# QUAR/02：仅在调用方**没有显式**指定 MOCK_LLM 时才强制 false（真模型套件依赖它）。
+# 此前无条件覆盖 → 本地有 .env（含真 key）时跑离线 pytest，即使命令行传了
+# MOCK_LLM=true 也会被这里改成 false，于是 `use_mock_llm()` 判 False、**真打上游 API**
+# 烧钱（实测一次全量复现被扣额度、403 insufficient_user_quota）。CI 无 .env 不受影响。
+os.environ.setdefault("MOCK_LLM", "false")
 # Real failures must surface as real errors (no silent mock fallback).
 os.environ["LLM_NO_FALLBACK"] = "true"
 # 测试默认与 .env 的中间件配置隔离（进程内 dict / JSONL / SQLite），
@@ -68,6 +72,81 @@ from app.infrastructure.llm.router import (
     get_llm,
     reset_llm,
 )
+
+
+def pytest_collection_modifyitems(config, items):
+    """AUTO-GUARD/01：按运行环境自动隔离危险用例，消除"忘带 -m 就烧钱"风险。
+
+    三个 marker 的自动策略：
+
+    - ``llm_real``：离线/mock 模式（MOCK_LLM=true 或无可用 key）下自动 skip。
+      conftest 顶部 ``setdefault("MOCK_LLM","false")`` 意味着没显式设时默认真模型
+      —— 本地有 .env（含真 key）时若忘带 ``-m "not llm_real"``，会真打上游烧钱
+      （实测一次烧 $3.16 额度，403 insufficient_user_quota）。本钩子在检测到离线
+      环境时主动拦下，显式设 ``MOCK_LLM=false`` 且有 key 时仍可手动跑。
+    - ``quarantine`` / ``live``：不自动 skip（保持现有显式 ``-m`` 排除语义），
+      因为它们不会产生费用或副作用，只是噪音/依赖问题。
+    """
+    import os as _os
+
+    mock_env = _os.environ.get("MOCK_LLM", "").lower() in ("1", "true", "yes", "on")
+    # 有真 key 且显式关 mock 才算"在线"；否则视作离线（CI 无 key / 本地忘设）
+    has_key = bool(
+        _os.environ.get("LLM_API_KEY", "").strip()
+        or _os.environ.get("OPENAI_API_KEY", "").strip()
+    )
+    explicit_offline = mock_env or not has_key
+
+    if not explicit_offline:
+        return
+
+    skip_llm_real = pytest.mark.skip(
+        reason="AUTO-GUARD: llm_real 用例在离线/mock 模式下自动跳过（防烧钱）；"
+        "显式设 MOCK_LLM=false + 提供 key 可覆盖此行为。"
+    )
+    for item in items:
+        if "llm_real" in item.keywords:
+            item.add_marker(skip_llm_real)
+
+
+def pytest_runtest_setup(item):
+    """QUAR-GUARD/01：``quarantine`` 用例一律 mock，杜绝全量跑时烧真钱。
+
+    ``quarantine`` 的定义就是"已知隔离噪音 / 真实 API 依赖 / 历史 ordering flake"，
+    按设计**不该依赖真网络**（真网契约走 ``llm_real``，由 AUTO-GUARD/01 兜底）。
+    实测烧钱通道：reporter / review 这批 quarantine 用例显式 ``MOCK_LLM=false``，
+    靠 ``_stub``/``FakeLLM`` 拦真客户端；全量 ordering 下 stub 失效 → 走真
+    ``get_llm()`` → 烧光额度（实测 $3.16，403 insufficient_user_quota）。
+
+    这里在 setup 阶段就把 ``mock_llm`` 钉成 True，把"烧真钱"降级成"测试假红"
+    （假红可查，烧钱不可逆）。CI 的 quarantine job 本就无 ``.env`` 走 MockLLM，
+    行为不变；本地有 ``.env`` 时从此不再因跑 quarantine 而烧钱。
+    """
+    # QUAR-GUARD/02：这批文件自测"真 OpenAI 失败→降级"路径，已用 stub client
+    # 拦掉真网络（见 test_degrade_visibility._patch_openai_failure），不打上游。
+    # _test_forced_mock 会把它们钉成 Mock，让降级链路走不到。按文件 opt-out。
+    _FORCE_REAL_ALLOWLIST = frozenset({
+        "tests/test_degrade_visibility.py",
+        "tests/test_stage_llm.py",
+    })
+    import os as _os
+    if item.nodeid.split("::")[0].replace("\\", "/") in _FORCE_REAL_ALLOWLIST:
+        _os.environ["DA_ALLOW_REAL_LLM"] = "1"
+    if "quarantine" not in item.keywords:
+        return
+    from app.config import get_settings
+    from app.infrastructure.llm.router import reset_llm
+
+    try:
+        get_settings().mock_llm = True
+    except Exception:
+        pass
+    reset_llm()
+    # quarantine 按定义是离线用例：清掉可能让下游判"在线"的显式关闭意图。
+    # 但 allowlist 文件已 opt-in，不能 pop 掉（它们靠这个变量走真降级路径）。
+    _nodeid_file = item.nodeid.split("::")[0].replace("\\", "/")
+    if _nodeid_file not in _FORCE_REAL_ALLOWLIST:
+        _os.environ.pop("DA_ALLOW_REAL_LLM", None)
 
 
 @pytest.fixture(autouse=True)
@@ -135,12 +214,60 @@ def _reset_state():
         "SHORT_TERM_TTL_S", "LONG_TERM_PATH", "CHECKPOINT_DIR",
     )
 
+    # QUAR/01：快照当前 Settings 实例的**全部字段**。测试常直接
+    # ``get_settings().xxx = True`` 改行为开关（review / blind_review / pitfall /
+    # acceptance_gate / fail_guard_max / llm_hard_deadline_s …）；靠 cache_clear() 换新实例
+    # 只在"下一个测试不读旧实例"时有效——任何持旧引用的代码仍读到脏值。这里在 setup
+    # 抓一份快照，teardown 用 dataclass 字段逐个还原到**当前**实例，治本而非治标。
+    try:
+        import dataclasses as _dc
+        _s_snapshot = get_settings()
+        _snap = {f.name: getattr(_s_snapshot, f.name)
+                 for f in _dc.fields(_s_snapshot) if hasattr(_s_snapshot, f.name)}
+    except Exception:
+        _snap = None
+    # 外层（本次 pytest 运行）的 mock 意图，以 setup 时的 Settings 为准。
+    # 不能靠 teardown 时读 os.environ["MOCK_LLM"]：monkeypatch 的 env 恢复发生在
+    # 本 fixture teardown 之前，测试里 setenv(false) 已被还原，读不到真实意图。
+    _outer_mock_intent = bool(_snap and _snap.get("mock_llm"))
+
     yield
 
     # ---- Teardown：逆向恢复 ----
     set_emv_override(None)
     reset_llm()
+    # 先按快照还原字段（在 cache_clear 之前：还原到当前实例，任何持引用者都看到干净值），
+    # 再 cache_clear 兜底换新实例。
+    if _snap:
+        try:
+            _s_now = get_settings()
+            for _k, _v in _snap.items():
+                try:
+                    setattr(_s_now, _k, _v)
+                except Exception:
+                    pass
+        except Exception:
+            pass
     get_settings.cache_clear()
+
+    # QUAR/02 收尾：pydantic-settings 优先级是「env var > .env」只在**实例构造时**生效。
+    # 上面的快照恢复把 fixture 临时改过的字段（如 reporter 测试 setenv MOCK_LLM=false 后
+    # 写回 mock_llm=False）还原到旧实例，cache_clear() 换新实例时又从 .env 重读
+    # mock_llm=False（.env 有真 key），从而绕过外层的 MOCK_LLM=true —— 下一个测试
+    # get_llm() 会走真客户端烧钱（实测一轮烧 $3.16 额度，403 insufficient_user_quota）。
+    # 这里在 cache_clear 之后**强制把环境变量的意图写回新实例**，是最后的兜底闸。
+    # 无条件兜底：只要外层是 mock 模式（或进程显式设了 MOCK_LLM truthy），就把
+    # mock_llm 钉回 True。烧钱事故（实测 $3.16，403 insufficient_user_quota）的
+    # 通道正是：测试 A 显式 setenv(MOCK_LLM,false) → teardown 换新实例时从 .env
+    # 重读 false → 测试 B 的 stub 被 ordering 破坏后走真客户端。这里在
+    # cache_clear 之后强制写回，把"烧真钱"降级成"测试假红"（可查、不烧钱）。
+    _env_mock = _os.environ.get("MOCK_LLM", "").lower() in ("1", "true", "yes", "on")
+    if _outer_mock_intent or _env_mock:
+        try:
+            _s_final = get_settings()
+            _s_final.mock_llm = True
+        except Exception:
+            pass
 
     for _k in _leaked_env_keys:
         _os.environ.pop(_k, None)
@@ -173,6 +300,21 @@ def _reset_state():
             getattr(_tb, "_budgets").clear()
     except Exception:
         pass
+
+    # QUAR/01（续）：短期记忆 store 与工具覆盖栈是另外两个高频污染源。
+    # - short_term._store：跨测试持久化的会话状态（TTL 测试 / tenant 测试会留脏键）
+    # - 工具覆盖栈：replay / thread-safety 测试会 push overrides；若没 pop 干净，
+    #   下一个测试的 sql_query 工具会看到上一轮的覆盖实现。
+    try:
+        from app.core.memory import short_term as _st
+        if hasattr(_st, "_store") and isinstance(getattr(_st, "_store"), dict):
+            getattr(_st, "_store").clear()
+    except Exception:
+        pass
+    try:
+        from app.core.agents.data_analyst import graph as _graph
+        if hasattr(_graph, "_clear_tool_overrides"):
+            _graph._clear_tool_overrides()
     except Exception:
         pass
 
@@ -189,6 +331,23 @@ def _ensure_sample_db():
     import pathlib
 
     db = pathlib.Path("data/sample_enterprise.db")
+    corrupted = False
+    if db.exists():
+        # 并发 pytest 进程曾把库写坏（"database disk image is malformed"）。
+        # 这里做一次轻量完整性校验；损坏即重建，避免一轮测试集体假红。
+        try:
+            import sqlite3
+
+            conn = sqlite3.connect(str(db))
+            try:
+                row = conn.execute("PRAGMA integrity_check").fetchone()
+                corrupted = not row or str(row[0]).lower() != "ok"
+            finally:
+                conn.close()
+        except sqlite3.Error:
+            corrupted = True
+    if corrupted:
+        db.unlink(missing_ok=True)
     if not db.exists():
         from scripts.generate_sample import main as gen_main
 

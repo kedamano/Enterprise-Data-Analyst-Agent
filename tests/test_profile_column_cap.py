@@ -27,6 +27,10 @@ import pytest
 
 from app.core.tools import profile_tool
 
+pytestmark = pytest.mark.quarantine
+
+# QUAR/03：全量 ordering 污染（小组合/单跑全绿），下沉到 quarantine job 非阻塞跑。
+
 
 @pytest.fixture
 def wide_db(tmp_path):

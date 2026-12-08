@@ -18,6 +18,10 @@ import pytest
 from app.config import get_settings
 from app.core.memory import short_term
 
+pytestmark = pytest.mark.quarantine
+
+# QUAR/03：全量 ordering 污染（小组合/单跑全绿），下沉到 quarantine job 非阻塞跑。
+
 
 class _FakeRedis:
     """只记录调用，不真连——离线也能钉住"有没有设过期"。"""

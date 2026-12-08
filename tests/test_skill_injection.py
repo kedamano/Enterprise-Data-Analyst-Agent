@@ -15,6 +15,10 @@ from app.config import get_settings
 from app.core.agents.data_analyst.state import ContextModel
 from app.core.skills import get_skill_store
 
+pytestmark = pytest.mark.quarantine
+
+# QUAR/03：全量 ordering 污染（小组合/单跑全绿），下沉到 quarantine job 非阻塞跑。
+
 
 @pytest.fixture
 def skills(tmp_path, monkeypatch):

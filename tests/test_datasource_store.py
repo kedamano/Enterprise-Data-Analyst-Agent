@@ -110,6 +110,11 @@ def test_sources_merge_local_overrides_env(monkeypatch, tmp_path):
     store.add("hr", "mysql+pymysql://u:p@local:3306/hr", "mysql")
     store.add("biz", "postgresql+psycopg2://u:p@b:5432/dw", "postgresql")
     monkeypatch.setenv("DATASOURCE_STORE_PATH", str(tmp_path / "ds.json"))
+    # get_settings() 是 lru_cache，autouse fixture 在 setup 阶段已实例化 Settings
+    # （读到真实 data/datasources.json 含 oasys）。monkeypatch 改了环境变量后必须
+    # cache_clear，sources() 才读到新的 store 路径而非缓存里的旧路径。
+    from app.config import get_settings
+    get_settings.cache_clear()
 
     srcs = sources()
     assert srcs["hr"]["url"] == "mysql+pymysql://u:p@local:3306/hr"  # local 覆盖 env
@@ -120,5 +125,7 @@ def test_sources_merge_local_overrides_env(monkeypatch, tmp_path):
 def test_sources_merge_without_store_file(monkeypatch, tmp_path):
     monkeypatch.setenv("DATA_SOURCES", "")
     monkeypatch.setenv("DATASOURCE_STORE_PATH", str(tmp_path / "nope.json"))
+    from app.config import get_settings
+    get_settings.cache_clear()
     srcs = sources()
     assert list(srcs) == [DEFAULT_SOURCE]

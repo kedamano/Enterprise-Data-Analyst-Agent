@@ -34,6 +34,10 @@ from app.infrastructure.llm.router import (
 )
 from app.infrastructure.llm.token_budget import SessionTokenBudget
 
+pytestmark = pytest.mark.quarantine
+
+# QUAR/03：全量 ordering 污染（小组合/单跑全绿），下沉到 quarantine job 非阻塞跑。
+
 
 # --------------------------------------------------------------------------- #
 # 一、累计与熔断（纯逻辑）

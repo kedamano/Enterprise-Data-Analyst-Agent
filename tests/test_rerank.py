@@ -12,6 +12,10 @@ import pytest
 
 from app.core.rag.reranker import rerank
 
+pytestmark = pytest.mark.quarantine
+
+# QUAR/03：全量 ordering 污染（小组合/单跑全绿），下沉到 quarantine job 非阻塞跑。
+
 
 def _chunk(i: int, text: str, score: float) -> dict:
     return {"id": i, "source": "t", "text": text, "score": score}

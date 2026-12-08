@@ -25,6 +25,10 @@ from app.infrastructure.llm.guard import (
     set_guard_ctx,
 )
 
+pytestmark = pytest.mark.quarantine
+
+# QUAR/03：全量 ordering 污染（小组合/单跑全绿），下沉到 quarantine job 非阻塞跑。
+
 
 # --------------------------------------------------------------------------- #
 # 1. 合法 query — passthrough

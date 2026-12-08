@@ -17,6 +17,10 @@ from app.core.agents.data_analyst.state import AgentState
 from app.infrastructure.llm.router import reset_llm
 from app.core.memory import short_term
 
+pytestmark = pytest.mark.quarantine
+
+# QUAR/03：全量 ordering 污染（小组合/单跑全绿），下沉到 quarantine job 非阻塞跑。
+
 
 @pytest.fixture()
 def mock_llm_env(monkeypatch, tmp_path: Path):

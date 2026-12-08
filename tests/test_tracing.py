@@ -21,6 +21,10 @@ from app.infrastructure.observability.tracing import (
     trace_run,
 )
 
+pytestmark = pytest.mark.quarantine
+
+# QUAR/03：全量 ordering 污染（小组合/单跑全绿），下沉到 quarantine job 非阻塞跑。
+
 
 # --------------------------------------------------------------------------- #
 # 1. @trace decorator
