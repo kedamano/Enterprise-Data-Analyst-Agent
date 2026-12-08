@@ -349,6 +349,11 @@ def query_low_has_token(query_low: str, tag: str) -> bool:
 
     例：tag=「早停规则」，query=「实验早停怎么做」→ 「早停」在 tag 内 → 命中。
     实现：滑窗取问句里所有 2..min(8,len(tag)) 字子串，任一在 tag 中即算。
+
+    **ASCII 片段必须 ≥3 字符**（BUGFIX）：2 字符 ASCII 片段在英文里是
+    任意两个字母的组合——问句 "xyz 无关问句 abc" 里的 "ab" 正好落在标签
+    "database" 里 → 无关问句被判为命中 database-expert 技能，
+    ``test_no_hits_renders_empty`` 假红。中文不受此限（2 字词有意义）。
     """
     if not query_low or not tag:
         return False
@@ -360,6 +365,9 @@ def query_low_has_token(query_low: str, tag: str) -> bool:
             piece = query_low[i:i + size]
             # 只比较「像词」的片段（全中文或全 ASCII），避免跨语噪声
             if not _is_wordish(piece):
+                continue
+            # 纯 ASCII 片段：2 字符太短，误命中率高（见 docstring）
+            if size == 2 and piece.isascii():
                 continue
             if piece in tag:
                 return True

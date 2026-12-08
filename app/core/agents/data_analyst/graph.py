@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import contextvars
 import logging
+import time
 import uuid
 from typing import AsyncGenerator, Iterator, Callable
 
@@ -39,6 +40,31 @@ from .self_consistency import sample_analyst
 
 logger = logging.getLogger("da.graph")
 
+
+def _wall_deadline_exceeded(start: float | None) -> str | None:
+    """PIPELINE-WALL/01：整条流水线的**墙钟总时长熔断**判定。
+
+    ``llm_hard_deadline_s`` 只管单次 LLM 调用；真实卡死是"慢模型多轮 replan"——
+    每轮都在单次超时内、但轮数 × 单轮叠加可到 26+ 分钟而无人叫停。本判定在每轮
+    循环开始检查已耗时，超限即让驱动循环带 best-effort 报告提前收尾。
+    返回超时消息（供 ``state.error``），未超时返回 ``None``。deadline=0 关闭。
+    """
+    if start is None:
+        return None
+    try:
+        deadline = float(get_settings().pipeline_wall_deadline_s or 0)
+    except Exception:
+        deadline = 0.0
+    if deadline <= 0:
+        return None
+    elapsed = time.monotonic() - start
+    if elapsed < deadline:
+        return None
+    return (
+        f"PIPELINE_WALL: 流水线总时长 {elapsed:.0f}s 超过上限 {deadline:.0f}s，"
+        f"提前收尾（多轮 replan 或慢模型叠加，非单次调用超时）"
+    )
+
 # Replay / test hook: stack of replaced tool implementations so nested overrides
 # restore correctly. Each entry is {tool_name: replacement_fn}.
 # SEC/03: 改用 ContextVar 实现请求级隔离，防止并发请求互相污染。
@@ -60,7 +86,11 @@ def _apply_tool_overrides(overrides: dict[str, Callable]) -> None:
     """
     from ....core.tools import REGISTRY
     stack = _get_tool_override_stack()
-    stack.append(dict(overrides))
+    # 记录每个工具被覆盖前的原实现（None = 原本不存在），
+    # 否则 _clear_tool_overrides 只能 pop 删除，把原本存在的工具从 REGISTRY 抹掉，
+    # 下游所有依赖该工具的调用（如 sql_query）会失败——这是实测踩到的真回归。
+    original = {name: REGISTRY.get(name) for name in overrides}
+    stack.append({"overrides": dict(overrides), "original": original})
     for name, fn in overrides.items():
         REGISTRY[name] = fn
 
@@ -70,9 +100,12 @@ def _clear_tool_overrides() -> None:
     from ....core.tools import REGISTRY
     stack = _get_tool_override_stack()
     if stack:
-        restored = stack.pop()
-        for name in restored:
-            REGISTRY.pop(name, None)
+        frame = stack.pop()
+        for name, fn in frame["original"].items():
+            if fn is None:
+                REGISTRY.pop(name, None)   # 原本不存在 → 删除
+            else:
+                REGISTRY[name] = fn        # 原本存在 → 还原原实现
 
 
 
@@ -120,7 +153,8 @@ def _check_budget(state: AgentState, estimated: int = 5000) -> None:
 
 def _new_state(session_id: str, user_query: str, history: list | None = None,
                force_full_rerun: bool = False,
-               skill_ids: list[str] | None = None) -> AgentState:
+               skill_ids: list[str] | None = None,
+               expert_ids: list[str] | None = None) -> AgentState:
     from ....core.attachments import get_attachment_store
     _sid = session_id or ""
     try:
@@ -143,6 +177,15 @@ def _new_state(session_id: str, user_query: str, history: list | None = None,
     # 只认"仍存在且已启用"的技能（禁用=不参与），并受 skill_max_per_request 封顶，
     # 防止一次全选把上下文撑爆。技能层任何故障都不打断主流水线。
     _attach_skills(state, skill_ids)
+    # EXPERT/01：勾选的内置专家 id 存进 metadata，由各 stage 按 expert_roster
+    # 声明的适用节点注入指导。未勾选 = metadata 无该键 = 行为与以前一字不差。
+    try:
+        from .experts import resolve_experts
+        valid_experts = resolve_experts(expert_ids)
+        if valid_experts:
+            state.metadata["expert_ids"] = valid_experts
+    except Exception:
+        pass  # 专家是增强项，故障不打断主流水线
     return state
 
 
@@ -317,6 +360,9 @@ def _state_to_messages_proxy(state: AgentState) -> list[dict]:
 def _drive_sync(state: AgentState) -> AgentState:
     """Context → Planner → Executor* → Analyst → Reflection（REPLAN→Planner）→ Reporter."""
     settings = get_settings()
+    # PIPELINE-WALL/01：起点设在驱动函数最顶部，覆盖整条 pipeline（含 context/planner），
+    # 否则第一次循环前的耗时（mock 单轮即可达 2-3s）不计入总闸。
+    _t0 = time.monotonic()
     state.status = "INIT"
     state = run_context(state)
     if state.status in ("ERROR", "CLARIFY"):
@@ -334,6 +380,20 @@ def _drive_sync(state: AgentState) -> AgentState:
     safety = 0
     while safety < 10:
         safety += 1
+        # PIPELINE-WALL/01：整条流水线墙钟总闸（多轮 replan / 慢模型叠加）
+        _wall_msg = _wall_deadline_exceeded(_t0)
+        if _wall_msg:
+            # 熔断 = 硬失败。run_reporter 末尾会无条件置 FINISH，先记下原始语义，
+            # 拿到 best-effort 报告后再还原，避免"因墙钟失败"被 reporter 抹掉。
+            _wall_status, _wall_err = "FAILED", _wall_msg
+            state.status = _wall_status
+            state.error = _wall_err
+            logger.warning("%s", _wall_msg)
+            _check_budget(state, estimated=6000)
+            state = run_reporter(state)
+            state.status, state.error = _wall_status, _wall_err
+            state.metadata["pipeline_wall_deadline_hit"] = True
+            return state
         _check_budget(state, estimated=8000)
 
         # 上下文窗口治理：防本轮起始已爆
@@ -417,6 +477,27 @@ def _drive_sync(state: AgentState) -> AgentState:
             except Exception:
                 logger.warning("上下文压缩异常（已 fail-open，忽略）", exc_info=True)
 
+        # CTX/01：手写 handoff note。压缩后 token 仍偏高时，额外生成一份五段结构化
+        # 交接（目标/已做/发现/下一步/风险）给下一轮 Planner，对抗 Reflection"失忆"。
+        # 断在哪：_compress_context 是截断式压缩，缩小了上下文但没为"下一步"留显式交接。
+        # 非破坏性：只把 note 存进 metadata，不清空任何 state 字段；主链路读不到它时行为不变。
+        # 开关：handoff_compression_enabled（默认关），且仅在 context_compression_enabled 时生效。
+        # fail-open：任何异常都不影响主流水线。
+        if (getattr(get_settings(), "handoff_compression_enabled", False)
+                and getattr(get_settings(), "context_compression_enabled", True)):
+            try:
+                from ....core.memory.compression import ContextCompressor as _CC
+                from .handoff import build_handoff_note
+                _max_ctx = get_settings().context_max_tokens
+                _ratio = float(getattr(get_settings(), "handoff_trigger_ratio", 0.6) or 0.6)
+                _msgs = _state_to_messages_proxy(state)
+                if _CC.count_messages_tokens(_msgs) > int(_max_ctx * _ratio):
+                    _note = build_handoff_note(state)
+                    if _note.get("markdown"):
+                        state.metadata["handoff_note"] = _note
+            except Exception:
+                logger.warning("handoff note 生成异常（已 fail-open，忽略）", exc_info=True)
+
         if state.status == "REPORT":
             _check_budget(state, estimated=6000)
             return run_reporter(state)
@@ -442,6 +523,7 @@ def _drive_sync(state: AgentState) -> AgentState:
 def run_analysis(session_id: str, user_query: str, history: list | None = None,
                  force_full_rerun: bool = False,
                  skill_ids: list[str] | None = None,
+                 expert_ids: list[str] | None = None,
                  tool_overrides: dict[str, Callable] | None = None,
                  replay_mode: bool = False,
                  trace_dir: str | pathlib.Path | None = None) -> AgentState:
@@ -494,7 +576,8 @@ def run_analysis(session_id: str, user_query: str, history: list | None = None,
             hit.metadata["cache_key"] = "semantic"
             return hit
 
-    state = _new_state(session_id, user_query, history, force_full_rerun, skill_ids)
+    state = _new_state(session_id, user_query, history, force_full_rerun, skill_ids,
+                       expert_ids)
     with trace_run(run_id=state.session_id):
         # 编排节点抛出的异常（畸形模型输出、上游 5xx、依赖缺失…）**必须**收敛成
         # status=ERROR，而不是裸穿透 `run_analysis`：否则一次调用就把调用方（API / eval
@@ -547,7 +630,8 @@ _TERMINAL_STATUSES = frozenset({"FINISH", "FAILED", "ERROR", "CLARIFY", "CONTEXT
 
 def stream_analysis(session_id: str, user_query: str, history: list | None = None,
                     force_full_rerun: bool = False,
-                    skill_ids: list[str] | None = None) -> Iterator[AgentState]:
+                    skill_ids: list[str] | None = None,
+                    expert_ids: list[str] | None = None) -> Iterator[AgentState]:
     """Yield a state snapshot after each node, wrapped in a persisted trace run.
 
     EXPORT/01：流式路径同样必须在终端态落 checkpoint。此前 ``stream_analysis``
@@ -563,7 +647,7 @@ def stream_analysis(session_id: str, user_query: str, history: list | None = Non
     last: AgentState | None = None
     try:
         for snap in _stream_analysis_inner(session_id, user_query, history,
-                                           force_full_rerun, skill_ids):
+                                           force_full_rerun, skill_ids, expert_ids):
             last = snap
             yield snap
     except Exception as exc:
@@ -573,7 +657,7 @@ def stream_analysis(session_id: str, user_query: str, history: list | None = Non
         # GeneratorExit / 客户端断连是 BaseException，不会被这里吞掉。
         logger.exception("流式分析流水线异常终止")
         st = last if last is not None else _new_state(
-            session_id, user_query, history, force_full_rerun, skill_ids)
+            session_id, user_query, history, force_full_rerun, skill_ids, expert_ids)
         st.status = "ERROR"
         st.error = f"{type(exc).__name__}: {exc}"
         st.metadata["aborted_by_exception"] = type(exc).__name__
@@ -596,7 +680,8 @@ def stream_analysis(session_id: str, user_query: str, history: list | None = Non
 
 def _stream_analysis_inner(session_id: str, user_query: str, history: list | None = None,
                            force_full_rerun: bool = False,
-                           skill_ids: list[str] | None = None) -> Iterator[AgentState]:
+                           skill_ids: list[str] | None = None,
+                           expert_ids: list[str] | None = None) -> Iterator[AgentState]:
     """Yield a state snapshot after each node, wrapped in a persisted trace run."""
     # 名字对齐同步路径（run_analysis）：本模块的开关叫 semantic_enabled，
     # 只有 response_cache 才叫 enabled。此处曾误写成 enabled → ImportError 直接
@@ -611,7 +696,10 @@ def _stream_analysis_inner(session_id: str, user_query: str, history: list | Non
             yield hit
             return
 
-    state = _new_state(session_id, user_query, history, force_full_rerun, skill_ids)
+    state = _new_state(session_id, user_query, history, force_full_rerun, skill_ids,
+                       expert_ids)
+    # PIPELINE-WALL/01：与 _drive_sync 一致，起点覆盖 context 段。
+    _t0 = time.monotonic()
     with trace_run(run_id=state.session_id):
         state.status = "INIT"
         yield state
@@ -633,6 +721,19 @@ def _stream_analysis_inner(session_id: str, user_query: str, history: list | Non
         stall = 0
         while safety < 10:
             safety += 1
+            # PIPELINE-WALL/01：整条流水线墙钟总闸（与 _drive_sync 同一判定）
+            _wall_msg = _wall_deadline_exceeded(_t0)
+            if _wall_msg:
+                _wall_status, _wall_err = "FAILED", _wall_msg
+                state.status = _wall_status
+                state.error = _wall_err
+                logger.warning("%s", _wall_msg)
+                _check_budget(state, estimated=6000)
+                state = run_reporter(state)
+                state.status, state.error = _wall_status, _wall_err
+                state.metadata["pipeline_wall_deadline_hit"] = True
+                yield _attach_llm_fallbacks(state)
+                return
             _check_budget(state, estimated=8000)
 
             # 上下文窗口治理：防本轮起始已爆
@@ -718,8 +819,10 @@ def _stream_analysis_inner(session_id: str, user_query: str, history: list | Non
 
 async def stream_analysis_async(session_id: str, user_query: str, history: list | None = None,
                                 force_full_rerun: bool = False,
-                                skill_ids: list[str] | None = None) -> AsyncGenerator[AgentState, None]:
-    for snap in stream_analysis(session_id, user_query, history, force_full_rerun, skill_ids):
+                                skill_ids: list[str] | None = None,
+                                expert_ids: list[str] | None = None) -> AsyncGenerator[AgentState, None]:
+    for snap in stream_analysis(session_id, user_query, history, force_full_rerun,
+                                skill_ids, expert_ids):
         yield snap
 
 

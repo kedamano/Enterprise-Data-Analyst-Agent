@@ -19,8 +19,13 @@ from typing import Any, Iterator
 from ....config import get_settings
 from ....core.memory import long_term, short_term
 from ....core.prompts import build_system_message, build_user_message, load_prompt
-from ....core.tools import execute_tool
 from ....core.tools.errors import is_schema_error
+from ....core.tools import execute_tool
+from .acceptance_gate import audit_findings as _acceptance_audit
+from .acceptance_gate import disclosure_note as _acceptance_note
+from .fail_guard import last_error_of as _guard_last_error
+from .fail_guard import observe_step as _guard_observe
+from .fail_guard import tripped_tool as _guard_tripped
 from .sql_precheck import dialect_hints, format_error, known_schema
 from ....infrastructure.llm.router import get_llm
 from ....infrastructure.observability.tracing import trace
@@ -571,6 +576,25 @@ def _adversarial_state(state: AgentState, issues: list) -> Any:
 _MAX_SCHEMA_TABLES_IN_PROMPT = 12
 
 
+def _mcp_desc_for_prompt(spec: Any) -> str:
+    """第三方 MCP 工具描述的**有界**渲染。
+
+    断在哪：外部 server 的 ``description`` 是**对方写的**，长度不受我们控制
+    （实测 sqlite-explorer 的 ``describe_table`` 描述 434 字符，三个工具
+    合计 1323 字符）。planner 的 ``task_context`` 因此被顶到 6302 字符，
+    突破 ``test_planner_context_carries_discovered_schema`` 钉的 6000 契约。
+
+    修法：**只截断描述**（工具名与 input_schema 保留 —— 那是调用契约），
+    截断处显式标注（不许静默：模型要知道自己看到的是节选）。
+    与 ``planner_native._openai_tools`` 的 400 字符上限口径一致。
+    """
+    raw = str(getattr(spec, "description", "") or "")
+    limit = 400
+    if len(raw) <= limit:
+        return raw
+    return raw[:limit].rstrip() + " …[描述已截断]"
+
+
 def _discovered_schema_text(state: AgentState) -> str:
     """最近一次成功 `schema_search` 的**紧凑 schema 摘要**（表名/列名/行数）。
 
@@ -902,8 +926,10 @@ def build_executor_params(state: AgentState, step: PlanStep) -> dict[str, Any]:
         res = _last_result(state, "sql_query")
         rows = res.output.get("rows", []) if res else []
         cols = list(rows[0].keys()) if rows else []
+        # 空结果（rows=[]）时 cols 为空，x/y 都必须安全回退到 None，
+        # 否则 `else cols[0]` 对空列表取索引会抛 IndexError 打挂 executor。
         x = cols[0] if cols else None
-        y = cols[1] if len(cols) > 1 else cols[0]
+        y = cols[1] if len(cols) > 1 else (cols[0] if cols else None)
         return {"chart_type": "bar", "x": x, "y": y, "data": rows[:50],
                 "title": ctx.objective[:30] or "chart"}
     if tool == "knowledge_search":
@@ -974,6 +1000,27 @@ def _method_index(discovery: Any) -> str:
     for h in hits:
         lines.append(f"- **{h.entry.name}**（{h.entry.id}）")
     return "\n".join(lines)
+
+
+def _expert_payload(state: AgentState, stage: str) -> dict[str, Any]:
+    """EXPERT/01: expert guidance for *stage*, only when the round selected experts.
+
+    Returns {} when nothing selected (no behaviour change). Experts are injected
+    per-stage: only experts that declare this stage participate, so the prompt
+    does not bloat. Any failure is fail-open ({}).
+    """
+    eids = state.metadata.get("expert_ids") or []
+    if not eids:
+        return {}
+    try:
+        from .experts import render_expert_guidance
+        text = render_expert_guidance(list(eids), stage)
+    except Exception:
+        logger.info("expert payload failed (fail-open)", exc_info=True)
+        return {}
+    if not text:
+        return {}
+    return {"active_experts": text, "active_expert_ids": list(eids)}
 
 
 def _skills_payload(state: AgentState) -> dict[str, Any]:
@@ -1065,6 +1112,7 @@ def run_context(state: AgentState) -> AgentState:
     # Skills：用户本次勾选的技能（方法论/口径/领域约束），由 context 阶段吸收进目标与假设。
     # 空则注入空 dict（保持"没勾选=行为与以前一字不差"）。
     payload.update(_skills_payload(state))
+    payload.update(_expert_payload(state, "context"))
     if pending:
         # 让模型知道"用户这句话是在回答什么"，否则会把答案当新问题
         payload["pending_clarification"] = {
@@ -1090,6 +1138,19 @@ def run_context(state: AgentState) -> AgentState:
         payload["method_files_index"] = _method_index(_disc)
     except Exception:
         pass  # 发现层故障不得打断主流水线
+    # CONTEXT-BUDGET/01：context 阶段同样需要**总**预算（披露块 + 技能正文 +
+    # 长期记忆叠加后实测 6867 字符）。裁剪说明写进 metadata（降级要可见）。
+    try:
+        from .context_budget import apply_to_state as _ctx_budget_note
+        from .context_budget import budget_for as _ctx_budget_for
+        from .context_budget import fit_task_context as _ctx_budget_fit
+
+        _budget = _ctx_budget_for("context")
+        if _budget:
+            payload, _notes = _ctx_budget_fit(payload, budget_chars=_budget)
+            _ctx_budget_note(state, _notes, "context")
+    except Exception:
+        pass  # 预算协调是 best-effort，绝不打断主流水线
     # §21：用户原话进入 <user_request> 数据块，结构化附加上下文进入 <task_context>
     # 校验失败：回喂错误重试一次；仍失败则降级为空 Context（后续按原话推进），
     # 并把降级写进 state.error —— 绝不让一个阶段的畸形输出打挂整条链路。
@@ -1301,6 +1362,16 @@ def run_planner(state: AgentState) -> AgentState:
     state.status = "PLAN"
     task_context: dict[str, Any] = state.context.model_dump()
     task_context["mode"] = getattr(state, "mode", "full")  # ROUTE：输出意图
+    # CTX/01：把上一轮生成的 handoff note 注入 Planner，作为"继续做"的显式锚点。
+    # 断在哪：REPLAN 时 Planner 只能从 failed_tools/missing_evidence 零散推断"下一步"，
+    # 容易原样重跑旧步骤。note（目标/已做/发现/下一步/风险）是 graph 压缩后写入 metadata 的。
+    # 这里只做读取注入，读不到（开关关/未生成）时 task_context 不含该键，行为与现状完全一致。
+    try:
+        _handoff = (getattr(state, "metadata", {}) or {}).get("handoff_note")
+        if isinstance(_handoff, dict) and _handoff.get("markdown"):
+            task_context["handoff_note"] = _handoff["markdown"]
+    except Exception:
+        pass  # handoff 注入是 best-effort，绝不打断规划
     # SEMANTIC/01：planner 此前**完全看不到 schema**（只有 context+mode）。
     # 业务语义（维表取值 + 按命名约定的关系）让它规划 join 时有据可依，而不是凭猜键。
     sem_text = _semantics_text(state)
@@ -1313,11 +1384,21 @@ def run_planner(state: AgentState) -> AgentState:
         task_context["semantic_constraints"] = sem_res
     # G10：planner 也要看见命中详情（否则 context 吸收了但写 SQL 的看不到）
     try:
+        from types import SimpleNamespace as _NS
+
+        from .catalog import KIND_SKILL as _KIND_SKILL
         from .disclosure import discover as _discover_p, render_for_prompt as _render_p
 
         _disc_p = _discover_p(state.user_query or "")
+        # 技能正文已通过 active_skills 注入（render_skills_for_prompt）。
+        # 这里**排除 skill 类命中**，否则同一段技能长文会在 disclosed_capabilities
+        # 里再展开一次 —— planner 的 task_context 因此膨胀并触发 body 阈值。
+        _non_skill_hits = [h for h in (_disc_p.hits or [])
+                           if h.entry.kind != _KIND_SKILL]
+        _disc_p_view = _NS(hits=_non_skill_hits,
+                           truncated_by_top_n=_disc_p.truncated_by_top_n)
         _block_p = _render_p(
-            _disc_p, budget_chars=get_settings().disclosure_budget_chars,
+            _disc_p_view, budget_chars=get_settings().disclosure_budget_chars,
             title="语义与方法（planner 用：命中项详情）")
         if _block_p:
             task_context["disclosed_capabilities"] = _block_p
@@ -1348,6 +1429,30 @@ def run_planner(state: AgentState) -> AgentState:
             task_context["available_tools"] = tool_names
             state.metadata["routed_tools"] = tool_names
             state.metadata["tool_routing"] = {"routed": True, "selected": len(tool_names)}
+        # TOOL/01：工具渐进披露（Tool Drawer）。核心工具常驻、条件工具按关键词上桌。
+        # 断在哪：上面 INTERVIEW/01 ③ 是 TF-IDF 相似度路由，工具数未超阈值时"回退全量"，
+        # 本仓库当前 8 个 plannable 工具实际不触发，Planner 仍拿全量说明。
+        # 这里在**内置候选**上再收一层，并把结果显式写回 available_tools（否则未路由时
+        # native planner 会自行取全量，drawer 等于没生效）。
+        # 顺序关键：必须在下面 MCP 合并**之前**跑，drawer 只管内置工具、不越权过滤外部工具。
+        # fail-open：drawer 任何异常都回退全量，绝不让 Planner 无工具可用。
+        if getattr(get_settings(), "tool_drawer_enabled", False):
+            try:
+                from .tool_drawer import drawer_report, open_drawer
+
+                _drawer_base = list(tool_names) if tool_names else None
+                if _drawer_base is None:
+                    from ....core.tools.specs import NOT_PLANNABLE_TOOLS, TOOL_SPECS
+                    _drawer_base = [
+                        n for n in TOOL_SPECS if n not in NOT_PLANNABLE_TOOLS
+                    ]
+                _drawer_after = open_drawer(state.user_query, _drawer_base)
+                task_context["available_tools"] = _drawer_after
+                _drawer_meta = drawer_report(state.user_query, _drawer_base)
+                if _drawer_meta:
+                    state.metadata["tool_drawer"] = _drawer_meta
+            except Exception as exc:  # drawer 故障不得打断规划（回退全量工具）
+                state.metadata["tool_drawer_error"] = str(exc)
         # P1-3：外部只读 MCP 工具也必须是 planner **看得见**的候选，否则注册了也调不到。
         # 与内置同一原则：**小集合全给**（`routed=False` 时内置也没做路由），
         # 只有内置已路由（工具多）时才对外部工具做同口径收敛。
@@ -1373,7 +1478,7 @@ def run_planner(state: AgentState) -> AgentState:
                     task_context["available_tools"] = names
                 state.metadata["mcp_tools"] = names
                 task_context["external_tools"] = [
-                    {"name": n, "description": mcp_specs[n].description,
+                    {"name": n, "description": _mcp_desc_for_prompt(mcp_specs[n]),
                      "input_schema": mcp_specs[n].input_schema}
                     for n in names
                 ]
@@ -1436,11 +1541,57 @@ def run_planner(state: AgentState) -> AgentState:
     # 注意"可用"要显式判定：字段都有默认值，空计划也能过 pydantic 校验。
     # Skills：技能可能约束"用哪个数据源/走哪些步骤"，必须让 Planner 看见。
     task_context.update(_skills_payload(state))
-    plan, plan_err = _llm_model(
-        PlanModel, "planner", build_user_message(state.user_query, task_context,
-                                   budget_tokens=get_settings().prompt_budget_tokens),
-        ok=lambda p: bool(p.steps),
-    )
+    task_context.update(_expert_payload(state, "planner"))
+    # MEM/02：把相关工具的历史 pitfall 召回给 Planner，让它规划时避开已知的坑。
+    # 断在哪：pitfall.py 的 record_tool_failure 写入 long_term 后，若无显式召回
+    # 通道，Planner 看不到历史踩坑，同一个错误模式会跨 session 反复出现。
+    # 这里召回最近 N 条 pitfall，只注入 tool+error_class 摘要（不堆原始 error 串，
+    # 避免 note 膨胀）。召回按最近排序、可选按 tool 过滤，无关键词打分。
+    # fail-open：召回失败不影响规划。
+    if getattr(get_settings(), "pitfall_memory_enabled", False):
+        try:
+            from .pitfall import recall_pitfalls
+            _pitfalls = recall_pitfalls(
+                limit=3, tenant=getattr(state.context, "tenant", None))
+            if _pitfalls:
+                task_context["known_pitfalls"] = [
+                    {"tool": p.get("tool", ""),
+                     "error_class": p.get("error_class", "")}
+                    for p in _pitfalls
+                ]
+        except Exception:
+            pass  # pitfall 召回是 best-effort，绝不打断规划
+    # CONTEXT-BUDGET/01：**总**上下文预算。渐进式披露 / 技能正文 / 第三方 MCP 描述
+    # 各有各的预算，但没人对总量负责——接入外部 MCP server 后 task_context
+    # 突破 6000 契约（实测 6276）。这里统一收口，裁剪说明写进 metadata（可观测）。
+    try:
+        from .context_budget import apply_to_state as _ctx_budget_note
+        from .context_budget import budget_for as _ctx_budget_for
+        from .context_budget import fit_task_context as _ctx_budget_fit
+
+        _budget = _ctx_budget_for("planner")
+        if _budget:
+            task_context, _notes = _ctx_budget_fit(task_context, budget_chars=_budget)
+            _ctx_budget_note(state, _notes, "planner")
+    except Exception:
+        pass  # 预算协调是 best-effort，绝不打断规划
+    # TOOL/01：原生 function-calling（opt-in，native_tool_calling_enabled）。
+    # 成功则跳过 JSON 计划器；失败/不支持返回 None 回退，行为与现状一致。
+    _native_plan = None
+    try:
+        from .planner_native import try_native_plan
+        _native_plan = try_native_plan(state, task_context)
+    except Exception as _np_exc:
+        logger.warning("native planner 接入异常（回退 JSON 计划器）: %s", _np_exc)
+
+    if _native_plan is not None and _native_plan.steps:
+        plan, plan_err = _native_plan, None
+    else:
+        plan, plan_err = _llm_model(
+            PlanModel, "planner", build_user_message(state.user_query, task_context,
+                                       budget_tokens=get_settings().prompt_budget_tokens),
+            ok=lambda p: bool(p.steps),
+        )
     if plan_err:
         state.metadata["plan_parse_degraded"] = plan_err
     # ATTACH/03 保底：用户上传了数据，但模型产出的计划**完全没碰** upload.<t>
@@ -1647,6 +1798,16 @@ def _run_one_step(step: PlanStep, state: AgentState) -> list[ToolResult]:
                                        retry_params, state.session_id))
     for r in results:
         _enrich_sql_failure(state, step, r)
+    # MEM/02：工具失败按 (tool, error_class) 沉淀 pitfall 到长期记忆（默认关；fail-open）
+    for r in results:
+        if getattr(r, "status", None) != "FAILED":
+            continue
+        try:
+            from .pitfall import record_tool_failure
+            record_tool_failure(step.tool, getattr(r, "error", None),
+                                tenant=getattr(state.context, "tenant", None))
+        except Exception:
+            pass  # pitfall 故障绝不打断 executor
     return results
 
 
@@ -1693,6 +1854,21 @@ def _run_batch_after_discovery(steps: list[PlanStep], state: AgentState,
     return _run_batch(steps, state, max_workers)
 
 
+def _guard_mark(state: AgentState,
+                counters: dict[str, int],
+                tool: str,
+                steps: list[PlanStep],
+                done_ids: set[str],
+                max_n: int) -> None:
+    """GUARD/01：把"触发熔断"这件事落到 metadata（幂等，重复调用覆盖同 key）。"""
+    state.metadata["fail_guard_triggered"] = {
+        "tool": tool,
+        "count": counters.get(tool, max_n),
+        "last_error": _guard_last_error(state.tool_results),
+        "remaining_steps": [s.id for s in steps if s.id not in done_ids],
+    }
+
+
 def _executor_all_steps(state: AgentState) -> Iterator[AgentState]:
     """P1-1 波次并发执行的**逐步快照内核**（run_executor_all / 流式共用）。
 
@@ -1710,8 +1886,26 @@ def _executor_all_steps(state: AgentState) -> Iterator[AgentState]:
     done_ids: set[str] = {r.step_id for r in state.tool_results}
     max_workers = get_settings().parallel_executor_workers
     safety = 0
+    # GUARD/01：同工具连续失败计数器（按工具名计，跨波次累计；成功清零）
+    fail_guard_max = get_settings().fail_guard_max
+    fail_counters: dict[str, int] = {}
     while len(done_ids) < len(steps) and safety < len(steps) + 2:
         safety += 1
+        tripped = _guard_tripped(fail_counters, fail_guard_max)
+        if tripped is not None:
+            # GUARD/01 熔断：剩余未完成步骤全部打 FAILED 占位，与"依赖失败"同语义
+            logger.warning("GUARD/01：工具 %s 连续失败 %d 次，熔断剩余 %d 步",
+                           tripped, fail_guard_max,
+                           len(steps) - len(done_ids))
+            _guard_mark(state, fail_counters, tripped, steps, done_ids, fail_guard_max)
+            for s in steps:
+                if s.id not in done_ids:
+                    state.tool_results.append(
+                        ToolResult(step_id=s.id, tool=s.tool, status="FAILED",
+                                   skipped=True,
+                                   error=f"同工具连续失败熔断（GUARD/01）：{tripped}"))
+                    done_ids.add(s.id)
+            break
         ready = [s for s in steps if s.id not in done_ids
                  and all(_dep_done(d, state) for d in s.dependencies)]
         if not ready:
@@ -1725,10 +1919,33 @@ def _executor_all_steps(state: AgentState) -> Iterator[AgentState]:
             break
         batch = _run_batch_after_discovery(ready, state, max_workers)
         for step in ready:
+            # GUARD/01：波内即时熔断——本步**结果记入前**若已达阈值，剩余步骤不再计真结果
+            tripped = _guard_tripped(fail_counters, fail_guard_max)
+            if tripped is not None:
+                # 先落 metadata（此时 tool_results 里还是真实失败的 last_error）
+                _guard_mark(state, fail_counters, tripped, steps, done_ids, fail_guard_max)
+                # 已触发熔断：本步及以后全部打占位，立即跳出（batch 已跑完的结果丢弃）
+                logger.warning("GUARD/01：工具 %s 连续失败 %d 次，波内熔断剩余 %d 步",
+                               tripped, fail_guard_max, len(steps) - len(done_ids))
+                for s in [step] + [x for x in ready if x.id not in done_ids and x.id != step.id]:
+                    if s.id in done_ids:
+                        continue
+                    state.tool_results.append(
+                        ToolResult(step_id=s.id, tool=s.tool,
+                                   status="FAILED", skipped=True,
+                                   error=f"同工具连续失败熔断（GUARD/01）：{tripped}"))
+                    done_ids.add(s.id)
+                break
             for r in batch.get(step.id, []):
                 state.tool_results.append(r)
             done_ids.add(step.id)
-            if any(r.status == "SUCCESS" for r in batch.get(step.id, [])):
+            step_results = batch.get(step.id, [])
+            step_failed = step_results and all(
+                r.status == "FAILED" for r in step_results)
+            # GUARD/01：更新计数（成功清零 / 失败 +1）。batch 已经跑完，这里只做
+            # 计数与元数据可见——真正阻止"下一波继续撞同一工具"的判定在 while 头部。
+            _guard_observe(step.tool, bool(step_failed), fail_counters)
+            if any(r.status == "SUCCESS" for r in step_results):
                 try:
                     from ....core.agents.data_analyst.iteration import save_last_dataset
                     save_last_dataset(state)  # E3：会话数据集，供下一轮增量迭代
@@ -1815,6 +2032,7 @@ def run_analyst(state: AgentState) -> AgentState:
     # 真实基线 7 条用例 `findings=0`、E1 溯源 `0/0` 就是这么来的（无声）。
     # Skills：口径/方法论约束（如"金额一律用不含税口径"）直接影响结论，必须让 Analyst 看见。
     payload.update(_skills_payload(state))
+    payload.update(_expert_payload(state, "analyst"))
     state.analysis, ana_err = _llm_model(
         AnalysisResult, "analyst", build_user_message(state.user_query, payload,
                                    budget_tokens=get_settings().prompt_budget_tokens),
@@ -1829,6 +2047,22 @@ def run_analyst(state: AgentState) -> AgentState:
         auto_trace(state.analysis.findings, state.tool_results)
     except Exception:
         pass  # 溯源后处理不得打断流水线
+    # ACCEPT/01：验收门禁 —— 对每条 finding 的数值 evidence 跑溯源验收，缺口落到
+    # metadata["acceptance_gate"] 并写 quality_notes 强制披露（默认关，开时生效）。
+    try:
+        if get_settings().acceptance_gate_enabled:
+            from .acceptance_gate import audit_findings, disclosure_note
+            audit = audit_findings(
+                state.analysis.findings, state.tool_results,
+                strict=get_settings().acceptance_gate_strict_value_grounded,
+                any_tool=get_settings().acceptance_gate_any_tool_source,
+            )
+            state.metadata["acceptance_gate"] = audit
+            note = disclosure_note(audit)
+            if note and note not in (state.analysis.quality_notes or []):
+                state.analysis.quality_notes = list(state.analysis.quality_notes or []) + [note]
+    except Exception as exc:  # 验收门禁故障不打断流水线
+        state.metadata["acceptance_gate_error"] = str(exc)
     state.status = "REFLECT"
     return state
 
@@ -1844,6 +2078,69 @@ def run_reflection(state: AgentState) -> AgentState:
         "analysis": state.analysis.model_dump(),
         "tool_results": [r.model_dump() for r in state.tool_results],
     }
+    # ACCEPT/01 +：把验收缺口注入 Reflection payload，让 LLM 看见未溯源的数值结论，
+    # 由它决定 REPLAN 还是 PASS。audit 在 run_analyst 已跑过，这里只读 metadata，
+    # 不重跑 audit（避免两套真值）。默认关 + fail-open。
+    if (getattr(get_settings(), "acceptance_gate_enabled", False)
+            and getattr(get_settings(), "acceptance_gate_reflection_link", False)):
+        try:
+            _audit = (getattr(state, "metadata", {}) or {}).get("acceptance_gate")
+            if isinstance(_audit, dict) and _audit.get("failed"):
+                _gaps = [
+                    f"[验收门禁] finding[{it.get('index')}] "
+                    f"{str(it.get('finding', ''))[:60]} "
+                    f"数值证据 {it.get('traced_claims', 0)}/"
+                    f"{it.get('numeric_claims', 0)} 溯源成功"
+                    for it in _audit["failed"][:5]
+                ]
+                payload["acceptance_gaps"] = _gaps
+        except Exception as exc:  # fail-open：注入失败不影响 reflection 主流程
+            state.metadata["acceptance_gate_link_error"] = str(exc)
+    # GATE-BLOCK/01：收紧决策**延迟落地**。block 逻辑读的是 _llm_model **之前**的旧
+    # reflection，而 _llm_model 返回的新对象会整体覆盖 state.reflection——若现在改
+    # 旧对象，收紧会被冲掉。故只算出 new_dec，等 _llm_model 之后应用到 refl 上。
+    _pending_acceptance_tighten = None
+    # GATE-BLOCK/01：按实测误报率决定是否把验收门禁收紧到 BLOCK 级（抬升 Reflection
+    # 决策）。误报率用**本轮已触发的用例**算（audit 落在本 state.metadata）——
+    # frozen 正常场景 gate 恒 pass 不会误触发，天然不收紧；只有真误报才收紧。
+    # 默认关；仅在 acceptance_gate_enabled=True 且 block 开关开时生效。fail-open。
+    if (getattr(get_settings(), "acceptance_gate_enabled", False)
+            and getattr(get_settings(), "acceptance_gate_block_enabled", False)):
+        try:
+            from .acceptance_gate import gate_block_decision
+            _audit = (getattr(state, "metadata", {}) or {}).get("acceptance_gate")
+            if isinstance(_audit, dict) and _audit.get("failed"):
+                # 误报率来源（ACCEPT/03 校准闭环）：优先本轮显式注入的复核结果，
+                # 其次回退到离线对抗快照回放校准出的**先验误报率**——单条线上请求
+                # 给不出比率，真值由 switch_matrix suite=adversarial 离线测出后配置
+                # acceptance_gate_block_calibrated_fp_rate。两者都没有 → None → 不收紧
+                # （没测过误报率就绝不收紧，这是有意保守）。
+                _fp_rate = (getattr(state, "metadata", {}) or {}).get(
+                    "acceptance_gate_fp_rate")
+                if _fp_rate is None:
+                    _fp_rate = getattr(get_settings(),
+                                       "acceptance_gate_block_calibrated_fp_rate", None)
+                _threshold = getattr(get_settings(),
+                                     "acceptance_gate_block_fp_threshold", 0.1)
+                _base = getattr(state, "reflection", None)
+                # 注意 Python 3.11+ 的 str(StrEnum) 返回 'ReflectionDecision.PASS'
+                # 而非 'PASS'，必须取 .value（或直接比较枚举），否则下游
+                # gate_block_decision 的 reflect_decision=="PASS" 判定恒假、永不收紧。
+                _base_raw = getattr(_base, "decision", "REPLAN") if _base else "REPLAN"
+                _base_dec = getattr(_base_raw, "value", _base_raw)
+                new_dec, block_note = gate_block_decision(
+                    _audit, _base_dec, _fp_rate, fp_threshold=_threshold)
+                if new_dec and _base is not None and new_dec != _base_dec:
+                    _pending_acceptance_tighten = new_dec
+                if block_note:
+                    state.analysis.quality_notes = list(
+                        state.analysis.quality_notes or []) + [block_note]
+                state.metadata["acceptance_gate_block"] = {
+                    "tightened": bool(new_dec and new_dec != _base_dec),
+                    "fp_rate": _fp_rate, "threshold": _threshold,
+                }
+        except Exception as exc:  # fail-open：收紧故障绝不打断 reflection
+            state.metadata["acceptance_gate_block_error"] = str(exc)
     # 校验失败回喂重试一次；仍失败则用 ReflectionResult 的默认值（decision=REPLAN，
     # 是"保守"的一侧：宁可再审一轮也不放过没证据的结论）并留下降级说明。
     refl, refl_err = _llm_model(
@@ -1853,6 +2150,18 @@ def run_reflection(state: AgentState) -> AgentState:
     )
     if refl_err:
         state.metadata["reflection_parse_degraded"] = refl_err
+
+    # GATE-BLOCK/01 落地：把验收门禁收紧应用到 LLM 返回的 refl 上（此刻 state.reflection
+    # 还没被 refl 覆盖，改 refl 即最终生效）。只收紧不放松——repl 已是 FAIL 则保持 FAIL。
+    if _pending_acceptance_tighten:
+        from .state import ReflectionDecision
+        try:
+            _new = ReflectionDecision(_pending_acceptance_tighten)
+            # FAIL 不可被"收紧"降级；PASS→REPLAN 是唯一合法收紧方向
+            if refl.decision != ReflectionDecision.FAIL and _new != refl.decision:
+                refl.decision = _new
+        except ValueError:
+            pass
 
     # E4/04 质量门禁：确定性检查 LLM 看不到的"数据事实"（join 放大 / 主键不唯一 /
     # 日期稀疏 / 粒度误读），**只收紧决策**，并把披露文本写进 analysis.quality_notes。
@@ -2035,6 +2344,7 @@ def run_reporter(state: AgentState) -> AgentState:
             # Skills：报告是用户唯一直接看到的东西，技能里的格式/口径/披露要求
             # 必须传到这一层，否则"勾了技能"对最终交付物零影响。
             **_skills_payload(state),
+            **_expert_payload(state, "reporter"),
             **({"disclosed_capabilities": _rep_cap} if _rep_cap else {}),
         }, ensure_ascii=False, default=str), json_mode=False)
         # REP/02：模型输出**净化**——报告必须是 Markdown。
@@ -2056,10 +2366,37 @@ def run_reporter(state: AgentState) -> AgentState:
     try:
         from ....core.agents.data_analyst.charts import collect_charts, embed_charts
 
-        state.report = embed_charts(state.report or "", collect_charts(state),
-                                    state.session_id)
+        charts = collect_charts(state)
+        # VIZ/01：报告强制配图 —— Planner 没调 visualization 时，基于证据行自动补 1-2 张。
+        # 开关 auto_report_charts_enabled，默认开；fail-open（补图失败不影响既有图内嵌）。
+        _auto = get_settings().auto_report_charts_enabled
+        if _auto and not charts:
+            try:
+                from .report_viz import auto_charts
+
+                _max = get_settings().auto_report_charts_max
+                charts = auto_charts(state, max_charts=_max)
+            except Exception as _av_exc:
+                logger.warning("报告强制配图失败（fail-open）：%s", _av_exc)
+        state.report = embed_charts(state.report or "", charts, state.session_id)
     except Exception:
         pass  # 嵌图故障不得打断报告
+    # LINT/01：报告正文数字 lint —— 报告 Markdown 里的度量数字逐一在 tool_results
+    # 真实行里找影子。未命中打 warning 不阻断；结果挂 metadata["report_lint"]。
+    # 与 sources.trace_coverage 互补：后者管 findings.evidence，前者管正文"顺手写"的数字。
+    try:
+        from .verify_lint import run_lint
+
+        _lint = run_lint(state)
+        if _lint is not None:
+            state.metadata["report_lint"] = _lint
+            if _lint.get("low_confidence"):
+                state.metadata.setdefault("warnings", []).append(
+                    f"报告数字 lint 低置信度：命中率 {_lint.get('rate')}，"
+                    f"未命中 {_lint.get('unmatched', [])[:5]}"
+                )
+    except Exception:
+        pass  # lint 故障不打断报告交付
     # D41：把本轮的溯源覆盖 / 疑似幻觉计入 /metrics（与 eval **同一口径**）
     try:
         from ....core.agents.data_analyst.sources import trace_coverage
@@ -2075,6 +2412,30 @@ def run_reporter(state: AgentState) -> AgentState:
         state.report = _prepend_degradation_block(state, state.report or "")
     except Exception:
         pass
+    # REVIEW/01：同行评审（子 Agent 委托，第二意见）。开关 review_enabled，默认关。
+    # fail-open：评审失败绝不打断交付；结论写 metadata 并附到报告末尾。
+    try:
+        from .review import run_review, render_review_block
+
+        _review = run_review(state)
+        if _review:
+            state.metadata["review"] = _review
+            state.report = (state.report or "") + render_review_block(_review)
+    except Exception as _rev_exc:
+        logger.warning("同行评审接入失败（fail-open，不影响交付）: %s", _rev_exc)
+
+    # REV/02：盲评（blind review）。开关 blind_review_enabled（默认关），
+    # 且仅在 review_enabled=True 时生效。fail-open：盲评失败绝不打断交付。
+    try:
+        from .review import run_blind_review, render_blind_review_block
+
+        _blind = run_blind_review(state)
+        if _blind:
+            state.metadata["blind_review"] = _blind
+            state.report = (state.report or "") + render_blind_review_block(_blind)
+    except Exception as _blind_exc:
+        logger.warning("盲评接入失败（fail-open，不影响交付）: %s", _blind_exc)
+
     state.status = "FINISH"
     _persist_memory(state)
     return state

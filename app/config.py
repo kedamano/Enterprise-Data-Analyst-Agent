@@ -416,6 +416,15 @@ class Settings(BaseSettings):
     # G10 渐进式披露：命中项详情的注入预算（字符）。
     # 未命中项不占预算；超出时保留名称占位并**显式标注**（不静默截断）。
     disclosure_budget_chars: int = 6000
+    # CONTEXT-BUDGET/01：**总**上下文预算（字符），planner / context 阶段生效。
+    # 断在哪：渐进式披露（6000）、技能正文（8000）、MCP 描述（无上限）各自有预算，
+    # 但**没人对总量负责**——接入第三方 MCP server 后 planner 的 task_context
+    # 突破 6000 契约（实测 6276）。这里是唯一的总量协调点。
+    # 0 = 关闭（不压），保持与旧行为完全一致。
+    context_budget_chars: int = 5600
+    # EXPERT/01 专家名册：单专家指导正文注入上限（字符）。
+    # 名册是内置常量（app/core/agents/data_analyst/experts.py），无文件/DB 依赖。
+    expert_max_chars: int = 4000
 
     # --- MCP 客户端管理（连接外部 MCP server 的配置面）---
     # 与上面的 `mcp_enabled`（服务端：把我们的只读工具暴露出去）**方向相反**：
@@ -449,6 +458,16 @@ class Settings(BaseSettings):
     # --- Orchestration ---
     # Orchestration
     max_replans: int = 2
+    # PIPELINE-WALL/01：整条流水线的**墙钟总时长熔断**（秒）。
+    # 断在哪：``llm_hard_deadline_s`` 只管**单次** LLM 调用，而真实卡死场景是"慢模型
+    # 多轮 replan"——每轮都在单次超时内、但轮数 × 单轮时长叠加可到 26+ 分钟，没有任何
+    # 总闸。本字段给整条 pipeline 一个墙钟上限：同步/流式驱动在**每轮循环开始**检查
+    # 已耗时，超限即判 FAILED（error 带 PIPELINE_WALL 前缀供前端识别），把剩余预算
+    # 交给 run_reporter 出 best-effort 报告，而不是空转到 safety=10 才停。
+    # 设 0 = 关闭总闸（退回旧行为，便于排障）。
+    # 默认 900（15 分钟）：远大于单次 llm_hard_deadline_s(600)，不会误杀"一次慢调用
+    # + 少量正常轮次"的正常路径，只拦真正的叠加空转。
+    pipeline_wall_deadline_s: float = 900.0
     max_plan_steps: int = 8
     # INTERVIEW/01 ③：工具数超过此阈值才启用语义路由（工具少时全给，路由是负收益）
     tool_routing_threshold: int = 12
@@ -479,6 +498,138 @@ class Settings(BaseSettings):
     self_consistency_temperature: float = 0.7  # 采样 temperature（提升多样性）
     self_consensus_threshold: float = 0.6  # 单指标需 >= 60% 投票一致（ceil(N * 0.6)）
 
+    # ---- REVIEW/01：子 Agent 委托 —— 报告评审 Agent（critic / 第二意见） ----
+    # 开启后，报告定稿前由独立的评审子 Agent 复核结论的证据支撑、口径与幻觉；
+    # 评审意见以「同行评审」块并入报告（供采纳），不阻断交付。
+    # 默认关：不增加延迟与 token 成本，现网行为不变。
+    review_enabled: bool = False
+    review_prompt_chars: int = 6000   # 喂给评审 Agent 的报告/证据最大字符数
+    review_fail_open: bool = True     # 评审 Agent 自身故障不阻断主报告（默认开）
+
+    # ---- TOOL/01：协议层 tool_choice / 原生 tools=[...] ----
+    # 开启后，Planner 优先走 OpenAI 原生 function-calling（模型在协议层输出 tool_calls，
+    # 可同帧并行提出多个调用）；解析失败或模型不支持时自动回退既有 JSON 计划 + 波次调度。
+    # 默认关：保留自研波次调度路径，换更强模型时再打开以解锁协议层上限。
+    native_tool_calling_enabled: bool = False
+
+    # ---- ASYNC/01：长任务异步化（提交即返回 task_id，后台跑 + 轮询/SSE） ----
+    # 开启后暴露 POST /chat/analyze/async 与 GET /chat/analyze/task/{id}[ /stream]。
+    async_analysis_enabled: bool = True
+    async_analysis_max_tasks: int = 64        # 全局在途异步分析任务上限（超限 429）
+    async_analysis_task_ttl_s: float = 3600.0 # 终态任务保留时长（过期清理）
+
+    # ---- VIZ/01：报告强制配图（Reporter 定稿后，基于真实查询结果行自动补 1-2 张图） ----
+    # 开启后报告不再依赖 Planner 是否调度了 visualization 工具——"偶尔有图"变"必有图"。
+    # 生成失败一律 fail-open（不打断报告交付），与 run_reporter 里其它接入同一条纪律。
+    auto_report_charts_enabled: bool = True
+    auto_report_charts_max: int = 2           # 最多自动补几张（配 0 等价于关闭）
+
+    # ---- LINT/01：报告正文数字 lint（定稿前对报告 Markdown 出现的数字做机械校验） ----
+    # 与 sources.trace_coverage 互补：后者只管 findings/evidence 的溯源，管不到
+    # 模型在报告正文里"顺手写"的数字。未命中真实查询行的数字打 warning，不阻断交付。
+    report_lint_enabled: bool = True
+    # 数值容差（相对）：报告里的 12.34 与证据行的 12.345 视为同一数字
+    report_lint_tolerance: float = 0.005
+
+    # ---- GUARD/01：同工具失败熔断（Executor 波次循环里按工具名计连续失败） ----
+    # 同一工具连续失败 N 次直接停，比"依赖失败占位"更早介入，避免 planner 反复
+    # 生成同类型坏 SQL 时把整条流水线烧完。0 = 关闭（默认 3）。
+    fail_guard_max: int = 3
+
+    # ---- ACCEPT/01：验收证据门禁（Analyst 出口校验数值 evidence 是否溯源成功） ----
+    # 把 sources.unresolved_numeric_claims 从"仅记录"提升为"强制可见"：未过溯源契约的
+    # finding 全部落到 metadata["acceptance_gate"]，并写 quality_notes 披露。
+    # 默认关，避免误伤——开启后 reflection 会看到明确的验收缺口。
+    acceptance_gate_enabled: bool = False
+    # ---- ACCEPT/01 +：验收门禁 → Reflection 决策联动 ----
+    # 断在哪：acceptance_gate 只写 quality_notes（Reporter 的一行小字），Reflection 的
+    # decision 完全看不到验收缺口。开启后：run_reflection 把 audit.failed 的未溯源
+    # 数值结论追加到 reflection.missing_evidence，让验收缺口成为 REPLAN 判定的输入。
+    # 默认关；仅在 acceptance_gate_enabled=True 时生效（复用同一开关，不另立）。
+    acceptance_gate_reflection_link: bool = False
+    # ---- GATE-BLOCK/01：验收门禁阈值自适应（按实测误报率决定是否收紧到 BLOCK） ----
+    # 断在哪：acceptance_gate 目前是纯"披露"（写 quality_notes），永不参与决策——
+    # 因为没人知道它的误报率，不敢收紧。有了 ACCEPT-03 的离线复核（false_positive
+    # = gate 判 failed 但复核后其实都有出处）后，可按误报率动态决定严格度：
+    # 误报率低 → 收紧到 BLOCK（未溯源的数值结论抬升 Reflection 决策）；
+    # 误报率高 → 保持披露并报出可疑清单。这是从"固定开关"到"按实测校准"的升级。
+    # 默认关；仅在 acceptance_gate_enabled=True 时生效。
+    acceptance_gate_block_enabled: bool = False
+    # 收紧到 BLOCK 的误报率上限（0~1）。实测误报率 ≤ 该值才收紧，否则保持披露。
+    acceptance_gate_block_fp_threshold: float = 0.1
+    # 离线校准的**先验误报率**（0~1 或 None）。这是 GATE-BLOCK/01 自适应的误报率来源：
+    # 单条线上请求给不出比率，真值必须由 ACCEPT-03 对抗快照回放离线测出（switch_matrix
+    # suite=adversarial 的 acceptance_gate_false_positive_rate），运营者据此配置本字段。
+    # 优先级：本轮 metadata["acceptance_gate_fp_rate"]（显式注入）> 本先验 > None（不收紧）。
+    # 默认 None = 未校准 → 永不收紧（保守；没测过误报率就不敢收紧）。
+    acceptance_gate_block_calibrated_fp_rate: Optional[float] = None
+    # ---- ACCEPT/01 strict：逐字引用门（借鉴 dsh-a-hallucination 的 strict 等级） ----
+    # 断在哪：上面 acceptance_gate 只校验 evidence.sql_id 能 resolve 到一次 SUCCESS 的
+    # sql_query——**不校验 value 是否真的出现在那条 tool_result 的输出里**。于是"编造
+    # 一个数字 + 挂一个真实的 sql_id"就能通过验收（ACCEPT-03 的 FN 快照正是这一形态）。
+    # 开启后提升为 strict：数值不仅要有有效 sql_id，还必须逐字出现在该步骤 output 的
+    # rows 中（数值相等或字符串包含），否则视为"查无出处的引用"判 failed。
+    # 默认关，避免误伤（老数据 sql_id 可能指向口径不完全一致的聚合行）；开启后 FN 会
+    # 被 gate 抓住而不是漏给复核。
+    acceptance_gate_strict_value_grounded: bool = False
+    # ---- ACCEPT/01 any-tool：统一出处口径（借鉴 dsh-a-hallucination 的 ledger 原则） ----
+    # 断在哪：gate 判出处只认 sql_query/freeform，而 eval 复核 _ground_index 认任意
+    # SUCCESS 工具输出——这个口径差产生了 fp_rate=0.5 的"真误报"（数值真在
+    # dataset_profile 输出里、gate 却判 failed）。开启后 gate 切换到**同口径**：
+    # 任意 SUCCESS 工具步骤都可作源头，只有 sql_id 悬空/指向 FAILED 步骤才判 failed。
+    # 这是把"误报来自两侧定义不一致"修成"两侧一致后自然归零"——不靠调阈值，而是
+    # 修根因。开启后应先离线跑对抗快照确认 fp_rate 降到 0，再收紧到 BLOCK。
+    # 默认关（保守；开启前应跑一遍 calibration 确认收益）。
+    acceptance_gate_any_tool_source: bool = False
+
+    # ---- MEM/02：工具级 pitfall 记忆（工具失败时按 (tool, error_class) 沉淀到 long_term） ----
+    # 断在哪：nodes._persist_lessons 只看整轮成败，管不到"同一工具反复独立失败"的细粒度。
+    # 默认关——长期记忆是共享资产，未开启时绝不写入；Planner 召回通道始终可读。
+    pitfall_memory_enabled: bool = False
+
+    # ---- REV/02：盲评（blind review）—— 评审 Agent 只看证据不看报告，独立给第二意见 ----
+    # 断在哪：run_review 是"对着报告挑刺"，评审员会被报告口径带跑；盲评先只喂 evidence
+    # 让它独立写结论，再与主报告对比，暴露报告"漏说了什么"（missed_signal）。
+    # 默认关，且仅在 review_enabled=True 时生效。
+    blind_review_enabled: bool = False
+
+    # ---- TOOL/01：工具渐进披露（Tool Drawer）—— 核心工具常驻、条件工具按关键词上桌 ----
+    # 断在哪：现有 routing（INTERVIEW/01 ③）是 TF-IDF 相似度路由，工具数未超阈值时
+    # "回退全量"，本仓库当前 8 个工具实际不触发；Tool Drawer 用规则触发补另一维：
+    # 只有确实要画图/做假设检验时才把对应工具摆上桌，降低 token 与小模型选错率。
+    # 默认关（保持与现状一致）；开启后仅作用于内置工具，MCP 外部工具不受影响。
+    tool_drawer_enabled: bool = False
+
+    # ---- CTX/01：手写 handoff note（结构化交接摘要） ----
+    # 断在哪：_compress_context 是"截断式"压缩（保留最近 2 个 tool_result + 压缩 report），
+    # 缩小了上下文但没为"下一步"留显式交接；REPLAN 时 Planner 只能零散推断，易原样重跑。
+    # handoff 在压缩后 token 仍偏高时，额外注入一份五段结构化 note（目标/已做/发现/下一步/风险）
+    # 给 Planner，作为"继续做"的显式锚点。非破坏性：不清空任何 state 字段。
+    # 默认关，且仅在 context_compression_enabled=True 时生效。
+    handoff_compression_enabled: bool = False
+    # 触发 handoff 的 token 阈值系数（相对 context_max_tokens）。压缩后仍超过
+    # max_tokens * 该系数 时才注入 note，避免小任务被无谓打断。
+    handoff_trigger_ratio: float = 0.6
+
+    # ---- ROUTE/01：视觉 fallback 路由（含图输入自动切 vision tier） ----
+    # 断在哪：stage_router 原本只有 light/heavy 两档，vision() 强制走 heavy——
+    # 无法单独为视觉请求配置便宜的多模态模型（如 qwen-vl），也无法让 vision 请求
+    # 绕过纯文本 heavy 池。开启后 llm_routes 可声明 tier=vision 的条目，
+    # vision() 自动归 vision 池；未配置 vision 池仍回退 heavy/legacy（向后兼容）。
+    vision_routing_enabled: bool = False
+
+    # ---- ROUTE/02：难度路由（按 query 复杂度调 tier + 失败自动降档）----
+    # 现状：stage_router 只按 stage 静态选 tier（analyst/reporter 恒 heavy）。
+    # 但很多 query 其实很轻（单指标、单表、无对比），用 heavy 纯属浪费成本。
+    # difficulty_routing_enabled=True 时，对 analyst/reporter 这两个默认 heavy 的
+    # stage 做启发式判档：query 形态简单 → 降到 light 省钱；仍重 → 保持 heavy。
+    # 纯函数实现：每请求按传入文本独立判，不存跨请求状态（StageLLM 是进程单例，
+    # 存状态会跨请求污染）。默认关，不影响现有路由语义。
+    difficulty_routing_enabled: bool = False
+    # 失败自动降档：heavy tier 调用抛错时，若配置了 light 池则降一档重试一次，
+    # 仍失败再走原有 legacy 回退。提升慢/贵模型不可用时的可用性。
+    difficulty_escalate_on_failure: bool = True
+
     # AgentState 检查点目录（可回放/可续跑）
     checkpoint_dir: str = "data/checkpoints"
     # 长期记忆（跨会话）JSONL 落盘路径（PG 可用时走 PG；此处是可测试/可迁移的兜底位置）
@@ -493,6 +644,8 @@ class Settings(BaseSettings):
     budget_overrun_policy: str = "degrade"
     # 降级模型名（budget_overrun_policy=degrade 时生效；空 = 不降级，走 deny 语义）
     budget_degraded_model: str = ""
+    # 预算 DB 路径（空 = 默认 data/budget/budget.db）；多实例或测试隔离时设置
+    budget_db_path: str = ""
 
     # --- 多轮上下文窗口治理 ---
     # **默认开**：长对话场景下自动压缩旧 tool_result / 旧 report 为摘要，防 token 溢出。

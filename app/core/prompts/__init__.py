@@ -11,14 +11,14 @@ import pathlib
 from typing import Literal
 
 PromptName = Literal[
-    "system", "context", "planner", "executor", "analyst", "reflection", "reporter",
+    "system", "context", "planner", "executor", "analyst", "reflection", "reporter", "reviewer",
     "persona",
 ]
 
 _PROMPT_DIR = pathlib.Path(__file__).parent / "data_analyst"
 
 _VALID = {
-    "system", "context", "planner", "executor", "analyst", "reflection", "reporter",
+    "system", "context", "planner", "executor", "analyst", "reflection", "reporter", "reviewer",
     # 人设层：身份 / 判断准则 / 工作流程 / 交付标准。与 system.md 的分工见 persona.md §9。
     # 常驻注入（很短，~3.5k 字符），方法细节仍按需从 SKILL.md 的 references/ 加载。
     "persona",

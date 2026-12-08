@@ -117,13 +117,19 @@ def collect_charts(state: Any) -> list[dict[str, Any]]:
         if name in found:                  # 同名图只嵌一次
             continue
         title = str((getattr(r, "input", None) or {}).get("title") or "").strip()
-        found[name] = {
+        # VIZ/03：工具若产出了结构化 chart_spec（类型+数据），一并透传，
+        # 供 /analyze/report/viz 出交互图；旧产物没有该键 → None（前端回退静态 PNG）。
+        spec = out.get("chart_spec")
+        entry = {
             "name": name,
             "title": title or resolved.stem,
             "chart_type": str(out.get("chart_type") or ""),
             "step_id": getattr(r, "step_id", ""),
             "path": str(resolved),
         }
+        if isinstance(spec, dict):
+            entry["chart_spec"] = spec
+        found[name] = entry
     return list(found.values())
 
 

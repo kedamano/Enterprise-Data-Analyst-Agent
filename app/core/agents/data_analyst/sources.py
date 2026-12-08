@@ -23,6 +23,24 @@ def resolve_sql_source(sql_id: str, results: list[ToolResult]) -> Optional[ToolR
     return None
 
 
+def resolve_step_source(sql_id: str, results: list[ToolResult]) -> Optional[ToolResult]:
+    """any-tool 出处解析：sql_id 能落到**任意 SUCCESS 工具步骤**即算有源。
+
+    这是 ACCEPT-03 实测误报的结构来源：``resolve_sql_source`` 只认
+    ``{sql_query, freeform}``，而 eval 复核的出处索引来自**任意 SUCCESS 工具输出**。
+    于是"数值真在 dataset_profile 输出里"会被 gate 判 failed、被复核判有源——
+    纯粹是两侧口径不一致，不是真幻觉。借鉴 dsh-a-hallucination 的 ledger 口径
+    （出处 = 任意真实工具输出，不分工具），用本函数让 gate 与复核**同口径**，
+    误报率才可能降到可收紧到 BLOCK 的水平。绝不借失败步骤（同上）。
+    """
+    if not sql_id:
+        return None
+    for r in results:
+        if r.step_id == sql_id and r.status == "SUCCESS":
+            return r
+    return None
+
+
 def _is_numeric(value: Any) -> bool:
     if value is None or isinstance(value, bool):
         return False

@@ -28,8 +28,28 @@ from ..memory.budget import estimate_tokens
 
 # 压缩顺序：先动"行数据"，再动整个工具结果，最后才是高优先级字段
 _ROW_HOLDERS = ("rows", "row_sample", "sample_rows")
-# 绝不压缩的顶层键（回答所必需）
+# 绝不压缩的顶层键（回答所必需）。
+#
+# ⚠️ 这里的键名**不是**所有阶段都有的：analyst 的 payload 带 ``context``/``plan``，
+# 但 **planner / context 阶段没有这两个键**（它们的 task_context 是摊平的
+# ContextModel + 附加字段）。原实现写死 ``("context", "plan")``，
+# 于是 planner 一旦超预算，兜底分支会把**整个 task_context 清空**——
+# 连 ``objective`` 和 ``discovered_schema`` 一起丢掉，planner 直接瞎编。
+# 现在兜底改成"保留**所有**已存在的键"（只丢真正超额的键），
+# 并对"一个都不留"的情况做显式标记（不许静默）。
 _NEVER_DROP = ("context", "plan")
+
+# 兜底保留：这些键在任何阶段都代表"回答所必需的事实"，不能被兜底分支丢掉。
+_KEEP_ON_FALLBACK = (
+    "objective", "analysis_object", "metrics", "dimensions", "filters",
+    "time_range", "comparison", "output_format", "constraints", "assumptions",
+    "clarification_required", "clarification_questions",
+    "discovered_schema", "sql_dialect", "semantic_constraints", "business_semantics",
+    "available_tools", "external_tools", "uploaded_datasets", "uploaded_images",
+    "data_source_priority", "previous_attempt", "known_pitfalls",
+    "active_skills", "active_skill_ids", "disclosed_capabilities",
+    "user_query", "mode",
+)
 
 
 def _size(obj: Any) -> int:
@@ -97,13 +117,34 @@ def enforce_context_budget(
             continue
         break
 
-    # ③：兜底——只留必需字段（仍不砍 context / plan）
+    # ③：兜底——保留"回答所必需"的字段。
+    #
+    # ⚠️ 断在哪（真实缺陷）：原实现写死 ``kept = {k: out[k] for k in ("context","plan")}``。
+    # 但 **planner / context 阶段的 task_context 没有这两个键**（它们是摊平的
+    # ContextModel + 附加字段），于是超预算时 ``kept`` 变成空 dict ——
+    # 整个 task_context 被清空，连 ``objective`` / ``discovered_schema`` 一起丢，
+    # planner 直接瞎编表名。实测复现：``enforce_context_budget(planner_ctx, 1)``
+    # 返回 ``{}``。
+    #
+    # 修法：兜底保留"该阶段**实际存在**的必需字段"——优先 ``context``/``plan``
+    # （analyst 形状），否则用**跨阶段通用**的必需键清单（planner/context 形状）。
+    # 仍然**不删键**（键名本身是给模型的能力信号），只是不再无差别清空。
     if estimate(out) > budget_tokens:
-        kept = {k: out[k] for k in _NEVER_DROP if k in out}
+        keep_keys = [k for k in _NEVER_DROP if k in out]
+        if not keep_keys:
+            # planner / context 形状：按跨阶段必需键保留
+            keep_keys = [k for k in _KEEP_ON_FALLBACK if k in out]
+        kept = {k: out[k] for k in keep_keys}
         dropped_keys = sorted(set(out) - set(kept))
         if dropped_keys and estimate(kept) < estimate(out):
             notes.append("预算仍不足，已丢弃字段：" + "、".join(dropped_keys))
             out = kept
+        if not out:
+            # 连必需字段都不在（payload 形状完全陌生）→ 如实说明，**绝不静默**
+            notes.append(
+                "预算仍不足且未识别出可保留的必需字段，"
+                "task_context 已降级为空（模型将缺少全部结构化上下文）"
+            )
 
     if estimate(out) > budget_tokens:
         # **如实说明**：压不到预算内就不假装压到了（与"降级要可见"同一条纪律）

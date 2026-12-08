@@ -131,16 +131,28 @@ def render_for_prompt(discovery, budget_chars: int = DEFAULT_BUDGET_CHARS,
     lines: list[str] = [f"# {title}"]
     used = 0
     dropped: list[str] = []
+    # 按名称去重：同名不同 id 的条目详情几乎一致，重复展开只浪费 prompt 预算
+    rendered_names: set[str] = set()
 
     for hit in hits:
+        nm = hit.entry.name
+        if nm and nm in rendered_names:
+            continue
         detail = _detail_of(hit)
         if not detail:
             continue
         if used + len(detail) + 2 <= budget_chars:
             lines.append(detail)
             used += len(detail) + 2
+            if nm:
+                rendered_names.add(nm)
         else:
-            dropped.append(hit.entry.name or hit.entry.id)
+            # 预算不够时同名条目也只报一次（详情一致，重复列出无意义）
+            if nm and nm in rendered_names:
+                continue
+            dropped.append(nm or hit.entry.id)
+            if nm:
+                rendered_names.add(nm)
 
     if discovery.truncated_by_top_n:
         lines.append(f"> 另有未进入 Top-N 的命中项（按预算/数量截断）。")
@@ -158,8 +170,16 @@ def render_discovery_summary(discovery) -> str:
     hits = discovery.hits or []
     if not hits:
         return ""
-    names = "、".join(f"{h.entry.name}" for h in hits[:TOP_N])
-    return f"本轮命中能力：{names}。"
+    # 按名称去重：库里常有同名不同 id 的技能，摘要里重复列出只是浪费 token
+    names: list[str] = []
+    seen_names: set[str] = set()
+    for h in hits[:TOP_N]:
+        nm = h.entry.name or h.entry.id
+        if nm in seen_names:
+            continue
+        seen_names.add(nm)
+        names.append(nm)
+    return f"本轮命中能力：{'、'.join(names)}。"
 
 
 def render_skills_for_prompt(state: Any, *, budget_chars: int = DEFAULT_BUDGET_CHARS) -> dict:
@@ -196,9 +216,20 @@ def render_skills_for_prompt(state: Any, *, budget_chars: int = DEFAULT_BUDGET_C
 
     discovered = match_catalog(query, top_n=TOP_N, kinds=[KIND_SKILL])
 
-    # 合并去重（勾选项优先）
+    # 合并去重（勾选项优先）；同时按名称去重，避免同名技能重复注入
     seen = {h.entry.id for h in forced}
-    hits = forced + [h for h in discovered.hits if h.entry.id not in seen]
+    seen_names = {h.entry.name for h in forced if h.entry.name}
+    deduped_discovered: list[CatalogHit] = []
+    for h in discovered.hits:
+        if h.entry.id in seen:
+            continue
+        if h.entry.name and h.entry.name in seen_names:
+            continue
+        seen.add(h.entry.id)
+        if h.entry.name:
+            seen_names.add(h.entry.name)
+        deduped_discovered.append(h)
+    hits = forced + deduped_discovered
 
     class _D:
         pass
