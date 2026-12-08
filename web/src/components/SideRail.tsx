@@ -8,7 +8,6 @@ import {
   BookOpen,
   Settings,
   FileText,
-  History,
   Database,
   FolderOpen,
   LogIn,
@@ -152,7 +151,6 @@ export function SideRail({
   onToggleList,
   showList,
   onOpenDocs,
-  onOpenHistory,
 }: {
   view: RailView;
   onNavigate: (v: RailView) => void;
@@ -160,7 +158,6 @@ export function SideRail({
   onToggleList: () => void;
   showList: boolean;
   onOpenDocs: () => void;
-  onOpenHistory: () => void;
 }) {
   return (
     <Sidebar open={false} setOpen={() => undefined} animate={false}>
@@ -199,16 +196,6 @@ export function SideRail({
             active={showList}
           >
             <MessagesSquare className="h-5 w-5" />
-          </RailLink>
-          <RailLink
-            onClick={(e) => {
-              e.preventDefault();
-              onOpenHistory();
-            }}
-            title="历史记录"
-            accent="sky"
-          >
-            <History className="h-5 w-5" />
           </RailLink>
           <RailLink
             onClick={(e) => {

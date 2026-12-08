@@ -2,7 +2,9 @@ import { defineConfig, devices } from "@playwright/test";
 
 export default defineConfig({
   testDir: "./e2e",
-  timeout: 30_000,
+  // 必须盖过 spec 里 expect({ timeout }) 的最大值（badges=90s / export=60s）。
+  // 此前 30s 时那些 expect 永远等不到——用例先被测试级上限掐断（潜伏的必现 flake）。
+  timeout: 120_000,
   expect: { timeout: 5_000 },
   fullyParallel: false,       // demo 服务器单实例，串行跑
   retries: 0,

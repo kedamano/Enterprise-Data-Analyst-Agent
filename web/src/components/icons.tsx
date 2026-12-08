@@ -95,6 +95,7 @@ export {
   IconHelpCircle as HelpCircle,
   IconBan as Ban,
   IconCircle as Circle,
+  IconArrowUp as ArrowUp,
   IconMinus as Minus,
   IconSquare as Square,
   IconLoader2 as Loader2,

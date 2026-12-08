@@ -36,20 +36,22 @@ import {
 import type { FsPreviewResponse } from "@/lib/api";
 import type { FsListResponse, FsNode } from "@/lib/api";
 import { fmtBytes } from "@/lib/format";
+import { cn } from "@/lib/utils";
 import { PreviewPanel } from "@/components/PreviewPanel";
 
 /** 按扩展名给文件配色，扫一眼就能区分数据类型。 */
-function FileIcon({ name }: { name: string }) {
+function FileIcon({ name, className }: { name: string; className?: string }) {
   const ext = name.split(".").pop()?.toLowerCase() ?? "";
+  const cls = cn("h-5 w-5", className);
   if (["csv", "tsv", "xlsx", "xls"].includes(ext))
-    return <FileSpreadsheet className="h-5 w-5 text-verified" />;
+    return <FileSpreadsheet className={cn(cls, "text-verified")} />;
   if (["png", "jpg", "jpeg", "gif", "webp", "svg", "bmp"].includes(ext))
-    return <ImageIcon className="h-5 w-5 text-brand" />;
+    return <ImageIcon className={cn(cls, "text-brand")} />;
   if (["json", "py", "js", "ts", "tsx", "sql", "md", "html", "css", "yml", "yaml"].includes(ext))
-    return <FileCode className="h-5 w-5 text-brand" />;
+    return <FileCode className={cn(cls, "text-brand")} />;
   if (["txt", "pdf", "doc", "docx", "ppt", "pptx"].includes(ext))
-    return <FileText className="h-5 w-5 text-danger" />;
-  return <File className="h-5 w-5 text-ink-3" />;
+    return <FileText className={cn(cls, "text-danger")} />;
+  return <File className={cn(cls, "text-ink-3")} />;
 }
 
 /** 列表里的「类型」列：比单看文件名更容易扫读。 */
@@ -254,33 +256,68 @@ export function FilesView() {
       });
   };
 
-  const folders = useMemo(() => tree.filter((n) => n.is_dir), [tree]);
-
   const childrenOf = useCallback(
-    (id: string) => folders.filter((f) => f.parent_id === id),
-    [folders],
+    (id: string) =>
+      tree
+        .filter((n) => n.parent_id === id)
+        .sort((a, b) => Number(b.is_dir) - Number(a.is_dir) || a.name.localeCompare(b.name)),
+    [tree],
   );
+
+  // 搜索命中时把命中节点到根的整条链展开，让用户在树里一眼定位。
+  const matched = useMemo(() => new Set((results ?? []).map((r) => r.id)), [results]);
+  useEffect(() => {
+    if (!results || results.length === 0) return;
+    const byId = new Map(tree.map((n) => [n.id, n]));
+    setExpanded((prev) => {
+      const next = new Set(prev);
+      for (const r of results) {
+        let cur = byId.get(r.id);
+        let guard = 0;
+        while (cur && guard < 64) {
+          guard += 1;
+          if (cur.parent_id) {
+            next.add(cur.parent_id);
+            cur = byId.get(cur.parent_id);
+          } else {
+            break;
+          }
+        }
+      }
+      return next;
+    });
+  }, [results, tree]);
 
   // 左树递归节点
   const renderNode = (node: FsNode, depth: number) => {
     const kids = childrenOf(node.id);
     const open = expanded.has(node.id);
     const selected = parentId === node.id;
+    const isHit = matched.has(node.id);
     return (
       <div key={node.id}>
         <button
-          onClick={() => setParentId(node.id)}
-          className={`group flex w-full items-center gap-1.5 rounded-control py-1.5 pr-2 text-left text-small transition ${
-            selected
+          onClick={() => (node.is_dir ? setParentId(node.id) : openPreview(node))}
+          title={node.is_dir ? `进入 ${node.name}` : `预览 ${node.name}`}
+          className={cn(
+            "group flex w-full items-center gap-1.5 rounded-control py-[7px] pr-2 text-left text-small transition focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-brand",
+            isHit
+              ? "bg-brand-soft/60 font-medium text-brand"
+              : selected
               ? "bg-brand-soft font-medium text-brand"
-              : "text-ink-2 hover:bg-canvas"
-          }`}
-          style={{ paddingLeft: 6 + depth * 13 }}
+              : "text-ink-2 hover:bg-canvas hover:text-ink",
+          )}
+          style={{ paddingLeft: 6 + depth * 14 }}
         >
           <span
             role="presentation"
             onClick={(e) => {
               e.stopPropagation();
+              // 文件没有子节点，点图标等价于点整行 → 预览
+              if (!node.is_dir) {
+                openPreview(node);
+                return;
+              }
               if (kids.length === 0) return;
               setExpanded((prev) => {
                 const next = new Set(prev);
@@ -289,22 +326,28 @@ export function FilesView() {
                 return next;
               });
             }}
-            className="grid h-5 w-5 shrink-0 place-items-center text-ink-3"
+            className="grid h-5 w-5 shrink-0 place-items-center text-ink-3 transition hover:text-ink-2"
           >
-            {kids.length === 0 ? null : open ? (
+            {node.is_dir ? (kids.length === 0 ? (
+              <span className="h-4 w-4" />
+            ) : open ? (
               <ChevronDown className="h-4 w-4" />
             ) : (
               <ChevronRight className="h-4 w-4" />
-            )}
+            )) : null}
           </span>
-          {open ? (
-            <FolderOpen className="h-4 w-4 shrink-0 text-attention" />
+          {node.is_dir ? (
+            open ? (
+              <FolderOpen className="h-4 w-4 shrink-0 text-brand" />
+            ) : (
+              <Folder className="h-4 w-4 shrink-0 text-ink-2" />
+            )
           ) : (
-            <Folder className="h-4 w-4 shrink-0 text-attention" />
+            <FileIcon name={node.name} className="h-4 w-4" />
           )}
           <span className="truncate">{node.name}</span>
         </button>
-        {open && kids.map((k) => renderNode(k, depth + 1))}
+        {open && node.is_dir && kids.map((k) => renderNode(k, depth + 1))}
       </div>
     );
   };
@@ -320,20 +363,56 @@ export function FilesView() {
           <HardDrive className="h-5 w-5 text-brand" />
           <span className="text-body font-semibold text-ink">文件库</span>
         </div>
+        {/* 树内搜索：就近定位，命中项在下方树里直接高亮 */}
+        <div className="border-b border-rule px-2.5 py-2.5">
+          <div className="relative">
+            <Search className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-3" />
+            <input
+              value={q}
+              onChange={(e) => setQ(e.target.value)}
+              placeholder="搜索文件或文件夹"
+              aria-label="在文件树中搜索"
+              className="w-full rounded-control border border-rule bg-canvas py-1.5 pl-8 pr-7 text-small outline-none transition placeholder:text-ink-3 focus:border-brand focus:bg-white focus:ring-2 focus:ring-brand"
+            />
+            {q && (
+              <button
+                onClick={() => setQ("")}
+                className="absolute right-2 top-1/2 -translate-y-1/2 text-ink-3 hover:text-ink-2"
+                aria-label="清空搜索"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            )}
+          </div>
+          {results && (
+            <p className="mt-1.5 px-1 text-micro text-ink-3">
+              {searching ? (
+                <span className="inline-flex items-center gap-1.5">
+                  <Loader2 className="h-3 w-3 animate-spin" /> 搜索中…
+                </span>
+              ) : results.length === 0 ? (
+                "没有匹配项"
+              ) : (
+                <>树内已定位 <span className="font-medium text-ink-2">{matched.size}</span> 个命中项</>
+              )}
+            </p>
+          )}
+        </div>
         <div className="min-h-0 flex-1 overflow-y-auto px-2 py-2.5">
           <button
             onClick={() => setParentId("")}
-            className={`flex w-full items-center gap-2 rounded-control px-2 py-2 text-left text-small transition ${
+            className={cn(
+              "flex w-full items-center gap-2 rounded-control px-2 py-2 text-left text-small transition",
               parentId === "" && !results
                 ? "bg-brand-soft font-medium text-brand"
-                : "text-ink-2 hover:bg-canvas"
-            }`}
+                : "text-ink-2 hover:bg-canvas hover:text-ink",
+            )}
           >
-            <FolderOpen className="h-4 w-4 text-attention" />
+            <FolderOpen className="h-4 w-4 text-brand" />
             全部文件
           </button>
           <div className="mt-0.5">
-            {folders.filter((f) => f.parent_id === "").map((f) => renderNode(f, 1))}
+            {childrenOf("").map((f) => renderNode(f, 0))}
           </div>
         </div>
         <div className="border-t border-rule px-4 py-3 text-small text-ink-3">
@@ -389,13 +468,14 @@ export function FilesView() {
             <FolderPlus className="h-4 w-4" /> 新建文件夹
           </button>
 
+          {!results && (
           <div className="relative ml-auto">
             <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-3" />
             <input
               value={q}
               onChange={(e) => setQ(e.target.value)}
               placeholder="搜索全部文件"
-              aria-label="搜索全部文件"
+              aria-label="在当前目录搜索"
               className="w-64 rounded-control border border-rule bg-white py-2 pl-9 pr-8 text-small outline-none transition placeholder:text-ink-3 focus:border-brand focus:ring-2 focus:ring-brand"
             />
             {q && (
@@ -408,6 +488,7 @@ export function FilesView() {
               </button>
             )}
           </div>
+          )}
         </div>
 
         {/* 面包屑（搜索时显示结果范围） */}
@@ -464,7 +545,7 @@ export function FilesView() {
                 <thead>
                   <tr className="border-b border-rule bg-canvas text-small font-medium text-ink-3">
                     <th className="px-5 py-3 font-medium">名称</th>
-                    <th className="w-32 px-3 py-3 font-medium">类型</th>
+                    <th className="w-40 px-3 py-3 font-medium">类型</th>
                     <th className="w-24 px-3 py-3 font-medium">大小</th>
                     <th className="w-40 px-3 py-3 font-medium">修改时间</th>
                     <th className="w-44 px-5 py-3 text-right font-medium">操作</th>
@@ -546,7 +627,7 @@ export function FilesView() {
                           <td className="px-5 py-3">
                             <div className="flex items-center gap-2.5">
                               {node.is_dir ? (
-                                <Folder className="h-5 w-5 shrink-0 text-attention" />
+                                <Folder className="h-5 w-5 shrink-0 text-ink-2" />
                               ) : (
                                 <FileIcon name={node.name} />
                               )}
@@ -685,11 +766,6 @@ export function FilesView() {
               </div>
             </div>
 
-            {results && results.length > 0 && (
-              <p className="mt-3 text-small text-ink-3">
-                提示：点文件夹名可进入所在目录（上方面包屑会同步）。
-              </p>
-            )}
           </div>
         </div>
       </section>)}

@@ -22,7 +22,6 @@ import type { AgentEvent, HealthInfo } from "@/lib/api";
 import { AuthError } from "@/lib/api";
 import { AuthCentre } from "@/components/AuthCentre";
 import { useOidcCallbackListener } from "@/lib/oidc";
-import { HistoryModal } from "@/components/RailPanels";
 import { KnowledgeView } from "@/components/KnowledgeView";
 import { FilesView } from "@/components/FilesView";
 import { DataSourcesView } from "@/components/DataSourcesView";
@@ -228,7 +227,6 @@ export default function App() {
   // 落地页和原来的 AuthGate 弹窗走同一套 pendingRef 重试链路，
   // 差异只在形态：弹窗 → 整页（双滑块）—— 见 AuthCentre。
   const [needAuth, setNeedAuth] = useState(false);
-  const [historyOpen, setHistoryOpen] = useState(false);
   // 页头的运行状态徽章要反映**真实**后端状态，不能写死一句「已就绪」——
   // 模型降级/离线时那句话就是在骗人。探活失败就退回中性表述，不谎报。
   const [health, setHealth] = useState<HealthInfo | null>(null);
@@ -472,6 +470,7 @@ export default function App() {
     [conversations, ensureActive, patchConversation, patchMessage],
   );
 
+  // 用户主动中断本次分析：abort 触发后端断流，消息标为「已停止」。
   const stop = useCallback(() => {
     abortRef.current?.abort();
   }, []);
@@ -499,7 +498,6 @@ export default function App() {
             onToggleList={() => setShowList((s) => !s)}
             showList={showList}
             onOpenDocs={() => setDocsOpen(true)}
-            onOpenHistory={() => setHistoryOpen(true)}
           />
 
           <ConversationList
@@ -614,13 +612,6 @@ export default function App() {
       </SidebarProvider>
 
       <DocsModal open={docsOpen} onClose={() => setDocsOpen(false)} />
-      <HistoryModal
-        open={historyOpen}
-        onClose={() => setHistoryOpen(false)}
-        conversations={conversations}
-        onSelect={setActiveId}
-        onDelete={deleteConversation}
-      />
       {needAuth && (
         <AuthCentre
           onAuthed={handleAuthed}

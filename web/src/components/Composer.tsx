@@ -7,7 +7,20 @@ import {
   type DragEvent,
   type KeyboardEvent,
 } from "react";
-import { Paperclip, Send, Square, X, Image as ImageIcon, FileText, FileCode2, Sparkles, Check } from "@/components/icons";
+import {
+  ArrowUp,
+  Check,
+  FileCode2,
+  FileText,
+  Image as ImageIcon,
+  Loader2,
+  Lock,
+  Paperclip,
+  Plus,
+  Square,
+  Sparkles,
+  X,
+} from "@/components/icons";
 import { AnimatePresence, motion } from "motion/react";
 import { cn } from "@/lib/utils";
 import { fetchSkills, type Skill } from "@/lib/api";
@@ -16,10 +29,8 @@ import type { Attachment } from "@/lib/types";
 /**
  * 占位提示固定为一句。
  *
- * 原先这里是 3.5 秒轮播的多条示例问题——那属于「非用户触发的持续动效」：
- * 输入框里每隔几秒自行变化，容易被误读成「框里已经有内容」；
- * 示例问题本该出现在落地页（那里用户有充足的空间挑选），
- * 输入框只该安静地说明「这里能做什么」。
+ * 输入框只该安静地说明「这里能做什么」；示例问题轮播会每隔几秒自行变化，
+ * 容易被误读成「框里已经有内容」。
  */
 const PLACEHOLDER = "描述你的业务问题，或上传 CSV / Excel 文件让智能体分析";
 
@@ -47,6 +58,42 @@ function extIcon(name: string) {
   return <FileText className="h-4 w-4" />;
 }
 
+/** 圆形操作键：主操作（发送）与次操作（＋）共用同一几何。 */
+function RoundButton({
+  onClick,
+  disabled,
+  variant,
+  label,
+  title,
+  children,
+}: {
+  onClick?: () => void;
+  disabled?: boolean;
+  variant: "primary" | "muted";
+  label: string;
+  title: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      disabled={disabled}
+      aria-label={label}
+      title={title}
+      className={cn(
+        "grid h-9 w-9 shrink-0 place-items-center rounded-full transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand focus-visible:ring-offset-2 focus-visible:ring-offset-white",
+        variant === "primary" &&
+          "bg-brand text-white hover:bg-brand-hover disabled:cursor-not-allowed disabled:bg-canvas disabled:text-ink-3",
+        variant === "muted" &&
+          "text-ink-3 hover:bg-canvas hover:text-ink-2",
+      )}
+    >
+      {children}
+    </button>
+  );
+}
+
 export function Composer({
   onSubmit,
   onStop,
@@ -67,14 +114,11 @@ export function Composer({
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const taRef = useRef<HTMLTextAreaElement>(null);
-  const previewUrlsRef = useRef<string[]>([]);
   // 记录 blob URL，组件卸载时统一 revoke
   useEffect(() => {
-    previewUrlsRef.current = attachments
-      .map((a) => a.previewUrl)
-      .filter((u): u is string => Boolean(u));
+    const urls = attachments.map((a) => a.previewUrl).filter((u): u is string => Boolean(u));
     return () => {
-      previewUrlsRef.current.forEach((u) => URL.revokeObjectURL(u));
+      urls.forEach((u) => URL.revokeObjectURL(u));
     };
   }, [attachments]);
 
@@ -173,7 +217,6 @@ export function Composer({
     const t = text.trim();
     if (!t && attachments.length === 0) return;
     onSubmit(t, attachments, selectedSkills);
-    attachments.forEach((a) => a.previewUrl && URL.revokeObjectURL(a.previewUrl));
     setText("");
     setAttachments([]);
     requestAnimationFrame(() => {
@@ -211,20 +254,28 @@ export function Composer({
     }
   };
 
-  // 流式：只显示「停止」控件，不允许编辑
+  // 流式：文本输入锁定（不渲染 textarea），但保留「停止」按钮让用户能随时中断。
   if (streaming) {
     return (
-      <div className="flex items-center gap-3 rounded-panel border border-rule-strong bg-brand-soft px-4 py-3.5 shadow-sm">
-        <span className="relative flex h-2.5 w-2.5">
-          <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-brand opacity-70" />
-          <span className="relative inline-flex h-2.5 w-2.5 rounded-full bg-brand" />
+      <div className="flex items-center gap-2.5 rounded-panel border border-brand/40 bg-canvas px-4 py-3 shadow-sm">
+        <span className="relative flex h-2 w-2 shrink-0">
+          <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-brand opacity-60" />
+          <span className="relative inline-flex h-2 w-2 rounded-full bg-brand" />
         </span>
-        <span className="text-body font-medium text-brand">智能体正在分析，请稍候…</span>
+        <span className="text-small font-medium text-brand">智能体正在分析…</span>
+        <span className="inline-flex items-center gap-1.5 text-micro text-ink-3">
+          <Lock className="h-3.5 w-3.5" /> 输入已锁定
+        </span>
         <button
+          type="button"
           onClick={onStop}
-          className="ml-auto inline-flex items-center gap-1.5 rounded-control border border-rule-strong bg-white px-3.5 py-2 text-small font-medium text-brand shadow-sm transition hover:bg-brand-soft"
+          aria-label="停止"
+          title="停止本次分析"
+          className="ml-auto inline-flex h-9 items-center gap-2 rounded-full border border-rule bg-white px-4 text-small font-medium text-ink-2 shadow-sm transition hover:border-danger hover:text-danger focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand focus-visible:ring-offset-2 focus-visible:ring-offset-white"
         >
-          <Square className="h-4 w-4" /> 停止
+          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+          <Square className="h-3 w-3 fill-current" />
+          停止
         </button>
       </div>
     );
@@ -239,18 +290,18 @@ export function Composer({
       onDragLeave={onDragLeave}
       onDrop={onDrop}
       className={cn(
-        "relative rounded-panel border border-rule bg-white shadow-sm  transition",
-        dragging && "ring-2 ring-brand ring-offset-2 ring-offset-slate-50",
+        "relative rounded-panel border bg-white shadow-sm transition",
+        dragging ? "border-brand ring-2 ring-brand ring-offset-2 ring-offset-canvas" : "border-rule",
       )}
     >
-      {/* 拖拽时的全屏提示层 */}
+      {/* 拖拽时的提示层 */}
       <AnimatePresence>
         {dragging && (
           <motion.div
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
-            className="pointer-events-none absolute inset-0 z-20 flex flex-col items-center justify-center rounded-panel border-2 border-dashed border-brand bg-brand-soft backdrop-blur-sm"
+            className="pointer-events-none absolute inset-0 z-20 flex flex-col items-center justify-center rounded-panel border-2 border-dashed border-brand bg-brand-soft/90 backdrop-blur-sm"
           >
             <Paperclip className="h-6 w-6 text-brand" />
             <p className="mt-2 text-body font-medium text-brand">松开即可上传文件或图片</p>
@@ -259,9 +310,9 @@ export function Composer({
         )}
       </AnimatePresence>
 
-      {/* 已选附件预览行 */}
+      {/* 已选附件 */}
       {attachments.length > 0 && (
-        <div className="flex flex-wrap gap-2 border-b border-rule px-3 pt-3 pb-2">
+        <div className="flex flex-wrap gap-2 px-3 pt-3">
           {attachments.map((a) =>
             a.kind === "image" && a.previewUrl ? (
               <div
@@ -269,24 +320,20 @@ export function Composer({
                 className="group relative h-16 w-16 overflow-hidden rounded-control border border-rule bg-canvas"
                 title={`${a.name} · ${fmtSize(a.size)}`}
               >
-                <img
-                  src={a.previewUrl}
-                  alt={a.name}
-                  className="h-full w-full object-cover"
-                />
+                <img src={a.previewUrl} alt={a.name} className="h-full w-full object-cover" />
                 <button
                   type="button"
                   onClick={() => removeAttachment(a.id)}
                   aria-label="移除附件"
-                  className="absolute right-0.5 top-0.5 rounded-full bg-ink p-0.5 text-white opacity-0 transition group-hover:opacity-100"
+                  className="absolute right-0.5 top-0.5 grid h-5 w-5 place-items-center rounded-full bg-ink/85 text-white opacity-0 transition group-hover:opacity-100"
                 >
-                  <X className="h-4 w-4" />
+                  <X className="h-3.5 w-3.5" />
                 </button>
               </div>
             ) : (
               <div
                 key={a.id}
-                className="group inline-flex max-w-[200px] items-center gap-1.5 rounded-control border border-rule bg-canvas px-2 py-1.5 text-small text-ink-2"
+                className="group inline-flex max-w-[220px] items-center gap-1.5 rounded-control border border-rule bg-canvas px-2 py-1.5 text-small text-ink-2"
                 title={`${a.name} · ${fmtSize(a.size)}`}
               >
                 {extIcon(a.name)}
@@ -296,9 +343,9 @@ export function Composer({
                   type="button"
                   onClick={() => removeAttachment(a.id)}
                   aria-label="移除附件"
-                  className="ml-0.5 rounded p-0.5 text-ink-3 transition hover:bg-rule hover:text-ink-2"
+                  className="rounded p-0.5 text-ink-3 transition hover:bg-rule hover:text-ink-2"
                 >
-                  <X className="h-4 w-4" />
+                  <X className="h-3.5 w-3.5" />
                 </button>
               </div>
             ),
@@ -306,35 +353,86 @@ export function Composer({
         </div>
       )}
 
-      {/* 已勾选技能（跨消息保留，显式可移除） */}
-      {selectedSkills.length > 0 && (
-        <div className="flex flex-wrap items-center gap-1.5 border-t border-rule px-3.5 pt-2.5 pb-2">
-          <span className="text-small text-ink-3">已选技能</span>
-          {selectedSkills.map((id) => {
-            const s = skills.find((x) => x.id === id);
-            return (
-              <span
-                key={id}
-                className="inline-flex items-center gap-1 rounded-control bg-brand-soft px-2 py-0.5 text-small font-medium text-brand"
-              >
-                <Sparkles className="h-3.5 w-3.5" />
-                {s?.name ?? id}
-                <button
-                  type="button"
-                  onClick={() => toggleSkill(id)}
-                  aria-label={`移除技能 ${s?.name ?? id}`}
-                  className="rounded p-0.5 transition hover:bg-brand/10"
-                >
-                  <X className="h-3.5 w-3.5" />
-                </button>
-              </span>
-            );
-          })}
-        </div>
+      {/* 文本输入 */}
+      <textarea
+        ref={taRef}
+        value={text}
+        onChange={(e) => setText(e.target.value)}
+        onKeyDown={onKeyDown}
+        onPaste={onPaste}
+        rows={1}
+        aria-label="提问输入框"
+        placeholder={PLACEHOLDER}
+        className="block w-full resize-none bg-transparent px-4 pt-3.5 pb-1 text-body leading-[22px] text-ink placeholder:text-ink-3 focus:outline-none focus:ring-0"
+      />
+
+      {/* ＋ 菜单：在卡片内展开，撑高输入区而不是悬浮盖住示例问题 */}
+      {pickerOpen && (
+        <>
+          <div className="fixed inset-0 z-30" aria-hidden onClick={() => setPickerOpen(false)} />
+          <div
+            role="menu"
+            aria-label="添加内容"
+            className="relative z-40 mx-2.5 mb-1 overflow-hidden rounded-panel border border-rule bg-white p-1.5 shadow-sm"
+          >
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                setPickerOpen(false);
+                fileInputRef.current?.click();
+              }}
+              className="flex w-full items-center gap-2.5 rounded-control px-2.5 py-2 text-left text-small text-ink transition hover:bg-canvas"
+            >
+              <Paperclip className="h-4 w-4 text-ink-3" />
+              上传附件
+            </button>
+            <div className="my-1 h-px bg-rule" />
+            <div className="px-2.5 pb-1 pt-1 text-micro font-medium text-ink-3">注入技能</div>
+            <div className="max-h-48 overflow-y-auto">
+              {skills.length === 0 ? (
+                <p className="px-2.5 pb-2 pt-1 text-small leading-relaxed text-ink-3">
+                  还没有已启用的技能。到左侧「技能」页新建或导入。
+                </p>
+              ) : (
+                skills.map((s) => {
+                  const on = selectedSkills.includes(s.id);
+                  return (
+                    <button
+                      key={s.id}
+                      type="button"
+                      role="menuitemcheckbox"
+                      aria-checked={on}
+                      onClick={() => toggleSkill(s.id)}
+                      className="flex w-full items-start gap-2.5 rounded-control px-2.5 py-2 text-left transition hover:bg-canvas"
+                    >
+                      <span
+                        className={cn(
+                          "mt-0.5 grid h-4 w-4 shrink-0 place-items-center rounded border",
+                          on ? "border-brand bg-brand text-white" : "border-rule-strong",
+                        )}
+                      >
+                        {on && <Check className="h-3 w-3" />}
+                      </span>
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-small font-medium text-ink">{s.name}</span>
+                        {s.description && (
+                          <span className="mt-0.5 block line-clamp-1 text-micro text-ink-3">
+                            {s.description}
+                          </span>
+                        )}
+                      </span>
+                    </button>
+                  );
+                })
+              )}
+            </div>
+          </div>
+        </>
       )}
 
-      {/* 输入区 */}
-      <div className="flex items-end gap-2 px-3 py-2.5">
+      {/* 底部操作栏 */}
+      <div className="flex items-center gap-1.5 px-2.5 pb-2.5 pt-1">
         <input
           ref={fileInputRef}
           type="file"
@@ -343,139 +441,58 @@ export function Composer({
           accept={ACCEPT}
           onChange={onFilePick}
         />
-        <button
-          type="button"
-          onClick={() => fileInputRef.current?.click()}
-          aria-label="上传文件或图片"
-          title="上传文件或图片（支持拖拽 / Ctrl+V 粘贴）"
-          className="grid h-9 w-9 shrink-0 place-items-center rounded-panel text-ink-3 transition hover:bg-canvas hover:text-brand"
+
+        <RoundButton
+          variant="muted"
+          onClick={() => setPickerOpen((v) => !v)}
+          label="添加"
+          title="添加附件或技能"
         >
-          <Paperclip className="h-5 w-5" />
-        </button>
+          <Plus className="h-5 w-5" />
+        </RoundButton>
 
-        <div className="relative flex-1">
-          <textarea
-            ref={taRef}
-            value={text}
-            onChange={(e) => setText(e.target.value)}
-            onKeyDown={onKeyDown}
-            onPaste={onPaste}
-            rows={1}
-            aria-label="提问输入框"
-            placeholder={PLACEHOLDER}
-            className={cn(
-              "block w-full resize-none bg-transparent px-1 py-2 text-body leading-[22px] text-ink placeholder:text-ink-3 focus:outline-none focus:ring-0",
-            )}
-          />
-        </div>
-
-        <button
-          type="button"
-          onClick={submit}
-          disabled={!canSubmit}
-          aria-label="发送"
-          title="发送（⌘/Ctrl + Enter）"
-          className={cn(
-            "grid h-9 w-9 shrink-0 place-items-center rounded-panel transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand",
-            canSubmit
-              ? "bg-brand text-white hover:bg-brand-hover"
-              : "bg-canvas text-ink-3",
-          )}
-        >
-          <Send className="h-4 w-4" />
-        </button>
-      </div>
-
-      {/* 底部小提示行 + 技能选择器 */}
-      <div className="flex items-center justify-between border-t border-rule px-3.5 py-2 text-small text-ink-3">
-        <div className="flex items-center gap-2">
-          <div className="relative">
-            <button
-              type="button"
-              onClick={() => setPickerOpen((v) => !v)}
-              aria-haspopup="listbox"
-              aria-expanded={pickerOpen}
-              className={cn(
-                "inline-flex items-center gap-1.5 rounded-control border px-2.5 py-1 text-small font-medium transition",
-                selectedSkills.length > 0
-                  ? "border-brand bg-brand-soft text-brand"
-                  : "border-rule text-ink-3 hover:border-brand hover:text-brand",
-              )}
-              title="选择本次对话要注入的技能"
-            >
-              <Sparkles className="h-3.5 w-3.5" />
-              技能
-              {selectedSkills.length > 0 && (
-                <span className="rounded-full bg-brand px-1.5 text-[11px] font-semibold text-white">
-                  {selectedSkills.length}
-                </span>
-              )}
-            </button>
-
-            {pickerOpen && (
-              <>
-                {/* 点击外部关闭 */}
-                <div
-                  className="fixed inset-0 z-30"
-                  aria-hidden
-                  onClick={() => setPickerOpen(false)}
-                />
-                <div
-                  role="listbox"
-                  aria-label="选择技能"
-                  className="absolute bottom-full left-0 z-40 mb-2 max-h-72 w-72 overflow-y-auto rounded-panel border border-rule bg-white p-2 shadow-2xl"
+        {/* 已勾选技能（跨消息保留，可逐个移除） */}
+        {selectedSkills.length > 0 && (
+          <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+            {selectedSkills.map((id) => {
+              const s = skills.find((x) => x.id === id);
+              return (
+                <span
+                  key={id}
+                  className="inline-flex items-center gap-1 rounded-control bg-brand-soft px-2 py-1 text-small font-medium text-brand"
                 >
-                  {skills.length === 0 ? (
-                    <p className="px-2 py-2 text-small leading-relaxed text-ink-3">
-                      还没有已启用的技能。到左侧「技能」页新建或导入后即可在此勾选。
-                    </p>
-                  ) : (
-                    skills.map((s) => {
-                      const on = selectedSkills.includes(s.id);
-                      return (
-                        <button
-                          key={s.id}
-                          type="button"
-                          role="option"
-                          aria-selected={on}
-                          onClick={() => toggleSkill(s.id)}
-                          className="flex w-full items-start gap-2 rounded-control px-2 py-2 text-left transition hover:bg-canvas"
-                        >
-                          <span
-                            className={cn(
-                              "mt-0.5 grid h-4 w-4 shrink-0 place-items-center rounded border",
-                              on ? "border-brand bg-brand text-white" : "border-rule-strong",
-                            )}
-                          >
-                            {on && <Check className="h-3 w-3" />}
-                          </span>
-                          <span className="min-w-0 flex-1">
-                            <span className="block truncate text-small font-medium text-ink">
-                              {s.name}
-                            </span>
-                            {s.description && (
-                              <span className="mt-0.5 block line-clamp-2 text-small text-ink-3">
-                                {s.description}
-                              </span>
-                            )}
-                          </span>
-                        </button>
-                      );
-                    })
-                  )}
-                </div>
-              </>
-            )}
+                  <Sparkles className="h-3.5 w-3.5" />
+                  {s?.name ?? id}
+                  <button
+                    type="button"
+                    onClick={() => toggleSkill(id)}
+                    aria-label={`移除技能 ${s?.name ?? id}`}
+                    className="rounded p-0.5 transition hover:bg-brand/10"
+                  >
+                    <X className="h-3 w-3" />
+                  </button>
+                </span>
+              );
+            })}
           </div>
-          <span className="hidden items-center gap-1.5 md:inline-flex">
-            <ImageIcon className="h-4 w-4" />
-            支持图片、CSV、Excel、PDF、文本、代码文件
+        )}
+
+        <div className="ml-auto flex items-center gap-2.5">
+          <span className="hidden text-micro text-ink-3 sm:inline">
+            <span className="rounded bg-canvas px-1 py-0.5 font-mono">⌘/Ctrl</span> + Enter
           </span>
+          <RoundButton
+            variant="primary"
+            onClick={submit}
+            disabled={!canSubmit}
+            label="发送"
+            title="发送（⌘/Ctrl + Enter）"
+          >
+            <ArrowUp className="h-5 w-5" />
+          </RoundButton>
         </div>
-        <span className="hidden sm:inline">
-          Enter 换行 · <span className="rounded bg-canvas px-1 py-0.5 font-mono">⌘/Ctrl</span> + Enter 发送
-        </span>
       </div>
+
     </div>
   );
 }

@@ -18,7 +18,9 @@ const SKILLS: Skill[] = [
 function renderComposer(opts: { streaming?: boolean } = {}) {
   const onSubmit = vi.fn();
   const onStop = vi.fn();
-  render(<Composer onSubmit={onSubmit} onStop={onStop} streaming={opts.streaming ?? false} />);
+  render(
+    <Composer onSubmit={onSubmit} onStop={onStop} streaming={opts.streaming ?? false} />,
+  );
   return { onSubmit, onStop };
 }
 
@@ -65,16 +67,16 @@ describe("Composer", () => {
     expect(onSubmit).not.toHaveBeenCalled();
   });
 
-  it("技能选择器显示已启用技能；选中后触发 onSubmit 时携带 skillIds", async () => {
+  it("＋ 菜单里勾选技能；选中后触发 onSubmit 时携带 skillIds", async () => {
     const { onSubmit } = renderComposer();
 
-    // 等 fetchSkills 完成 → 下拉渲染
-    const pickerBtn = await screen.findByRole("button", { name: /技能/ });
-    fireEvent.click(pickerBtn);
+    // 等 fetchSkills 完成 → ＋ 菜单可展开
+    const addBtn = await screen.findByRole("button", { name: "添加" });
+    fireEvent.click(addBtn);
 
-    // 只有 enabled 技能出现在选项里
-    const listbox = await screen.findByRole("listbox");
-    const options = within(listbox).getAllByRole("option");
+    // 只有 enabled 技能出现在菜单里
+    const menu = await screen.findByRole("menu");
+    const options = within(menu).getAllByRole("menuitemcheckbox");
     expect(options).toHaveLength(1);
     expect(options[0]).toHaveTextContent("SQL 助拳");
 
@@ -88,11 +90,14 @@ describe("Composer", () => {
     expect(onSubmit).toHaveBeenCalledWith("q", [], ["s1"]);
   });
 
-  it("callback 模式下（onStop）不渲染输入，渲染停止按钮 + 动画", () => {
-    renderComposer({ streaming: true });
+  it("streaming 模式下锁定输入：不渲染 textarea，保留停止按钮", () => {
+    const { onStop } = renderComposer({ streaming: true });
     expect(screen.queryByPlaceholderText(/描述你的业务问题/)).toBeNull();
-    expect(screen.getByRole("button", { name: /停止/ })).toBeInTheDocument();
     expect(screen.getByText(/智能体正在分析/)).toBeInTheDocument();
+    expect(screen.getByText(/输入已锁定/)).toBeInTheDocument();
+    expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "停止" }));
+    expect(onStop).toHaveBeenCalledTimes(1);
   });
 
   it("附件追加：调用 hidden input 的 onChange 后预览行出现在 composer 内", () => {

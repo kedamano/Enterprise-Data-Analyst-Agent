@@ -22,7 +22,7 @@ const mockAuthModule = vi.hoisted(() => ({
 
 vi.mock("@/lib/auth", () => mockAuthModule);
 
-// 提供可 mock 的 onSubmit / onStop
+// 提供可 mock 的 onSubmit
 function renderComposer(streaming = false) {
   const onSubmit = vi.fn();
   const onStop = vi.fn();
@@ -78,17 +78,15 @@ describe("Composer", () => {
     expect(screen.queryByText("a.csv")).not.toBeInTheDocument();
   });
 
-  it("streaming 时 Stop 按钮触发 onStop", () => {
+  it("streaming 时锁定输入：不渲染 textarea，但保留停止按钮", () => {
     const { onStop } = renderComposer(true);
-    const stopBtn = screen.getByRole("button", { name: /停止/ });
-    fireEvent.click(stopBtn);
-    expect(onStop).toHaveBeenCalledTimes(1);
-  });
-
-  it("streaming 时不渲染发送按钮，只显示停止提示", () => {
-    renderComposer(true);
     expect(screen.queryByRole("button", { name: /发送/ })).not.toBeInTheDocument();
     expect(screen.getByText(/正在分析/)).toBeInTheDocument();
+    expect(screen.getByText(/输入已锁定/)).toBeInTheDocument();
+    expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
+    const stopBtn = screen.getByRole("button", { name: "停止" });
+    fireEvent.click(stopBtn);
+    expect(onStop).toHaveBeenCalledTimes(1);
   });
 
   it("空 attachments + 空 text 时不调 onSubmit", () => {
