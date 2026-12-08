@@ -95,7 +95,8 @@ def safe_chart_name(title: Any) -> str:
 
 
 
-def run(params: dict[str, Any], workdir: str | None = None) -> dict[str, Any]:
+def run(params: dict[str, Any], workdir: str | None = None,
+        name_override: str | None = None) -> dict[str, Any]:
     if not _HAVE_MPL:
         return {"ok": False, "error": "matplotlib 未安装，无法生成图表"}
     data = params.get("data") or []
@@ -126,10 +127,29 @@ def run(params: dict[str, Any], workdir: str | None = None) -> dict[str, Any]:
         fig.tight_layout()
         wd = Path(workdir or tempfile.mkdtemp(prefix="da_viz_"))
         wd.mkdir(parents=True, exist_ok=True)
-        # D51：文件名必须消毒——`title` 是 LLM 给的任意串，不消毒会写出会话目录
-        out_path = wd / f"{safe_chart_name(title)}.png"
+        # D51：文件名必须消毒——`title` 是 LLM 给的任意串，不消毒会写出会话目录。
+        # name_override：调用方（如 report_viz）已按读侧白名单备好文件名时精确采用
+        # （可能带 .png），避免写侧按 title 派生名（保留全角括号等）落盘后
+        # 过不了读侧白名单被静默丢弃。
+        if name_override:
+            stem = name_override[:-len(".png")] if name_override.lower().endswith(".png") \
+                else name_override
+        else:
+            stem = safe_chart_name(title)
+        out_path = wd / f"{stem}.png"
         fig.savefig(out_path, dpi=120)
         plt.close(fig)
     except Exception as exc:
         return {"ok": False, "error": str(exc)}
-    return {"ok": True, "image_path": str(out_path), "chart_type": chart_type, "points": len(data)}
+    # VIZ/03：除静态 PNG 外再产一份结构化 spec（类型+数据），前端可用 ECharts/Recharts
+    # 渲染交互图（hover/缩放）；后端保持 renderer-agnostic，只管发 spec。x/y 用原始列名，
+    # 无列名（自动配图传 label/value）时回退到 x/y 参数本身。
+    spec = {
+        "type": chart_type,
+        "title": title,
+        "x": x or "label",
+        "y": y or "value",
+        "data": data,
+    }
+    return {"ok": True, "image_path": str(out_path), "chart_type": chart_type,
+            "points": len(data), "chart_spec": spec}

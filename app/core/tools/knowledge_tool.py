@@ -17,6 +17,7 @@ import re
 import sqlite3
 import threading
 import time
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -285,6 +286,26 @@ class KnowledgeStore:
     STATUS_EMBED_FAILED = "embed_failed"
     STATUS_ABANDONED = "abandoned"
 
+    @contextmanager
+    def _connect(self):
+        """打开一条短生命周期连接，``with`` 块结束**显式 close**。
+
+        历史写法 ``with _lock, sqlite3.connect(...) as c`` 只保证 commit/rollback，
+        并不 close —— Windows 上连接对象被 GC 前一直持有文件句柄，
+        ``TemporaryDirectory`` 清理会撞 ``PermissionError: WinError 32``
+        （arch_07 四个用例全栽在这一处）。这里在 finally 里 close，不依赖 GC 时机。
+        """
+        conn = sqlite3.connect(self.db)
+        try:
+            with _lock:
+                yield conn
+                conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
+        finally:
+            conn.close()
+
 
     def __init__(self, db_path: Path | None = None) -> None:
         self.db = str(db_path or _DB_PATH)
@@ -295,7 +316,7 @@ class KnowledgeStore:
             already_migrated = _MIGRATION_CACHE.get(self.db, False)
 
         if not already_migrated:
-            with _lock, sqlite3.connect(self.db) as c:
+            with self._connect() as c:
                 c.execute(
                     """CREATE TABLE IF NOT EXISTS chunks (
                         id INTEGER PRIMARY KEY, source TEXT, text TEXT,
@@ -359,7 +380,7 @@ class KnowledgeStore:
         content_hash = _sha1(stripped)
         now_ts = int(time.time())
         # dedup check (same version only)
-        with _lock, sqlite3.connect(self.db) as c:
+        with self._connect() as c:
             dup = c.execute(
                 "SELECT id FROM chunks WHERE source=? AND tenant IS ? "
                 "AND kb_id IS ? AND content_hash=? AND version=? AND deprecated=0",
@@ -438,7 +459,7 @@ class KnowledgeStore:
             new_hashes = {_sha1(c) for c in new_chunks}
         except Exception:
             return False
-        with _lock, sqlite3.connect(self.db) as c:
+        with self._connect() as c:
             existing = c.execute(
                 "SELECT content_hash FROM chunks WHERE source=? AND tenant IS ? "
                 "AND kb_id IS ? AND version=?",
@@ -457,7 +478,7 @@ class KnowledgeStore:
         max_retries = get_settings().embed_retry_max
         batch = get_settings().embed_retry_batch if limit is None else limit
         ten = self._resolve_tenant(None)
-        with _lock, sqlite3.connect(self.db) as c:
+        with self._connect() as c:
             # Fetch candidate ids (oldest retried_at first — they were failed longest)
             base_where = "status=? AND failed_count<=? AND deprecated=0"
             params: list = [self.STATUS_EMBED_FAILED, max_retries]
@@ -489,7 +510,7 @@ class KnowledgeStore:
             retried += 1
             vec = _embed(text)
             new_count = prev_count + 1
-            with _lock, sqlite3.connect(self.db) as c:
+            with self._connect() as c:
                 if vec is not None:
                     # D59 顺带升级 embed_model_version：retry 成功后 chunk 视为
                     # 已用当前活跃版本重新嵌入，自然归属到最新版，下次不再被
@@ -523,7 +544,7 @@ class KnowledgeStore:
         ttl = ttl_s if ttl_s is not None else get_settings().embed_failed_ttl_s
         cutoff = int(time.time()) - ttl
         ten = self._resolve_tenant(None)
-        with _lock, sqlite3.connect(self.db) as c:
+        with self._connect() as c:
             where = "status=? AND retried_at IS NOT NULL AND retried_at<?"
             params: list = [self.STATUS_EMBED_FAILED, cutoff]
             if kb_id:
@@ -552,7 +573,7 @@ class KnowledgeStore:
         """
         now_ts = int(time.time())
         current_emv = _resolve_emv()
-        with _lock, sqlite3.connect(self.db) as c:
+        with self._connect() as c:
             row = c.execute(
                 "SELECT text, status, embed_model_version FROM chunks WHERE id=?",
                 (chunk_id,)).fetchone()
@@ -589,7 +610,7 @@ class KnowledgeStore:
         batch = limit if (limit is not None and limit > 0) else 200
         now_ts = int(time.time())
         ten = self._resolve_tenant(None)
-        with _lock, sqlite3.connect(self.db) as c:
+        with self._connect() as c:
             where = ("status=? AND embed_model_version IS NOT NULL "
                      "AND embed_model_version <> ?")
             params: list = [self.STATUS_OK, target]
@@ -615,7 +636,7 @@ class KnowledgeStore:
         migrated = failed = skipped = 0
         for _id, text in full:
             emb = _embed(text)
-            with _lock, sqlite3.connect(self.db) as c:
+            with self._connect() as c:
                 if emb is None:
                     failed += 1
                     continue
@@ -639,7 +660,7 @@ class KnowledgeStore:
         """
         current_emv = _resolve_emv()
         ten = self._resolve_tenant(None)
-        with _lock, sqlite3.connect(self.db) as c:
+        with self._connect() as c:
             args: list = []
             where = ""
             if ten:
@@ -675,7 +696,7 @@ class KnowledgeStore:
         Returns the number of remaining rows for this source.
         """
         ten = self._resolve_tenant(tenant)
-        with _lock, sqlite3.connect(self.db) as c:
+        with self._connect() as c:
             # find the version KEEP_THRESHOLD = (max version) - keep + 1
             row = c.execute(
                 "SELECT COALESCE(MAX(version), 0) FROM chunks WHERE source=? "
@@ -704,7 +725,7 @@ class KnowledgeStore:
         可按 ``tenant`` 或 ``kb_id`` 过滤（两者均为 None = 全局）。"""
         ten = self._resolve_tenant(tenant)
         now = int(time.time())
-        with _lock, sqlite3.connect(self.db) as c:
+        with self._connect() as c:
             args: list = []
             where = ""
             if ten:
@@ -767,7 +788,7 @@ class KnowledgeStore:
         不暴露 embedding / tokens 等内部字段；不是 knowledge_store_type 签名上的
         必选方法（Milvus stub 暂不实现）。
         """
-        with _lock, sqlite3.connect(self.db) as c:
+        with self._connect() as c:
             # 取最新 version
             row = c.execute(
                 "SELECT MAX(version) FROM chunks WHERE source=? AND kb_id IS ? "
@@ -807,7 +828,7 @@ class KnowledgeStore:
                           limit: int = 50) -> list[dict[str, Any]]:
         """返回 embed_failed chunk 的排查信息（含 source / text 片段 / failed_count / retried_at）。"""
         ten = self._resolve_tenant(None)
-        with _lock, sqlite3.connect(self.db) as c:
+        with self._connect() as c:
             where = "WHERE status=? AND deprecated=0"
             params: list = [self.STATUS_EMBED_FAILED]
             if kb_id:
@@ -843,7 +864,7 @@ class KnowledgeStore:
 
     def _next_version(self, source: str, tenant: str | None,
                       kb_id: str | None = None) -> int:
-        with _lock, sqlite3.connect(self.db) as c:
+        with self._connect() as c:
             ten = self._resolve_tenant(tenant)
             row = c.execute(
                 "SELECT COALESCE(MAX(version), 0) FROM chunks "
@@ -854,7 +875,7 @@ class KnowledgeStore:
 
     def _has_chunks(self, source: str, tenant: str | None,
                     kb_id: str | None = None) -> bool:
-        with _lock, sqlite3.connect(self.db) as c:
+        with self._connect() as c:
             ten = self._resolve_tenant(tenant)
             row = c.execute(
                 "SELECT 1 FROM chunks WHERE source=? AND tenant IS ? AND kb_id IS ? LIMIT 1",
@@ -865,7 +886,7 @@ class KnowledgeStore:
     def _deprecate_source(self, source: str, tenant: str | None,
                           kb_id: str | None = None) -> None:
         ten = self._resolve_tenant(tenant)
-        with _lock, sqlite3.connect(self.db) as c:
+        with self._connect() as c:
             c.execute(
                 "UPDATE chunks SET deprecated=1 WHERE source=? AND tenant IS ? "
                 "AND kb_id IS ? AND deprecated=0",
@@ -893,7 +914,7 @@ class KnowledgeStore:
                          else [_resolve_emv()])
         q_vec = _embed(query)
         ten = self._resolve_tenant(tenant)
-        with _lock, sqlite3.connect(self.db) as c:
+        with self._connect() as c:
             if kb_id:
                 rows = c.execute(
                     "SELECT id, source, text, vec FROM chunks "
@@ -961,7 +982,7 @@ class KnowledgeStore:
 
         ``kb_id`` 指定时只统计该库（知识库详情页用）；不指定则跨库汇总。
         """
-        with _lock, sqlite3.connect(self.db) as c:
+        with self._connect() as c:
             if kb_id:
                 rows = c.execute(
                     "SELECT source, COUNT(*) FROM chunks WHERE kb_id IS ? "
@@ -977,7 +998,7 @@ class KnowledgeStore:
 
     def delete_source(self, source: str, kb_id: str | None = None) -> int:
         """删除某来源的全部分块。``kb_id`` 限定范围，避免误删其他库的同名来源。"""
-        with _lock, sqlite3.connect(self.db) as c:
+        with self._connect() as c:
             if kb_id:
                 cur = c.execute(
                     "DELETE FROM chunks WHERE source=? AND kb_id IS ?", (source, kb_id)
@@ -987,7 +1008,7 @@ class KnowledgeStore:
             return int(cur.rowcount)
 
     def total_chunks(self, kb_id: str | None = None) -> int:
-        with _lock, sqlite3.connect(self.db) as c:
+        with self._connect() as c:
             if kb_id:
                 return int(c.execute(
                     "SELECT COUNT(*) FROM chunks WHERE kb_id IS ? AND deprecated=0",
@@ -1000,7 +1021,7 @@ class KnowledgeStore:
         返回 ``{source: 分块数}``，供目录模块登记成文档。幂等：库里已无无归属
         分块时再调用返回 ``{}``（不会重复接管）。
         """
-        with _lock, sqlite3.connect(self.db) as c:
+        with self._connect() as c:
             rows = c.execute(
                 "SELECT source, COUNT(*) FROM chunks WHERE kb_id IS NULL "
                 "AND deprecated=0 GROUP BY source"
@@ -1010,8 +1031,18 @@ class KnowledgeStore:
 
     def delete_kb_chunks(self, kb_id: str) -> int:
         """删库时级联清空该库全部分块，返回删除行数。"""
-        with _lock, sqlite3.connect(self.db) as c:
+        with self._connect() as c:
             cur = c.execute("DELETE FROM chunks WHERE kb_id IS ?", (kb_id,))
+            return int(cur.rowcount)
+
+    def delete_orphan_chunks(self) -> int:
+        """清空无归属分块（``kb_id IS NULL``）。返回删除行数。
+
+        历史测试桩常以无归属形式残留在向量库里（检索会命中 a/b/无关网页），
+        而按库清空匹配不到它们，需要单独清理。
+        """
+        with self._connect() as c:
+            cur = c.execute("DELETE FROM chunks WHERE kb_id IS NULL")
             return int(cur.rowcount)
 
 
@@ -1248,6 +1279,43 @@ class MilvusKnowledgeStore:
         safe = str(kb_id).replace("\\", "\\\\").replace('"', '\\"')
         return f'{self.KB_FIELD} == "{safe}"'
 
+    def _ids_by_filter(self, flt: str, limit: int = 16384) -> list[int]:
+        """按过滤表达式查出主键 id 列表（Milvus 删除只认 id，不认 filter，见下）。"""
+        try:
+            rows = self.client.query(self.collection, filter=flt,
+                                     output_fields=["id"], limit=limit)
+        except Exception:
+            return []
+        out = []
+        for r in rows or []:
+            rid = r.get("id") if isinstance(r, dict) else getattr(r, "id", None)
+            if rid is not None:
+                out.append(rid)
+        return out
+
+    def _delete_by_ids(self, ids: list[int]) -> int:
+        """按主键 id 批量删除。返回删除条数（客户端只报成功/失败时按 len 计）。"""
+        if not ids:
+            return 0
+        try:
+            res = self.client.delete(self.collection, ids)
+        except Exception:
+            return 0
+        if isinstance(res, dict):
+            return int(res.get("delete_count", 0) or len(ids))
+        return len(ids)
+
+    def _delete_by_filter(self, flt: str) -> int:
+        """按过滤表达式删除。
+
+        MilvusLite 的 ``client.delete`` 只接受主键 id 列表，传过滤表达式会抛
+        ``list elements must be literals``；此前各 delete 直接传 filter，异常被
+        ``except: return 0`` 静默吞掉，导致旧分块永远删不掉、检索一直命中
+        历史测试桩。这里统一改为「query 拿 id → 按 id 删除」。
+        """
+        ids = self._ids_by_filter(flt)
+        return self._delete_by_ids(ids)
+
     def list_sources(self, kb_id: str | None = None) -> list[dict[str, Any]]:
         flt = self._kb_filter(kb_id) if (kb_id and self._has_kb) else ""
         try:
@@ -1266,13 +1334,7 @@ class MilvusKnowledgeStore:
         flt = f'source == "{safe}"'
         if kb_id and self._has_kb:
             flt = f"{flt} and {self._kb_filter(kb_id)}"
-        try:
-            res = self.client.delete(self.collection, flt)
-        except Exception:
-            return 0
-        if isinstance(res, dict):
-            return int(res.get("delete_count", 0) or 0)
-        return 0
+        return self._delete_by_filter(flt)
 
     def total_chunks(self, kb_id: str | None = None) -> int:
         flt = self._kb_filter(kb_id) if (kb_id and self._has_kb) else ""
@@ -1295,11 +1357,13 @@ class MilvusKnowledgeStore:
     def delete_kb_chunks(self, kb_id: str) -> int:
         if not self._has_kb:
             return 0
-        try:
-            res = self.client.delete(self.collection, self._kb_filter(kb_id))
-        except Exception:
+        return self._delete_by_filter(self._kb_filter(kb_id))
+
+    def delete_orphan_chunks(self) -> int:
+        """清空无归属分块。Milvus 里空归属写入的是空串（见 add），用空串匹配。"""
+        if not self._has_kb:
             return 0
-        return int(res.get("delete_count", 0) or 0) if isinstance(res, dict) else 0
+        return self._delete_by_filter(f'{self.KB_FIELD} == ""')
 
     # Milvus 后端没有「分块状态」概念（status / failed_count / retried_at 不在 schema 里）；
     # 这些方法保证管理面在 Milvus 模式下也能调用而不抛 AttributeError。

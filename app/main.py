@@ -25,6 +25,7 @@ from .api.routes import (
     datasources,
     debug,
     document,
+    experts,
     export,
     feedback,
     files,
@@ -208,6 +209,7 @@ app.include_router(security.router, prefix=settings.api_prefix)
 app.include_router(budget.router, prefix=settings.api_prefix)
 app.include_router(analytics.router, prefix=settings.api_prefix)
 app.include_router(feedback.router, prefix=settings.api_prefix)
+app.include_router(experts.router, prefix=settings.api_prefix)
 if settings.workflow_jobs_enabled:
     app.include_router(jobs.router, prefix=f"{settings.api_prefix}/jobs")
 app.include_router(providers.router, prefix=settings.api_prefix)

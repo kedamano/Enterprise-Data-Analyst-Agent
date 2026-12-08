@@ -18,6 +18,11 @@ class AnalyzeRequest(BaseModel):
     skill_ids: list[str] = Field(
         default_factory=list,
         description="本次对话显式勾选的技能 id（Skills）：仅这些技能的正文注入本轮提示词")
+    # EXPERT/01：勾选的内置专家 id，只在各专家声明的适用 stage 注入。
+    # 名册见 app/core/agents/data_analyst/experts.py（无文件/DB 依赖）。
+    expert_ids: list[str] = Field(
+        default_factory=list,
+        description="本次分析勾选的内置专家 id（如 sql_optimizer/statistician）：只在各专家声明的适用 stage 注入")
 
 
 class AnalyzeResponse(BaseModel):
@@ -43,6 +48,8 @@ class AnalyzeResponse(BaseModel):
     metrics: list[dict[str, Any]] = Field(default_factory=list)
     reflection_decision: Optional[str] = None
     confidence: Optional[float] = None
+    # REVIEW/01：同行评审结论（第二意见），仅 review_enabled 时有值
+    review: Optional[dict] = None
     error: Optional[str] = None
 
 
@@ -50,6 +57,36 @@ class StreamEvent(BaseModel):
     status: str
     message: str = ""
     partial: dict[str, Any] = Field(default_factory=dict)
+
+
+class ReportVizChart(BaseModel):
+    """VIZ/02：一张可渲染的图——静态 PNG + 结构化 spec（二选一或都要）。"""
+
+    name: str = ""                  # 会话目录内的文件名（拼 /analyze/chart URL 用）
+    title: str = ""
+    chart_type: str = ""            # line | bar | pie
+    step_id: str = ""
+    url: Optional[str] = None       # 静态 PNG 的绝对 URL（运行期由 chart 端点直出）
+    # VIZ/03：结构化 spec（type/x/y/data），前端用 ECharts/Recharts 按 spec 渲染交互图。
+    # 无 spec（历史产物）时为 None → 前端回退渲染 url 的静态图。
+    chart_spec: Optional[dict[str, Any]] = None
+
+
+class ReportVizResponse(BaseModel):
+    """VIZ/02：结构化可视化报告 —— 让前端渲染仪表板（卡片+图表+表格联动），
+    而不是只读一段 Markdown。
+
+    ``table`` 是报告引用的**真实查询结果行**（与 E1 溯源同源），
+    ``summary`` 是报告正文（Markdown）。全部字段可空——半成品/无证据时不硬凑。
+    """
+
+    session_id: str
+    objective: str = ""
+    summary: str = ""                                       # 报告正文（Markdown）
+    metrics: list[dict[str, Any]] = Field(default_factory=list)   # {name,value,comparison}
+    charts: list[ReportVizChart] = Field(default_factory=list)
+    table: dict[str, Any] = Field(default_factory=dict)     # {columns, rows, row_count}
+    degraded: bool = False
 
 
 class IngestRequest(BaseModel):
@@ -269,6 +306,18 @@ class FsDeleteResponse(BaseModel):
     deleted: int = 0
 
 
+class FsResetResponse(BaseModel):
+    """企业资产重置结果，明确区分清理量与重建后的库统计。"""
+
+    ok: bool = True
+    seeded: bool = False
+    cleared_nodes: int = 0
+    cleared_blobs: int = 0
+    folders: int = 0
+    files: int = 0
+    bytes: int = 0
+
+
 class FsPreviewResponse(BaseModel):
     """文件预览响应：预览类文件返回全文或渲染模式，非预览类文件返回不可预览原因。"""
     id: str
@@ -327,6 +376,11 @@ class HealthResponse(BaseModel):
     # 否则"Milvus 服务没起"会与"压根没配"表现成同一个 sqlite，静默失效查不出来。
     knowledge_backend: str = "sqlite"          # milvus | sqlite | sqlite_fallback
     milvus_error: Optional[str] = None         # 仅 sqlite_fallback 时有值
+    # 预算后端观测事实：ok | recovered | failed | disabled。
+    # recovered = 本次进程内检测到 budget.db 损坏并已隔离重建（历史用量清零）；
+    # failed = 重建仍不可用，限额彻底 fail-open，必须告警。
+    budget_backend: str = "ok"
+    budget_error: Optional[str] = None
 
 
 class AttachmentInfo(BaseModel):

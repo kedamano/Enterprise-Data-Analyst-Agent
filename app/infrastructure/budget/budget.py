@@ -87,34 +87,131 @@ class BudgetManager:
         db_path: Optional[str] = None,
     ) -> None:
         self._settings = settings or get_settings()
-        self._db_path = db_path or os.path.join(
-            os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(
-                os.path.abspath(__file__))))),
-            "data", "budget", "budget.db",
+        self._db_path = (
+            db_path
+            or (getattr(self._settings, "budget_db_path", "") or "").strip()
+            or os.path.join(
+                os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(
+                    os.path.abspath(__file__))))),
+                "data", "budget", "budget.db",
+            )
         )
         # in-flight dedup buffer: session_id -> (user_id, tenant_id, prompt_tokens, completion_tokens, cost_usd, stage, timestamp)
         self._pending: dict[str, tuple[str, str, int, int, float, Optional[str], float]] = {}
         self._lock = threading.Lock()
+        # HEALTH/01：预算后端健康状态（对外可观测，供 /health 聚合）。
+        # ok 正常；recovered 本次进程内检测到损坏并已隔离重建；failed 重建后仍不可用。
+        self._db_state: str = "ok"
+        self._db_error: Optional[str] = None
         self._init_db()
 
     # ------------------------------------------------------------------ #
     # DB helpers
     # ------------------------------------------------------------------ #
-    def _connect(self) -> sqlite.connect:
+    def _connect(self) -> sqlite3.Connection:
         conn = sqlite3.connect(self._db_path, timeout=5.0)
-        conn.execute("PRAGMA journal_mode=WAL;")
-        conn.execute("PRAGMA synchronous=NORMAL;")
+        try:
+            conn.execute("PRAGMA journal_mode=WAL;")
+            conn.execute("PRAGMA synchronous=NORMAL;")
+        except sqlite3.DatabaseError:
+            # 损坏库上 WAL pragma 会抛错；必须关闭句柄，否则 Windows 上文件
+            # 锁不释放，随后的隔离改名 os.replace 会 PermissionError。
+            conn.close()
+            raise
         return conn
+
+    def _is_corruption(self, exc: BaseException) -> bool:
+        """SQLite file corruption vs. an ordinary constraint/SQL error."""
+        msg = str(exc).lower()
+        return isinstance(exc, sqlite3.DatabaseError) and (
+            "malformed" in msg
+            or "corrupt" in msg
+            or "not a database" in msg
+            or "database disk image" in msg
+        )
+
+    def _quarantine_and_rebuild(self) -> bool:
+        """Quarantine a corrupt DB (rename, kept for forensics) and rebuild empty.
+
+        Success sets ``_db_state='recovered'``; failure sets ``'failed'``.
+        """
+        try:
+            if os.path.exists(self._db_path):
+                stamp = time.strftime("%Y%m%d_%H%M%S")
+                quarantine = f"{self._db_path}.corrupt.{stamp}"
+                for suffix in ("", "-wal", "-shm"):
+                    src = self._db_path + suffix
+                    if os.path.exists(src):
+                        os.replace(src, quarantine + suffix)
+            os.makedirs(os.path.dirname(self._db_path), exist_ok=True)
+            with sqlite3.connect(self._db_path, timeout=5.0) as conn:
+                conn.execute("PRAGMA journal_mode=WAL;")
+                conn.execute("PRAGMA synchronous=NORMAL;")
+                conn.execute(_SQL_CREATE_TABLE)
+                for stmt in _SQL_INDEXES:
+                    conn.execute(stmt)
+                row = conn.execute("PRAGMA quick_check;").fetchone()
+                result = row[0] if row else "ok"
+                if str(result).lower() != "ok":
+                    raise sqlite3.DatabaseError(f"quick_check after rebuild: {result}")
+        except Exception as exc:  # noqa: BLE001
+            self._db_state = "failed"
+            self._db_error = str(exc)[:200]
+            logger.exception("budget: corrupt-DB rebuild failed - budgets stay fail-open")
+            return False
+        self._db_state = "recovered"
+        self._db_error = None
+        logger.warning(
+            "budget: DB corruption detected; quarantined old file and rebuilt empty (history reset)"
+        )
+        return True
+
+    def _handle_db_error(self, exc: BaseException) -> None:
+        """Single error exit: corruption -> attempt rebuild.
+
+        Returns True when the DB was just rebuilt from a corrupt file, so the
+        caller may safely retry the failed write against the fresh database.
+        """
+        if self._is_corruption(exc):
+            return self._quarantine_and_rebuild()
+        else:
+            self._db_error = str(exc)[:200]
+            return False
+
+    def health(self) -> dict:
+        """Budget backend health, aggregated into /health."""
+        return {
+            "backend": "disabled" if not self._settings.budget_enabled else self._db_state,
+            "error": self._db_error,
+        }
 
     def _init_db(self) -> None:
         try:
             os.makedirs(os.path.dirname(self._db_path), exist_ok=True)
-            with self._connect() as conn:
+            # 显式 close（而非 with）：损坏库上 WAL pragma 可能抛错，with 退出时的
+            # checkpoint/锁释放会卡住文件句柄，导致随后隔离改名 PermissionError。
+            conn = self._connect()
+            try:
                 conn.execute(_SQL_CREATE_TABLE)
                 for stmt in _SQL_INDEXES:
                     conn.execute(stmt)
-        except Exception:
-            logger.exception("budget: DB init failed — budgets will be fail-open")
+                row = conn.execute("PRAGMA quick_check;").fetchone()
+                result = row[0] if row else "ok"
+                if str(result).lower() != "ok":
+                    raise sqlite3.DatabaseError(f"quick_check: {result}")
+            finally:
+                conn.close()
+            self._db_state = "ok"
+            self._db_error = None
+        except Exception as exc:  # noqa: BLE001
+            if self._is_corruption(exc):
+                logger.warning("budget: DB corruption detected at startup; attempting rebuild")
+                if not self._quarantine_and_rebuild():
+                    logger.exception("budget: DB init failed — budgets will be fail-open")
+            else:
+                self._db_state = "failed"
+                self._db_error = str(exc)[:200]
+                logger.exception("budget: DB init failed — budgets will be fail-open")
 
     # ------------------------------------------------------------------ #
     # Core: record
@@ -167,16 +264,35 @@ class BudgetManager:
         entry = self._pending.pop(session_id)
         # entry = (user_id, tenant_id, prompt_tokens, completion_tokens, cost_usd, stage, ts)
         try:
-            with self._connect() as conn:
-                conn.execute(
-                    "INSERT INTO usage_events "
-                    "(session_id, user_id, tenant_id, prompt_tokens, completion_tokens,"
-                    " cost_usd, stage, created_at) VALUES (?,?,?,?,?,?,?,?)",
-                    (session_id, entry[0], entry[1],
-                     entry[2], entry[3], entry[4], entry[5], _iso_now()),
-                )
-        except Exception:
+            self._insert_event(session_id, entry)
+        except Exception as exc:  # noqa: BLE001
             logger.exception("budget: record flush failed (fail-open)")
+            # 库因损坏被重建 -> 该写入值得在新库上重试一次
+            if self._handle_db_error(exc):
+                try:
+                    self._insert_event(session_id, entry)
+                except Exception:  # noqa: BLE001
+                    logger.exception("budget: post-rebuild retry failed (event dropped)")
+
+    def _insert_event(self, session_id: str, entry: tuple) -> None:
+        """Insert one pending event and close the connection explicitly.
+
+        sqlite3 connection as a context manager commits on exit but does NOT
+        close, which leaks the file handle and makes the quarantine rename in
+        the corruption-recovery path fail with PermissionError on Windows.
+        """
+        conn = self._connect()
+        try:
+            conn.execute(
+                "INSERT INTO usage_events "
+                "(session_id, user_id, tenant_id, prompt_tokens, completion_tokens,"
+                " cost_usd, stage, created_at) VALUES (?,?,?,?,?,?,?,?)",
+                (session_id, entry[0], entry[1],
+                 entry[2], entry[3], entry[4], entry[5], _iso_now()),
+            )
+            conn.commit()
+        finally:
+            conn.close()
 
     # ------------------------------------------------------------------ #
     # Aggregation helpers
@@ -184,28 +300,36 @@ class BudgetManager:
     def _sum_tokens_since(self, column: str, key: str, since_iso: str) -> int:
         """Sum prompt_tokens + completion_events for ``column=key`` since timestamp."""
         try:
-            with self._connect() as conn:
+            conn = self._connect()
+            try:
                 row = conn.execute(
                     f"SELECT COALESCE(SUM(prompt_tokens + completion_tokens), 0) "
                     f"FROM usage_events WHERE {column}=? AND created_at >= ?",
                     (key, since_iso),
                 ).fetchone()
                 return int(row[0]) if row else 0
-        except Exception:
+            finally:
+                conn.close()
+        except Exception as exc:  # noqa: BLE001
             logger.exception("budget: aggregation failed (fail-open → 0)")
+            self._handle_db_error(exc)
             return 0
 
     def _session_total(self, session_id: str) -> int:
         """All-time tokens for this session (session budgets are per-run, not time-windowed)."""
         try:
-            with self._connect() as conn:
+            conn = self._connect()
+            try:
                 row = conn.execute(
                     "SELECT COALESCE(SUM(prompt_tokens + completion_tokens), 0) "
                     "FROM usage_events WHERE session_id=?",
                     (session_id,),
                 ).fetchone()
                 return int(row[0]) if row else 0
-        except Exception:
+            finally:
+                conn.close()
+        except Exception as exc:  # noqa: BLE001
+            self._handle_db_error(exc)
             return 0
 
     # ------------------------------------------------------------------ #
@@ -327,12 +451,13 @@ _budget_manager: Optional[BudgetManager] = None
 _budget_lock = threading.Lock()
 
 
-def get_budget_manager(settings: Optional[Settings] = None) -> BudgetManager:
+def get_budget_manager(settings: Optional[Settings] = None,
+                       db_path: Optional[str] = None) -> BudgetManager:
     global _budget_manager
     if _budget_manager is None:
         with _budget_lock:
             if _budget_manager is None:
-                _budget_manager = BudgetManager(settings=settings)
+                _budget_manager = BudgetManager(settings=settings, db_path=db_path)
     return _budget_manager
 
 

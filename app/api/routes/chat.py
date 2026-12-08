@@ -7,7 +7,7 @@ from fastapi.responses import StreamingResponse
 
 from ...config import get_settings
 from ...core.agents.data_analyst.graph import run_analysis, stream_analysis
-from ...models.schemas import AnalyzeRequest, AnalyzeResponse
+from ...models.schemas import AnalyzeRequest, AnalyzeResponse, ReportVizChart, ReportVizResponse
 from ...core.agents.data_analyst.state import AgentStatus
 
 router = APIRouter(prefix="/chat", tags=["chat"])
@@ -45,6 +45,7 @@ def _to_response(state) -> AnalyzeResponse:
         metrics=_metric_cards(state) or [],
         reflection_decision=state.reflection.decision if state.reflection else None,
         confidence=state.reflection.confidence if state.reflection else None,
+        review=(state.metadata or {}).get("review"),
         error=state.error,
     )
 
@@ -71,9 +72,76 @@ def _session_id_for(req: AnalyzeRequest) -> str:
 @router.post("/analyze", response_model=AnalyzeResponse)
 def analyze(req: AnalyzeRequest):
     state = run_analysis(_session_id_for(req), _effective_query(req), req.history,
-                         force_full_rerun=req.force_full_rerun, skill_ids=req.skill_ids)
+                         force_full_rerun=req.force_full_rerun, skill_ids=req.skill_ids,
+                         expert_ids=req.expert_ids)
     _record_owner(state.session_id)
     return _to_response(state)
+
+@router.post("/analyze/async", status_code=202)
+def analyze_async(req: AnalyzeRequest):
+    """ASYNC/01：提交长任务，立即返回 ``202 + task_id``。
+
+    客户端随后轮询 ``GET /chat/analyze/task/{task_id}`` 取结果。
+    开关 ``async_analysis_enabled``（默认开）。任务表有界 + TTL，见
+    ``app/infrastructure/jobs/async_analysis.py``。
+    """
+    from fastapi import HTTPException
+
+    settings = get_settings()
+    if not settings.async_analysis_enabled:
+        raise HTTPException(status_code=404, detail="异步分析未启用")
+    from ...infrastructure.jobs import async_analysis as jobs
+
+    sid = _session_id_for(req)
+    _record_owner(sid)
+    task_id = jobs.submit(sid, _effective_query(req), req.history,
+                          force_full_rerun=req.force_full_rerun, skill_ids=req.skill_ids,
+                          expert_ids=req.expert_ids)
+    return {"task_id": task_id, "session_id": sid, "status": "pending"}
+
+
+@router.get("/analyze/task/{task_id}")
+def analyze_task(task_id: str):
+    """ASYNC/01：轮询异步任务状态；``done`` 时附带完整 AnalyzeResponse。"""
+    from fastapi import HTTPException
+
+    settings = get_settings()
+    if not settings.async_analysis_enabled:
+        raise HTTPException(status_code=404, detail="异步分析未启用")
+    from ...infrastructure.jobs import async_analysis as jobs
+
+    snap = jobs.snapshot(task_id)
+    if snap is None:
+        raise HTTPException(status_code=404, detail="任务不存在或已过期")
+    _assert_session_access(snap["session_id"])
+    if snap["status"] != "done":
+        return snap
+    task = jobs.get(task_id)
+    payload = _to_response(task.result) if task is not None and task.result is not None else None
+    return {**snap, "result": payload}
+
+
+@router.post("/analyze/task/{task_id}/cancel")
+def analyze_task_cancel(task_id: str):
+    """ASYNC/02：协作式取消异步任务。
+
+    只在节点边界停止（不打断正在跑的单节点），安全。
+    越权读别人会话的任务 → 403，与轮询路由同一校验。
+    """
+    from fastapi import HTTPException
+
+    settings = get_settings()
+    if not settings.async_analysis_enabled:
+        raise HTTPException(status_code=404, detail="异步分析未启用")
+    from ...infrastructure.jobs import async_analysis as jobs
+
+    t = jobs.get(task_id)
+    if t is None:
+        raise HTTPException(status_code=404, detail="任务不存在或已过期")
+    _assert_session_access(t.session_id)
+    jobs.cancel(task_id)
+    return {"task_id": task_id, "status": "cancelling"}
+
 
 
 def _record_owner(session_id: str) -> None:
@@ -145,7 +213,8 @@ def analyze_stream(req: AnalyzeRequest):
         _record_owner(sid)
         for snap in stream_analysis(sid, _effective_query(req), req.history,
                                     force_full_rerun=req.force_full_rerun,
-                                    skill_ids=req.skill_ids):
+                                    skill_ids=req.skill_ids,
+                                    expert_ids=req.expert_ids):
             last = snap.tool_results[-1] if snap.tool_results else None
             try:
                 from ...core.agents.data_analyst.modes import status_milestones, workflow_progress
@@ -365,6 +434,76 @@ def analyze_lineage(session_id: str):
     lineages = metric_lineage(state.analysis, list(state.tool_results or []))
     return {"session_id": session_id, "summary": lineage_summary(lineages),
             "metrics": lineages}
+
+
+def _viz_table(state) -> dict:
+    """VIZ/02：把证据里的真实结果行聚成一张表格（供前端渲染 + 与图表联动）。"""
+    try:
+        from ...core.agents.data_analyst.nodes import _report_evidence
+
+        evidence = _report_evidence(state, max_rows=50)
+    except Exception:
+        evidence = []
+    columns: list[str] = []
+    rows: list[dict] = []
+    for ev in evidence:
+        for c in ev.get("columns") or []:
+            if c not in columns:
+                columns.append(c)
+        rows.extend(ev.get("rows") or [])
+    return {"columns": columns, "rows": rows, "row_count": len(rows)}
+
+
+@router.get("/analyze/report/viz/{session_id}", response_model=ReportVizResponse)
+def analyze_report_viz(session_id: str):
+    """VIZ/02：结构化可视化报告 —— 返回 ``{metrics, charts[], table, summary}``，
+
+    让前端渲染成真正的仪表板（卡片 + 图表 + 表格联动），而不是只读一段 Markdown。
+    - ``metrics`` 与 REST/SSE 同一归一化口径（``metric_cards``）；
+    - ``charts`` 优先采集真实产物；Planner 没调 visualization 时按 VIZ/01 自动补图，
+      每张图同时带静态 ``url`` 与结构化 ``chart_spec``（前端用 ECharts/Recharts 交互渲染）；
+    - ``table`` 是报告引用的**真实查询结果行**（与 E1 溯源同源）；
+    - ``summary`` 是报告正文（Markdown）。
+    无运行记录 → 404；半成品 / 无证据时各字段可空，不硬凑。
+    """
+    _assert_session_access(session_id)
+    from fastapi import HTTPException
+
+    from ...core.agents.data_analyst import charts as charts_mod
+    from ...core.agents.data_analyst.checkpoint import load as cp_load
+
+    state = cp_load(session_id)
+    if state is None:
+        raise HTTPException(status_code=404, detail=f"未找到运行记录: {session_id}")
+
+    settings = get_settings()
+    entries = charts_mod.collect_charts(state)
+    if settings.auto_report_charts_enabled and not entries:
+        try:
+            from ...core.agents.data_analyst.report_viz import auto_charts
+
+            entries = auto_charts(state, max_charts=settings.auto_report_charts_max)
+        except Exception:
+            entries = []
+
+    out_charts: list[ReportVizChart] = []
+    for c in entries:
+        url = f"{charts_mod.CHART_URL_PREFIX}/{session_id}/{c['name']}"
+        out_charts.append(ReportVizChart(
+            name=c["name"], title=c.get("title") or c["name"],
+            chart_type=str(c.get("chart_type") or ""), step_id=str(c.get("step_id") or ""),
+            url=url, chart_spec=c.get("chart_spec")))
+
+    table = _viz_table(state)
+    return ReportVizResponse(
+        session_id=session_id,
+        objective=getattr(getattr(state, "context", None), "objective", "") or "",
+        summary=state.report or "",
+        metrics=_metric_cards(state) or [],
+        charts=out_charts,
+        table=table,
+        degraded=bool((state.metadata or {}).get("degraded")),
+    )
 
 
 def _status_message(status: str) -> str:

@@ -48,6 +48,10 @@ JSONL_PATHS: dict[str, Path] = {
     "auth": Path("data/audit/auth.jsonl"),
     "masking": Path("data/audit/masking.jsonl"),
     "hitl": Path("data/audit/hitl.jsonl"),
+    # GOV/01：eval / switch_matrix 执行轨迹——"谁在何时用什么配置跑了评测、
+    # 结果如何"这条链的可证据留痕。此前评测只写 outputs 报告文件，配置与
+    # 结果之间的关联靠人工拼接；接入审计后可 SQL 查询、可溯源。
+    "eval": Path("data/audit/eval.jsonl"),
 }
 
 

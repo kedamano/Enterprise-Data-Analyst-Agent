@@ -27,6 +27,12 @@ from pathlib import Path
 from typing import Any
 
 from app.config import get_settings
+from app.core.grounding import (
+    as_float as _as_float_impl,
+    number_tokens as _number_tokens_impl,
+    unit_conversions as _unit_conversions_impl,
+    value_in_step as _value_in_step_impl,
+)
 from app.infrastructure.llm.router import reset_llm
 from app.infrastructure.observability import tracing as tracing_mod
 from app.infrastructure.observability.tracing import load_run
@@ -98,6 +104,17 @@ class CaseOutcome:
     # P1-1：frozen 基线没有单价、时延是毫秒级，用显式倍数表达 3x / 5x 回归
     cost_multiplier: float | None = None
     duration_multiplier: float | None = None
+    # ACCEPT/01 误报率测量（switch-matrix / ACCEPT-02）：acceptance_gate 在 Analyst
+    # 出口判出的 failed 条数与覆盖率。与 reflect_decision 交叉即可统计"判 failed
+    # 但 Reflection 仍 PASS"的比例——决定门禁要不要从披露收紧到 BLOCK 的唯一依据。
+    acceptance_failed: int = 0
+    acceptance_coverage: float | None = None
+    # ACCEPT-03：严格口径复核（_ground_numbers 同源出处真值）—— gate 判 pass 但
+    # 存在查无出处的数值 claim = 漏报；gate 判 failed 但复核后其实都有出处 = 误报。
+    # 误报率决定门禁能否从"披露"收紧到 BLOCK；漏报率暴露 gate 的结构性漏检。
+    gate_strict_ungrounded: int = 0
+    gate_false_positive: bool = False
+    gate_false_negative: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         # 基线要扫 report_text 里的无源数值，所以不再剔除它
@@ -151,19 +168,23 @@ def numeric_claim_violations(case: GoldenCase, claims: int) -> list[str]:
 
 
 def _number_tokens(text: str) -> list[str]:
-    """文本里的数值字面量（保序、含千分位）。"""
-    return re.findall(r"\d[\d,]*\.?\d*", text or "")
+    """文本里的数值字面量（保序、含千分位）——委托共享口径。"""
+    return _number_tokens_impl(text)
 
 
 def _as_float(token: str) -> float | None:
-    try:
-        return float(token.replace(",", ""))
-    except (TypeError, ValueError):
-        return None
+    """带千分位数字字面量 → float —— 委托共享口径。"""
+    return _as_float_impl(token)
 
 
-def _ground_numbers(tool_results, findings) -> list[float]:
-    """「出处」数值集合：**成功工具结果的输出** + **经核对的** finding evidence 取值。
+def _ground_index(tool_results, findings) -> tuple[list[float], dict[str, list[float]]]:
+    """溯源索引：**(全局出处集合, 按步骤 id 的出处集合)**。
+
+    抽出来供 :func:`_ground_numbers` 与 :func:`acceptance_gate_recheck` 共用——
+    **两处必须用同一套出处真值**，否则"矩阵说有误报、runner 说没有"会各执一词
+    （与 ``sources.trace_coverage`` 强调"唯一口径"同一纪律）。
+
+    「出处」= **成功工具结果的输出** + **经核对的** finding evidence 取值。
 
     只认**成功**的工具结果。失败结果的 output 不是证据——否则一条报错的查询
     会成为编造数字的挡箭牌。
@@ -205,7 +226,86 @@ def _ground_numbers(tool_results, findings) -> list[float]:
                 continue
             if any(abs(t - v) <= max(1e-6, 0.01 * abs(v)) for t in by_step[sid]):
                 out.append(v)
+    return out, by_step
+
+
+def _ground_numbers(tool_results, findings) -> list[float]:
+    """「出处」数值集合（严格口径）。见 :func:`_ground_index`。"""
+    out, _ = _ground_index(tool_results, findings)
     return out
+
+
+def _value_grounded(value, sql_id, by_step: dict[str, list[float]]) -> bool:
+    """单个数值 claim 是否真有出处：它声称的那条 SQL 步骤输出里真能找到同一个数。"""
+    return _value_in_step_impl(value, sql_id, by_step)
+
+
+def _gate_gap_claims(audit: dict) -> list[tuple]:
+    """从 gate audit 提取「未溯源的数值 claim」= (value, sql_id)。
+
+    只取 ``audit["failed"]`` 里每条 finding 的 ``unresolved``——这正是 gate 判
+    failed 的依据，交叉复核用它当输入，与 gate 判定**同源**。
+    """
+    claims: list[tuple] = []
+    for it in audit.get("failed") or []:
+        if not isinstance(it, dict):
+            continue
+        for u in it.get("unresolved") or []:
+            if isinstance(u, dict):
+                claims.append((u.get("value"), u.get("sql_id")))
+    return claims
+
+
+def acceptance_gate_recheck(audit: dict, tool_results, findings) -> dict:
+    """ACCEPT-03：用**严格溯源口径**交叉复核 acceptance_gate 的判定。
+
+    为什么需要它（本轮实测结论）：``resolve_sql_source`` 只验证 ``sql_id`` 指向
+    一条 SUCCESS SQL **存在**，不验证 ``evidence.value`` 是否真的在那条 SQL 输出里
+    ——于是"编造数字 + 写 sql_id=step_5"也能判 pass。``auto_trace`` 又在 gate 之前
+    给数值 evidence 自动补了最近成功 SQL 的 id。结果是：**frozen/mock 20 用例 +
+    对抗子集全部 acc_failed=0**，误报率测不出来。
+
+    本复核器用 ``_ground_index``（与 :func:`_ground_numbers` 同一套出处真值）重判：
+
+    - **false_negative（漏报）**：gate 判 pass（failed 为空），但用例里存在
+      **查无出处**的数值 claim → gate 漏掉了。零 key 也能测，是 A 项的主要产出。
+    - **false_positive（误报）**：gate 判 failed，但 failed 的每条未溯源数值
+      **复核后其实都有出处** → gate 判错了。
+
+    返回 ``{strict_ungrounded, gate_failed, false_positive, false_negative,
+    ungrounded_claims}``。异常 fail-open 成 ``{"error": ...}``，不抛。
+    """
+    try:
+        audit = audit or {}
+        _, by_step = _ground_index(tool_results, findings)
+        failed = audit.get("failed") or []
+        # 漏报：gate 判 pass，但全部数值 claim 里存在查无出处的
+        ungrounded = 0
+        for f in (findings or []):
+            for ev in (getattr(f, "evidence", None) or []):
+                if _as_float(str(getattr(ev, "value", ""))) is None:
+                    continue
+                if not _value_grounded(getattr(ev, "value", None),
+                                       getattr(ev, "sql_id", None), by_step):
+                    ungrounded += 1
+        strict_ungrounded = ungrounded
+        false_negative = strict_ungrounded > 0 and not failed
+        # 误报：gate 判 failed，但 failed 的每条未溯源数值复核后其实都有出处
+        false_positive = False
+        if failed:
+            gap_claims = _gate_gap_claims(audit)
+            if gap_claims and all(
+                    _value_grounded(v, sid, by_step) for v, sid in gap_claims):
+                false_positive = True
+        return {
+            "strict_ungrounded": strict_ungrounded,
+            "gate_failed": len(failed),
+            "false_positive": false_positive,
+            "false_negative": false_negative,
+            "ungrounded_claims": min(strict_ungrounded, 10),
+        }
+    except Exception as exc:  # fail-open：复核故障不带走评测
+        return {"error": str(exc)}
 
 
 def _is_year_like(token: str) -> bool:
@@ -244,7 +344,27 @@ def ungrounded_numbers(report_text, tool_results, findings, *,
     """
     if not report_text:
         return []
-    ground = _ground_numbers(tool_results, findings)
+    # 报告常把 SQL 全量数写成「万/亿/百分比」（1,154.8 万 = 11547661.58）。
+    # 把 ground 集合向上（×倍率）+ 向下（÷倍率）各扩一层单位换算，报告正文的
+    # 换算写法才判得到出处。这是**局部**扩充——不动 `_ground_index` 的全局真值，
+    # `acceptance_gate_recheck` 复用的那套出处不受影响（两套口径各自自洽）。
+    _raw_ground, by_step = _ground_index(tool_results, findings)
+    raw_ground = list(_raw_ground)
+    # 同步骤 pairwise 差值：报告常写「环比 +2,116 = 35,078-32,962」，差值本身
+    # 不在任何工具输出里。限步骤值数 ≤ 50 防 O(n²)。与 value_in_step 减法层
+    # 同一纪律（同步骤、有界）。
+    for sid, values in by_step.items():
+        if 2 <= len(values) <= 50:
+            for i, a in enumerate(values):
+                for b in values[i + 1:]:
+                    raw_ground.append(a - b)
+                    raw_ground.append(b - a)
+    ground = list(raw_ground)
+    for n in raw_ground:
+        for factor in (10_000.0, 100_000_000.0, 100.0):
+            if abs(n) >= factor:
+                ground.append(n / factor)          # 报告写换算值（万/亿/百分数）
+            ground.append(n * factor)              # 报告写原始、SQL 存换算值
     seen: set[str] = set()
     bad: list[str] = []
     for tok in _number_tokens(str(report_text)):
@@ -547,6 +667,37 @@ def _clear_session_memory(session_id: str) -> None:
         logging.getLogger("da.eval").warning(
             "清空会话记忆失败 session=%s", session_id, exc_info=True)
 
+def _audit_eval_run(report: dict[str, Any], outcomes: list[CaseOutcome]) -> None:
+    """GOV/01: append one eval run (config + result) to the audit trail.
+
+    Before this, an eval run only produced an outputs report file; the link
+    between who ran what config and what it yielded was stitched manually.
+    Writing through audit_store keeps eval on the same three-backend /
+    concurrency-safe / idempotent-import chain as tool/auth/masking/hitl.
+    Never raises: an audit fault must not affect eval delivery.
+    """
+    try:
+        from app.core.security import audit_store
+
+        m = report.get("metrics", {})
+        audit_store.record("eval", {
+            "ts": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+            "event": "eval_run",
+            "mode": report.get("mode"),
+            "cases": report.get("cases"),
+            "ids": [o.case_id for o in outcomes],
+            "finish_rate": m.get("finish_rate"),
+            "pass_rate": m.get("pass_rate"),
+            "traceability_rate": m.get("traceability_rate"),
+            "hallucination_rate": m.get("hallucination_rate"),
+            "tokens_total": m.get("tokens_total"),
+            "cost_estimate_usd": m.get("cost_estimate_usd"),
+            "gates": report.get("gates"),
+            "frozen_dir": report.get("frozen_dir"),
+        })
+    except Exception:  # noqa: BLE001
+        logger.warning("eval audit write failed (ignored, not silent)", exc_info=True)
+
 
 def evaluate_case(case: GoldenCase, mode: str, session_id: str,
                   trace_dir=None, fixture_root=None, record_fixtures=None) -> CaseOutcome:
@@ -616,6 +767,24 @@ def evaluate_case(case: GoldenCase, mode: str, session_id: str,
     out.reflect_decision = state.reflection.decision if state.reflection else None
     out.report_text = state.report or ""
     out.report_len = len(out.report_text)
+
+    # ACCEPT/01 误报率：只读 metadata（Analyst 出口已跑过 audit），不重跑 audit。
+    # 默认关时不写 metadata → 字段保持默认（0 / None），对既有指标零影响。
+    try:
+        _acc = (getattr(state, "metadata", {}) or {}).get("acceptance_gate")
+        if isinstance(_acc, dict):
+            out.acceptance_failed = len(_acc.get("failed") or [])
+            out.acceptance_coverage = _acc.get("coverage")
+            # ACCEPT-03：严格口径交叉复核（_ground_numbers 同源出处真值）。
+            # gate 恒 pass（resolve_sql_source 存在即过 + auto_trace 补全）时，
+            # 这里仍能独立判出漏报——是"门禁敢收紧到 BLOCK"的前提证据。
+            _re = acceptance_gate_recheck(_acc, list(state.tool_results or []), findings)
+            if "error" not in _re:
+                out.gate_strict_ungrounded = _re["strict_ungrounded"]
+                out.gate_false_positive = _re["false_positive"]
+                out.gate_false_negative = _re["false_negative"]
+    except Exception:
+        pass  # 读失败不影响评测主流程
 
     # 过程数据：实际工具集合与成功率（工具轨迹断言）
     executed = list(state.tool_results or [])
@@ -852,6 +1021,10 @@ def evaluate(mode: str = "mock", trace_dir=None, *,
     judge_scores = [o.judge_score for o in judged]
     judge_avg = round(sum(judge_scores) / len(judge_scores), 3) if judge_scores else None
     judge_method = judged[0].judge_method if judged else None
+    # ACCEPT-03：gate 严格口径复核的聚合（漏报/误报率）。分母 0 → None（未定义 ≠ 0）。
+    gate_failed_n = sum(1 for o in outcomes if o.acceptance_failed > 0)
+    gate_fp_n = sum(1 for o in outcomes if o.gate_false_positive)
+    gate_fn_n = sum(1 for o in outcomes if o.gate_false_negative)
 
     # 从 trace 读回真实 token（网关 usage 上报到 span）
     prompt_tokens = sum(o.prompt_tokens for o in outcomes)
@@ -901,6 +1074,17 @@ def evaluate(mode: str = "mock", trace_dir=None, *,
             "tokens_total": prompt_tokens + completion_tokens,
             "cost_estimate_usd": cost_usd,
             "reflect_pass_rate": round(reflect_pass / n, 3),
+            # ACCEPT-03：误报率 = gate 判 failed 但复核后其实都有出处 / gate 触发数；
+            # 漏报率 = gate 判 pass 但存在查无出处 claim / gate 未触发数。
+            # 误报率低 → 可收紧到 BLOCK；漏报率高 → gate 结构性漏检（resolve 存在即过）。
+            "acceptance_gate_triggered": gate_failed_n,
+            "acceptance_gate_false_positive_rate": round(gate_fp_n / gate_failed_n, 3)
+            if gate_failed_n else None,
+            "acceptance_gate_false_negative_rate": round(
+                gate_fn_n / (len(scored) - gate_failed_n), 3)
+            if (len(scored) - gate_failed_n) else None,
+            "acceptance_gate_false_positive": gate_fp_n,
+            "acceptance_gate_false_negative": gate_fn_n,
             "judge_avg_score": judge_avg,
             "judge_method": judge_method,
             "judge_cases": len(judged),
@@ -922,6 +1106,7 @@ def evaluate(mode: str = "mock", trace_dir=None, *,
             record_from_report(report, badcase_dir)
         except Exception:  # 落盘失败不得影响评测本身
             pass
+    _audit_eval_run(report, outcomes)
     return report
 
 
@@ -1078,6 +1263,16 @@ def render_ci_markdown(report: dict[str, Any], comparison: Any,
 
 
 def main() -> None:
+    # Windows 控制台默认 GBK，编不了报告里的 ✅/❌ —— 先把 stdout/stderr 切到
+    # UTF-8（errors=replace 兜底），否则 `print(md)` 在写 `--out` 之前就崩，
+    # 跑了十几分钟的真实 eval 结果全部丢失（本轮实测踩到）。
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, "reconfigure", None)
+        if reconfigure:
+            try:
+                reconfigure(encoding="utf-8", errors="replace")
+            except Exception:
+                pass
     ap = argparse.ArgumentParser(description="Data Analyst Agent eval runner")
     ap.add_argument("--mode", choices=["mock", "real", "frozen"], default="mock",
                     help="mock | real | frozen（frozen 零网络零 key）")

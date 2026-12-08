@@ -51,9 +51,8 @@ def _ensure_schema(conn: sqlite3.Connection | None = None) -> None:
     if conn is None:
         conn = sqlite3.connect(_DB_PATH, check_same_thread=False)
     try:
-        conn.executescript(
-            """
-            CREATE TABLE IF NOT EXISTS jobs (
+        conn.execute(
+            """CREATE TABLE IF NOT EXISTS jobs (
                 id TEXT PRIMARY KEY,
                 owner_sub TEXT NOT NULL,
                 tenant_id TEXT NOT NULL,
@@ -61,7 +60,6 @@ def _ensure_schema(conn: sqlite3.Connection | None = None) -> None:
                 query_template TEXT NOT NULL,
                 schedule TEXT,
                 run_once_at TEXT,
-                next_fire_at TEXT,
                 webhook_url TEXT,
                 enabled INTEGER NOT NULL DEFAULT 1,
                 last_run_at TEXT,
@@ -69,12 +67,12 @@ def _ensure_schema(conn: sqlite3.Connection | None = None) -> None:
                 last_error TEXT,
                 retry_count INTEGER NOT NULL DEFAULT 0,
                 max_retries INTEGER NOT NULL DEFAULT 0,
+                next_fire_at TEXT,
                 created_at TEXT NOT NULL
-            );
-            CREATE INDEX IF NOT EXISTS idx_jobs_owner ON jobs(owner_sub);
-            CREATE INDEX IF NOT EXISTS idx_jobs_tenant ON jobs(tenant_id);
-            CREATE INDEX IF NOT EXISTS idx_jobs_next_fire ON jobs(enabled, next_fire_at);
-            CREATE TABLE IF NOT EXISTS job_runs (
+            )"""
+        )
+        conn.execute(
+            """CREATE TABLE IF NOT EXISTS job_runs (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 job_id TEXT NOT NULL,
                 started_at TEXT NOT NULL,
@@ -82,9 +80,7 @@ def _ensure_schema(conn: sqlite3.Connection | None = None) -> None:
                 status TEXT NOT NULL,
                 error TEXT,
                 duration_ms INTEGER
-            );
-            CREATE INDEX IF NOT EXISTS idx_job_runs_job ON job_runs(job_id, id DESC);
-            """
+            )"""
         )
         # 历史 jobs 表升级（加新列）—— 忽略已存在的列错误
         for col, typ in [
@@ -98,6 +94,18 @@ def _ensure_schema(conn: sqlite3.Connection | None = None) -> None:
             except sqlite3.OperationalError as exc:
                 if "duplicate column name" not in str(exc):
                     raise
+        # 建索引必须在补列之后：idx_jobs_next_fire 引用 next_fire_at，
+        # 若在补列前对旧表建该索引会抛 "no such column" 并让整个 schema 初始化
+        # 失败（此前 executescript 原子执行，建索引混在其中 → scheduler 启动即崩）。
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_jobs_owner ON jobs(owner_sub)")
+        conn.execute("CREATE INDEX IF NOT EXISTS idx_jobs_tenant ON jobs(tenant_id)")
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_jobs_next_fire "
+            "ON jobs(enabled, next_fire_at)"
+        )
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_job_runs_job ON job_runs(job_id, id DESC)"
+        )
         conn.commit()
     finally:
         if should_close:

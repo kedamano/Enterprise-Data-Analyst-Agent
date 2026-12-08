@@ -19,6 +19,7 @@ from __future__ import annotations
 import collections
 import json
 import logging
+import os
 import random
 import re
 import threading
@@ -362,6 +363,36 @@ class BaseLLM:
             )
         return self._do_complete(system, user, stage, json_mode, temperature)
 
+    def complete_with_tools(
+        self,
+        system: str,
+        user: str,
+        tools: list[dict],
+        tool_choice: Any = "auto",
+        stage: Stage = "",
+        temperature: Optional[float] = None,
+    ) -> dict[str, Any]:
+        """Native function-calling (protocol-level ``tools=`` / ``tool_choice=``).
+
+        Returns ``{"tool_calls": [{name, arguments}], "content": str}``; on models/
+        endpoints without function-calling support the subclass raises and callers
+        fall back to JSON-mode planning. MockLLM overrides with a deterministic reply.
+        """
+        return self._do_complete_with_tools(
+            system, user, tools, tool_choice, stage, temperature,
+        )
+
+    def _do_complete_with_tools(
+        self,
+        system: str,
+        user: str,
+        tools: list[dict],
+        tool_choice: Any,
+        stage: Stage,
+        temperature: Optional[float],
+    ) -> dict[str, Any]:
+        raise NotImplementedError
+
     def _do_complete(
         self,
         system: str,
@@ -414,6 +445,8 @@ class OpenAILLM(BaseLLM):
         stage: Stage,
         json_mode: bool,
         temperature: Optional[float],
+        tools: Optional[list[dict[str, Any]]] = None,
+        tool_choice: Any = "auto",
         usage: Optional[dict[str, int]] = None,
     ) -> str:
         from tenacity import retry, retry_if_exception, stop_after_attempt
@@ -433,12 +466,17 @@ class OpenAILLM(BaseLLM):
                 temperature=temperature if temperature is not None else self._settings.llm_temperature,
                 max_tokens=self._settings.llm_max_tokens,
                 timeout=self._settings.llm_timeout_s,
-                response_format={"type": "json_object"} if json_mode else None,
+                response_format={"type": "json_object"} if (json_mode and not tools) else None,
                 messages=[
                     {"role": "system", "content": system},
                     {"role": "user", "content": content},
                 ],
             )
+            # TOOL/01：原生 function-calling。``tools`` 非空时透传协议层参数；
+            # 协议要求 tools 与 response_format=json_object 互斥，故上面已关掉 json 模式。
+            if tools:
+                kwargs["tools"] = tools
+                kwargs["tool_choice"] = tool_choice
             if extra_body:
                 kwargs["extra_body"] = extra_body
             # D43：调用**之前**检查单会话 token 预算（拒绝下一次，而非事后报警）。
@@ -460,7 +498,9 @@ class OpenAILLM(BaseLLM):
                 # 于是不传 usage 的路径（如 judge）烧了 token 却从不计数 →
                 # 熔断永远不会触发。测试 `test_call_model_refuses_after_budget` 当场抓到。
                 token_budget.record(prompt_n + completion_n)
-            return resp.choices[0].message.content or ""
+            msg = resp.choices[0].message
+            # tools 模式返回完整 message，调用方需读取 msg.tool_calls / msg.content
+            return msg if tools else (msg.content or "")
 
         # Circuit breaker around the (internally-retried) call:
         # success → close/reset; failure → count; OPEN → skip network fast.
@@ -509,11 +549,58 @@ class OpenAILLM(BaseLLM):
             record_fallback(stage, exc)
             return MockLLM()._do_complete(system, user, stage, json_mode, temperature)
 
+    def _do_complete_with_tools(
+        self,
+        system: str,
+        user: str,
+        tools: list[dict[str, Any]],
+        tool_choice: Any = "auto",
+        stage: Stage = "",
+        temperature: Optional[float] = None,
+    ) -> dict[str, Any]:
+        """原生 function-calling 实现（TOOL/01）。
+
+        返回 ``{"tool_calls": [{name, arguments}], "content": str}``；
+        失败时沿用 ``_do_complete`` 的降级策略（mock + record_fallback），
+        mock 侧返回空 tool_calls，由上层回退到自研 JSON 计划器。
+        """
+        import json as _json
+
+        try:
+            msg = self._complete_chain(
+                system=system, content=user, stage=stage,
+                json_mode=False, temperature=temperature,
+                tools=tools, tool_choice=tool_choice,
+            )
+        except Exception as exc:
+            if isinstance(exc, CircuitOpenError):
+                logger.error("LLM circuit open (%s); skipping native tool call: %s", stage, exc)
+            if self._settings.llm_no_fallback:
+                raise
+            logger.error("native tool call failed (%s); falling back to mock: %s", stage, exc)
+            record_fallback(stage, exc)
+            return MockLLM()._do_complete_with_tools(system, user, tools, tool_choice, stage, temperature)
+
+        calls: list[dict[str, Any]] = []
+        for tc in (getattr(msg, "tool_calls", None) or []):
+            fn = getattr(tc, "function", None)
+            name = getattr(fn, "name", "") or ""
+            raw_args = getattr(fn, "arguments", "") or "{}"
+            try:
+                args = _json.loads(raw_args)
+            except Exception:
+                logger.warning("tool_call 参数非合法 JSON，置空（stage=%s, name=%s）: %r", stage, name, raw_args[:200])
+                args = {}
+            calls.append({"name": name, "arguments": args})
+        return {"tool_calls": calls, "content": getattr(msg, "content", "") or ""}
+
     def _complete_chain(
         self, *, system: str, content: Any, stage: Stage,
         json_mode: bool, temperature: Optional[float],
         primary: Optional[str] = None,
-    ) -> str:
+        tools: Optional[list[dict[str, Any]]] = None,
+        tool_choice: Any = "auto",
+    ) -> Any:
         usage: dict[str, int] = {}
         last: Optional[BaseException] = None
         chain = self._model_chain(primary or self._settings.llm_model)
@@ -529,6 +616,7 @@ class OpenAILLM(BaseLLM):
                 out = self._call_model(
                     model=model, system=system, content=content, stage=stage,
                     json_mode=json_mode, temperature=temperature, usage=usage,
+                    tools=tools, tool_choice=tool_choice,
                 )
                 record_llm_success()
                 self._record_usage(usage)
@@ -645,6 +733,19 @@ class MockLLM(BaseLLM):
         if isinstance(result, str):
             return result if not json_mode else json.dumps({"text": result})
         return json.dumps(result)
+
+    def _do_complete_with_tools(
+        self,
+        system: str,
+        user: str,
+        tools: list[dict[str, Any]],
+        tool_choice: Any = "auto",
+        stage: Stage = "",
+        temperature: Optional[float] = None,
+    ) -> dict[str, Any]:
+        """离线环境不支持原生 function-calling：返回空 tool_calls，
+        上层（Planner）据此回退到自研 JSON 计划器。"""
+        return {"tool_calls": [], "content": f"[mock:{stage}] （离线模式不支持原生 tool calling）"}
 
     def _stage_memory_summary(self, user: str) -> str:
         lines = [ln.strip() for ln in (user or "").splitlines() if ln.strip()]
@@ -911,6 +1012,24 @@ class MockLLM(BaseLLM):
 _llm: Optional[BaseLLM] = None
 
 
+def _test_forced_mock() -> bool:
+    """QUAR-GUARD/01：pytest 进程内默认强制 Mock，杜绝测试烧真钱。
+
+    烧钱事故（实测 $3.16，403 insufficient_user_quota）的通道：reporter/review
+    这批用例靠 ``monkeypatch`` 拦真客户端，全量 ordering 下 stub 失效 → 走真
+    ``get_llm()`` → 打上游 API。conftest 层的 mock 会被测试自己的 fixture
+    （``setenv(MOCK_LLM,false)`` + ``cache_clear``）覆盖，拦不住。这里是**唯一
+    咽喉**：只要在 pytest 进程内且未显式 ``DA_ALLOW_REAL_LLM=1``，一律 Mock——
+    把"烧真钱"降级成"测试假红"（假红可查，烧钱不可逆）。
+
+    生产不受影响：真实服务进程没有 ``PYTEST_CURRENT_TEST``。真实契约用例
+    （``llm_real``）由 conftest 在 setup 阶段显式 opt-in ``DA_ALLOW_REAL_LLM=1``。
+    """
+    if os.environ.get("DA_ALLOW_REAL_LLM", "").strip() == "1":
+        return False
+    return "PYTEST_CURRENT_TEST" in os.environ
+
+
 def get_llm(settings: Optional[Settings] = None) -> BaseLLM:
     """Return a cached LLM client: Mock → StageLLM → weighted RouterLLM → single OpenAILLM."""
     global _llm
@@ -918,7 +1037,7 @@ def get_llm(settings: Optional[Settings] = None) -> BaseLLM:
     if _llm is None:
         from .model_router import parse_routes
 
-        if settings.use_mock_llm:
+        if settings.use_mock_llm or _test_forced_mock():
             logger.info("Using MockLLM (no API key / MOCK_LLM=1)")
             _llm = MockLLM()
         elif settings.llm_routes and any(
