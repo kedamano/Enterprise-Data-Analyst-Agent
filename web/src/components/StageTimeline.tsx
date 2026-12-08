@@ -1,49 +1,38 @@
 import { useState } from "react";
-import type { ReactNode } from "react";
 import { Timeline } from "@/components/ui/timeline";
 import type { TimelineTone } from "@/components/ui/timeline";
 import {
   CheckCircle2,
-  Loader2,
   XCircle,
   Wrench,
   Sparkles,
   ChevronDown,
   ChevronUp,
   ListChecks,
+  Bot,
+  Database,
+  Table,
+  Clock,
+  AlertCircle,
 } from "@/components/icons";
-import type { AgentEvent, StepInfo } from "@/lib/api";
+import type { AgentEvent } from "@/lib/api";
 import { stageLabel } from "@/lib/api";
 
-function StepCard({ step }: { step: StepInfo }) {
-  const ok = step.status === "SUCCESS";
-  const fail = step.status === "FAILED" || step.status === "ERROR";
-  return (
-    <div className="rounded-control border border-rule bg-canvas px-3.5 py-2.5 text-small leading-snug">
-      <div className="flex items-center gap-2">
-        <Wrench className="h-4 w-4 text-brand" />
-        <span className="font-medium text-ink">{step.tool}</span>
-        {ok && <CheckCircle2 className="h-4 w-4 text-verified" />}
-        {fail && <XCircle className="h-4 w-4 text-danger" />}
-        {!ok && !fail && (
-          <Loader2 className="h-4 w-4 animate-spin text-brand" />
-        )}
-        {typeof step.execution_time_ms === "number" && (
-          <span className="ml-auto text-small text-ink-3 tabular-nums">
-            {(step.execution_time_ms / 1000).toFixed(2)}s
-          </span>
-        )}
-      </div>
-      {step.digest && (
-        <p className="mt-1.5 font-mono text-small leading-snug text-ink-3 line-clamp-3">
-          {step.digest}
-        </p>
-      )}
-      {step.error && (
-        <p className="mt-1.5 text-small leading-snug text-danger">{step.error}</p>
-      )}
-    </div>
-  );
+/** 工具名 → 图标：让"这一步做了什么"在流里一眼可辨。 */
+function toolIcon(tool: string) {
+  const t = (tool || "").toLowerCase();
+  if (t.includes("sql") || t.includes("query")) {
+    return <Database className="h-3.5 w-3.5 text-ink-3" />;
+  }
+  if (t.includes("python") || t.includes("code") || t.includes("freeform")) {
+    return <Table className="h-3.5 w-3.5 text-ink-3" />;
+  }
+  return <Wrench className="h-3.5 w-3.5 text-ink-3" />;
+}
+
+function fmtDuration(ms: number): string {
+  if (ms < 1000) return `${Math.round(ms)}ms`;
+  return `${(ms / 1000).toFixed(2)}s`;
 }
 
 export function StageTimeline({
@@ -54,6 +43,8 @@ export function StageTimeline({
   defaultExpanded?: boolean;
 }) {
   const [expanded, setExpanded] = useState(defaultExpanded ?? false);
+  /** 展开某一行详情（扁平流里点一行看全文，不跳回嵌套卡片）。 */
+  const [openRow, setOpenRow] = useState<number | null>(null);
 
   const execEvents = events.filter((e) => e.status === "EXECUTE" && e.step);
   const execTools = execEvents.map((e) => e.step?.tool).filter(Boolean) as string[];
@@ -106,52 +97,110 @@ export function StageTimeline({
   }
 
   const data = events.map((ev, i) => {
-    const isExec = ev.status === "EXECUTE" && ev.step;
+    const isExec = ev.status === "EXECUTE" && !!ev.step;
     const terminal =
       ev.status === "FINISH" || ev.status === "ERROR" || ev.status === "FAILED";
     const isRunning = !terminal && i === events.length - 1;
 
-    let content: ReactNode;
+    let content: React.ReactNode = null;
+    let title = stageLabel(ev.status);
+    let icon: React.ReactNode = null;
+    let duration: string | undefined;
+
     if (isExec && ev.step) {
-      content = <StepCard step={ev.step} />;
-    } else if (ev.status === "UNDERSTAND" && ev.objective) {
+      const step = ev.step;
+      const tool = step.tool ?? stageLabel(ev.status);
+      title = tool;
+      icon = toolIcon(tool);
+      if (typeof step.execution_time_ms === "number") {
+        duration = fmtDuration(step.execution_time_ms);
+      }
+      // 摘要常驻一行（截断），全文按需展开——避免每行都是一张卡片。
+      const digest = step.digest?.trim();
+      const hasMore = Boolean(digest && digest.length > 90);
+      const open = openRow === i;
       content = (
-        <p className="rounded-control border border-rule bg-canvas px-3.5 py-2 text-small leading-snug text-ink-2">
-          <span className="text-ink-3">业务目标 · </span>
-          {ev.objective}
-        </p>
+        <>
+          {digest && (
+            <p
+              className={`mt-0.5 font-mono text-small leading-snug text-ink-3 ${
+                open ? "whitespace-pre-wrap break-words" : "truncate"
+              }`}
+            >
+              {digest}
+            </p>
+          )}
+          {step.error && (
+            <p className="mt-0.5 text-small leading-snug text-danger">{step.error}</p>
+          )}
+          {hasMore && (
+            <button
+              onClick={(e) => {
+                e.stopPropagation();
+                setOpenRow(open ? null : i);
+              }}
+              className="mt-0.5 inline-flex items-center gap-0.5 text-small text-brand transition hover:underline"
+            >
+              {open ? "收起详情" : "展开详情"}
+              {open ? (
+                <ChevronUp className="h-3 w-3" />
+              ) : (
+                <ChevronDown className="h-3 w-3" />
+              )}
+            </button>
+          )}
+        </>
+      );
+    } else if (ev.status === "UNDERSTAND" && ev.objective) {
+      title = "理解业务目标";
+      icon = <Bot className="h-3.5 w-3.5 text-ink-3" />;
+      content = (
+        <p className="mt-0.5 text-small leading-snug text-ink-2">{ev.objective}</p>
       );
     } else if (ev.status === "PLAN") {
+      title = "生成分析计划";
+      icon = <Sparkles className="h-3.5 w-3.5 text-brand" />;
       content = (
-        <p className="rounded-control border border-rule bg-canvas px-3 py-1.5 text-small leading-snug text-ink-3">
-          <Sparkles className="mr-1 inline h-4 w-4 -translate-y-px text-brand" />
+        <p className="mt-0.5 text-small leading-snug text-ink-3">
           已生成分析计划，将依次调用工具取证。
         </p>
       );
     } else if (ev.status === "REPORT") {
+      title = "撰写分析报告";
+      icon = <Sparkles className="h-3.5 w-3.5 text-brand" />;
       content = (
-        <p className="rounded-control border border-rule-strong bg-brand-soft px-3.5 py-2 text-small leading-snug text-brand">
-          正在撰写业务报告…
+        <p className="mt-0.5 text-small leading-snug text-brand">正在撰写业务报告…</p>
+      );
+    } else if (ev.status === "CLARIFY") {
+      title = "等待澄清";
+      icon = <AlertCircle className="h-3.5 w-3.5 text-attention" />;
+      content = (
+        <p className="mt-0.5 text-small leading-snug text-attention">
+          需要你补充口径后才能继续。
         </p>
       );
     } else if (terminal) {
+      title = ev.status === "FINISH" ? "分析完成" : "流程终止";
+      icon =
+        ev.status === "FINISH" ? (
+          <CheckCircle2 className="h-3.5 w-3.5 text-verified" />
+        ) : (
+          <XCircle className="h-3.5 w-3.5 text-danger" />
+        );
       content = (
-        <p className="rounded-control border border-rule bg-canvas px-3.5 py-2 text-small leading-snug text-ink-3">
-          {ev.status === "FINISH" ? "分析完成，报告已生成。" : "流程异常终止。"}
+        <p className="mt-0.5 text-small leading-snug text-ink-3">
+          {ev.status === "FINISH" ? "报告已生成，见下方结果。" : "流程异常终止。"}
         </p>
       );
     } else {
+      title = stageLabel(ev.status);
+      icon = <Clock className="h-3.5 w-3.5 text-ink-3" />;
       content = (
-        <p className="text-small leading-snug text-ink-3">
+        <p className="mt-0.5 text-small leading-snug text-ink-3">
           {stageLabel(ev.status)}…
         </p>
       );
     }
-
-    const title =
-      ev.status === "EXECUTE" && ev.step?.tool
-        ? `执行 · ${ev.step.tool}`
-        : stageLabel(ev.status);
 
     let tone: TimelineTone = "idle";
     if (ev.status === "ERROR" || ev.status === "FAILED") {
@@ -160,30 +209,25 @@ export function StageTimeline({
       tone = "error";
     } else if (isRunning) {
       tone = "active";
-    } else if (ev.status === "REPORT") {
-      tone = "warn";
-    } else if (ev.status === "CLARIFY") {
+    } else if (ev.status === "REPORT" || ev.status === "CLARIFY") {
       tone = "warn";
     } else if (ev.status === "FINISH") {
       tone = "success";
-    } else if (
-      ev.status === "EXECUTE" &&
-      ev.step?.status === "SUCCESS"
-    ) {
+    } else if (ev.status === "EXECUTE" && ev.step?.status === "SUCCESS") {
       tone = "success";
-    } else if (["INIT", "UNDERSTAND", "PLAN", "ANALYZE", "REFLECT"].includes(ev.status)) {
+    } else if (
+      ["INIT", "UNDERSTAND", "PLAN", "ANALYZE", "REFLECT"].includes(ev.status)
+    ) {
       tone = "success";
     }
 
-    return { title, content, tone };
+    return { title, content, tone, icon, duration };
   });
 
   return (
     <div>
-      <div className="mb-2.5 flex items-center justify-between">
-        <span className="text-small font-medium text-ink-3">
-          执行过程
-        </span>
+      <div className="mb-2 flex items-center justify-between">
+        <span className="text-small font-medium text-ink-3">执行过程</span>
         <button
           onClick={() => setExpanded(false)}
           className="inline-flex items-center gap-1 rounded-control border border-rule bg-white px-2.5 py-1.5 text-small text-ink-3 transition hover:border-rule-strong hover:text-ink"

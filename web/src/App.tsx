@@ -268,6 +268,12 @@ export default function App() {
 
   const abortRef = useRef<AbortController | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
+  /** 内容容器：高度变了就说明有新东西长出来 → 需要重新贴底 */
+  const contentRef = useRef<HTMLDivElement | null>(null);
+  /** ACT-STREAM/01：用户是否"贴着底部"。
+      此前每次消息更新都无条件滚到底——用户想回看上面某条结论时，
+      新事件会把视口硬拽走。现在只在用户本就贴着底部时跟随。 */
+  const stickToBottomRef = useRef(true);
 
   useEffect(() => {
     const m = window.location.hash.match(/#conv=([\w-]+)/);
@@ -282,8 +288,46 @@ export default function App() {
   );
 
   useEffect(() => {
-    scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight });
+    const el = scrollRef.current;
+    if (!el) return;
+    if (stickToBottomRef.current) {
+      el.scrollTo({ top: el.scrollHeight });
+    }
   }, [active?.messages]);
+
+  /** 切换会话 = 用户主动换上下文，回到底部并恢复跟随。 */
+  useEffect(() => {
+    stickToBottomRef.current = true;
+  }, [activeId]);
+
+  /** 记录用户是否手动上滚离开底部；回到底部则恢复跟随。 */
+  const handleScroll = useCallback(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    const distanceToBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+    stickToBottomRef.current = distanceToBottom <= 120;
+  }, []);
+
+  /** ACT-STREAM/01：内容**变高**就重新贴底。
+      只在 [messages] 变化时滚一次是不够的——报告是 markdown，
+      渲染完比占位文本高得多，等那一帧长出来时视口已经停在半截，
+      "执行一条、往下翻一页"就断了。
+      同时观察滚动容器本身：流式时 composer 换成「正在分析」条，
+      容器高度一变，已贴底的位置又偏了。
+      依赖 view：切到别的页再切回来时容器会重建，需要重新挂观察。 */
+  useEffect(() => {
+    const el = scrollRef.current;
+    const content = contentRef.current;
+    if (!el || !content) return;
+    const ro = new ResizeObserver(() => {
+      if (stickToBottomRef.current) {
+        el.scrollTo({ top: el.scrollHeight });
+      }
+    });
+    ro.observe(content);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [view]);
 
   const patchConversation = useCallback(
     (id: string, fn: (c: Conversation) => Conversation) => {
@@ -523,7 +567,6 @@ export default function App() {
           />
 
           <main className="relative flex min-w-0 flex-1 flex-col bg-canvas">
-            {view === "chat" && <BudgetBar />}
             {view !== "chat" ? (
               <div className="min-h-0 flex-1 overflow-hidden">
                 {view === "knowledge" && <KnowledgeView />}
@@ -570,33 +613,44 @@ export default function App() {
               </div>
             </header>
 
-            <div ref={scrollRef} className="flex-1 overflow-y-auto">
-              {!active || active.messages.length === 0 ? (
-                <Welcome
-                  onPick={send}
-                  onUpload={() => setView("files")}
-                  onAddKnowledge={() => setView("knowledge")}
-                  onDataSources={() => setView("datasources")}
-                />
-              ) : (
-                <div className="mx-auto flex max-w-5xl flex-col gap-4 px-5 py-6">
-                  {active.messages.map((m) => (
-                    <ChatMessage
-                      key={m.id}
-                      message={m}
-                      sessionId={active.id}
-                      onAnswer={(answer) => {
-                        // CLARIFY/01：回答即发下一轮，后端会带着 pending 澄清继续跑
-                        patchMessage(active.id, m.id, (msg) => ({
-                          ...msg,
-                          answered: true,
-                        }));
-                        void send(answer);
-                      }}
-                    />
-                  ))}
-                </div>
-              )}
+              {/* 用量条：贴在 header **之下**（不是之上）——
+                  否则会把 header 顶离与侧栏头部的对齐位 */}
+              {view === "chat" && <BudgetBar />}
+
+            <div
+              ref={scrollRef}
+              onScroll={handleScroll}
+              data-testid="chat-scroll"
+              className="flex-1 overflow-y-auto"
+            >
+              <div ref={contentRef}>
+                {!active || active.messages.length === 0 ? (
+                  <Welcome
+                    onPick={send}
+                    onUpload={() => setView("files")}
+                    onAddKnowledge={() => setView("knowledge")}
+                    onDataSources={() => setView("datasources")}
+                  />
+                ) : (
+                  <div className="mx-auto flex max-w-5xl flex-col gap-4 px-5 py-6">
+                    {active.messages.map((m) => (
+                      <ChatMessage
+                        key={m.id}
+                        message={m}
+                        sessionId={active.id}
+                        onAnswer={(answer) => {
+                          // CLARIFY/01：回答即发下一轮，后端会带着 pending 澄清继续跑
+                          patchMessage(active.id, m.id, (msg) => ({
+                            ...msg,
+                            answered: true,
+                          }));
+                          void send(answer);
+                        }}
+                      />
+                    ))}
+                  </div>
+                )}
+              </div>
             </div>
 
             {/* 底部 composer —— 白底 + 阴影 + 顶部细线（宽度与消息流对齐，避免上下错位） */}

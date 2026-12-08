@@ -70,4 +70,42 @@ describe("StageTimeline", () => {
     render(<StageTimeline events={E_FINISH} defaultExpanded />);
     expect(screen.getByText("执行过程")).toBeInTheDocument();
   });
+
+  it("展开态：工具行展示工具名与耗时（ACT-STREAM/01 扁平活动流）", () => {
+    const events: AgentEvent[] = [
+      {
+        type: "STEP",
+        status: "EXECUTE",
+        step: { step_id: "n1", tool: "SQL查询", status: "SUCCESS", execution_time_ms: 1230 },
+        parallel: null,
+        data: null,
+      },
+    ];
+    render(<StageTimeline events={events} defaultExpanded />);
+    expect(screen.getByText("SQL查询")).toBeInTheDocument();
+    expect(screen.getByText("1.23s")).toBeInTheDocument();
+  });
+
+  it("展开态：长摘要默认截断，点'展开详情'后显示全文", () => {
+    const long = "x".repeat(200);
+    const events: AgentEvent[] = [
+      {
+        type: "STEP",
+        status: "EXECUTE",
+        step: { step_id: "n1", tool: "SQL查询", status: "SUCCESS", digest: long },
+        parallel: null,
+        data: null,
+      },
+    ];
+    render(<StageTimeline events={events} defaultExpanded />);
+    const toggle = screen.getByRole("button", { name: /展开详情/ });
+    expect(toggle).toBeInTheDocument();
+    fireEvent.click(toggle);
+    expect(screen.getByRole("button", { name: /收起详情/ })).toBeInTheDocument();
+  });
+
+  it("展开态：终止帧给出'分析完成'结论行", () => {
+    render(<StageTimeline events={E_FINISH} defaultExpanded />);
+    expect(screen.getByText("分析完成")).toBeInTheDocument();
+  });
 });

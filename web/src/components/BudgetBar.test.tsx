@@ -93,9 +93,9 @@ describe("BudgetBar", () => {
 
     render(<BudgetBar />);
 
-    // 两个 SkeletonLine 都带 aria-hidden
+    // 紧凑单行布局 → 一个 SkeletonLine，带 aria-hidden
     const skeletons = document.querySelectorAll('[aria-hidden="true"]');
-    expect(skeletons.length).toBe(2);
+    expect(skeletons.length).toBe(1);
   });
 
   it("ratio 为 0 时：显示 0 / <limit> 且进度条宽度 0%", async () => {

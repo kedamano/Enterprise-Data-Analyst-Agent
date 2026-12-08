@@ -46,22 +46,22 @@ describe("Timeline", () => {
 
   it("默认 tone=idle 条目使用规则灰点 class", () => {
     const result = render(<Timeline data={[sampleData[0]]} />);
-    expect(result.container.querySelector(".bg-rule.border-rule-strong")).toBeTruthy();
+    expect(result.container.querySelector(".bg-rule-strong")).toBeTruthy();
   });
 
   it("active tone 条目圆点含 brand 配色", () => {
     const result = render(<Timeline data={[sampleData[1]]} />);
-    expect(result.container.querySelector(".bg-brand.border-brand")).toBeTruthy();
+    expect(result.container.querySelector(".bg-brand")).toBeTruthy();
   });
 
   it("success tone 条目圆点含 verified 配色", () => {
     const result = render(<Timeline data={[sampleData[2]]} />);
-    expect(result.container.querySelector(".bg-verified.border-verified")).toBeTruthy();
+    expect(result.container.querySelector(".bg-verified")).toBeTruthy();
   });
 
   it("error tone 条目圆点含 danger 配色", () => {
     const result = render(<Timeline data={[sampleData[3]]} />);
-    expect(result.container.querySelector(".bg-danger.border-danger")).toBeTruthy();
+    expect(result.container.querySelector(".bg-danger")).toBeTruthy();
   });
 
   it("warn tone 条目标题文字使用 attention 色", () => {
@@ -79,6 +79,7 @@ describe("Timeline", () => {
 
   it("空数组数据不报错", () => {
     const result = render(<Timeline data={[]} />);
-    expect(result.container.querySelector(".max-w-7xl")).toBeTruthy();
+    // 扁平活动流：空数据仍渲染 <ol> 骨架，不抛错
+    expect(result.container.querySelector("ol")).toBeTruthy();
   });
 });

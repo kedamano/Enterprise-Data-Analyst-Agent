@@ -22,6 +22,39 @@ function formatTokens(n: number): string {
   return String(n);
 }
 
+/**
+ * 单条用量计：标签 + 数值 + 迷你进度条。
+ *
+ * 用量是**参考信息**而不是主内容，压成一行塞在 header 之下，
+ * 既不跟对话标题抢注意力，也不用为它让出几十像素的竖向空间。
+ */
+function Meter({
+  label,
+  used,
+  limit,
+  ratio,
+}: {
+  label: string;
+  used: number;
+  limit: number;
+  ratio: number;
+}) {
+  return (
+    <span className="flex items-center gap-1.5">
+      <span className="text-[11px] text-ink-3">{label}</span>
+      <span className={`text-[11px] tabular-nums ${ratioTextColor(ratio)}`}>
+        {formatTokens(used)} / {formatTokens(limit)}
+      </span>
+      <span className="h-1 w-11 overflow-hidden rounded-full bg-canvas">
+        <span
+          className={`block h-full rounded-full transition-all ${ratioColor(ratio)}`}
+          style={{ width: `${Math.min(100, ratio * 100)}%` }}
+        />
+      </span>
+    </span>
+  );
+}
+
 export function BudgetBar() {
   const [usage, setUsage] = useState<BudgetUsage | null>(null);
   const [config, setConfig] = useState<BudgetConfig | null>(null);
@@ -44,9 +77,8 @@ export function BudgetBar() {
   // mock 模式（config.enabled=false 或 usage 有特定标记）或 loading 分支
   if (loading) {
     return (
-      <div className="space-y-2 border-b border-rule bg-white px-4 py-2.5">
-        <SkeletonLine className="h-3 w-3/5" />
-        <SkeletonLine className="h-3 w-2/5" />
+      <div className="flex items-center gap-4 border-b border-rule bg-white px-4 py-2">
+        <SkeletonLine className="h-3 w-32" />
       </div>
     );
   }
@@ -62,45 +94,25 @@ export function BudgetBar() {
   const monthlyExceeded = monthlyRatio >= 1.0;
 
   return (
-    <div className="border-b border-rule bg-white px-4 py-2">
-      <div className="flex items-center justify-between">
-        <span className="text-micro font-medium text-ink-2">用量</span>
-        {(dailyExceeded || monthlyExceeded) && (
-          <span className="rounded-full border border-danger bg-danger-soft px-1.5 py-0.5 text-[10px] font-semibold text-danger">
-            已超限
-          </span>
-        )}
-      </div>
-      {/* 日用量条 */}
-      <div className="mt-1.5">
-        <div className="mb-0.5 flex items-center justify-between text-[11px] text-ink-3">
-          <span>日</span>
-          <span className={ratioTextColor(dailyRatio)}>
-            {formatTokens(usage?.user_daily_used ?? 0)} / {formatTokens(config.per_user_daily_tokens)}
-          </span>
-        </div>
-        <div className="h-1.5 w-full overflow-hidden rounded-full bg-canvas">
-          <div
-            className={`h-full rounded-full transition-all ${ratioColor(dailyRatio)}`}
-            style={{ width: `${Math.min(100, dailyRatio * 100)}%` }}
-          />
-        </div>
-      </div>
-      {/* 月用量条 */}
-      <div className="mt-1.5">
-        <div className="mb-0.5 flex items-center justify-between text-[11px] text-ink-3">
-          <span>月</span>
-          <span className={ratioTextColor(monthlyRatio)}>
-            {formatTokens(usage?.tenant_monthly_used ?? 0)} / {formatTokens(config.per_tenant_monthly_tokens)}
-          </span>
-        </div>
-        <div className="h-1.5 w-full overflow-hidden rounded-full bg-canvas">
-          <div
-            className={`h-full rounded-full transition-all ${ratioColor(monthlyRatio)}`}
-            style={{ width: `${Math.min(100, monthlyRatio * 100)}%` }}
-          />
-        </div>
-      </div>
+    <div className="flex shrink-0 items-center gap-4 border-b border-rule bg-white px-4 py-1.5">
+      <span className="text-micro font-medium text-ink-2">用量</span>
+      <Meter
+        label="日"
+        used={usage?.user_daily_used ?? 0}
+        limit={config.per_user_daily_tokens}
+        ratio={dailyRatio}
+      />
+      <Meter
+        label="月"
+        used={usage?.tenant_monthly_used ?? 0}
+        limit={config.per_tenant_monthly_tokens}
+        ratio={monthlyRatio}
+      />
+      {(dailyExceeded || monthlyExceeded) && (
+        <span className="rounded-full border border-danger bg-danger-soft px-1.5 py-0.5 text-[10px] font-semibold text-danger">
+          已超限
+        </span>
+      )}
     </div>
   );
 }

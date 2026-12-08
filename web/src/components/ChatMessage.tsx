@@ -204,16 +204,18 @@ export function ChatMessage({ message, sessionId, onAnswer }: {
           </div>
         )}
 
-        {message.events && message.events.length > 0 && (
-          <div className="mb-3 rounded-panel border border-rule bg-white px-3 py-3 shadow-sm ">
-            <StageTimeline events={message.events} defaultExpanded={!isDone} />
-          </div>
-        )}
-
         {!message.done && !message.events?.length && !message.error && (
           <div className="flex items-center gap-2.5 text-body text-ink-3">
             <span className="h-2 w-2 animate-pulse rounded-full bg-brand" />
             正在连接智能体…
+          </div>
+        )}
+
+        {/* ACT-STREAM/01：执行过程移到报告**下方**——先给结论，再给过程。
+            此前过程在上、报告在下，用户要滚过整条流水才能看到答案。 */}
+        {message.events && message.events.length > 0 && (
+          <div className="mt-3 rounded-panel border border-rule bg-white px-3 py-3 shadow-sm ">
+            <StageTimeline events={message.events} defaultExpanded={!isDone} />
           </div>
         )}
       </div>
