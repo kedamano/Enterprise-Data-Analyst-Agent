@@ -72,6 +72,11 @@ class GoldenCase:
     # LLM-judge（docs 对标 Gap §七）：评判「答案对不对」，而非仅字段命中。
     # 0.0 = 不要求 judge；>0 = 要求 judge_case().score >= 该阈值（离线 rubric 或真 LLM）。
     judge_min_score: float = 0.0
+    # --- CONVERSE/01 对话快路径断言 ---
+    # 本轮**绝不允许**调用的工具（身份/闲聊不应触碰 schema_search / sql_query 等）
+    forbidden_tools: tuple[str, ...] = ()
+    # 本轮绝不允许执行任何 SQL（对话快路径的核心收益：零取数）
+    expect_no_sql: bool = False
 
 
 # 业务断言在 real 模式生效（mock 不保证具体业务内容）。
@@ -310,5 +315,61 @@ ANALYST_GOLDEN: tuple[GoldenCase, ...] = (
     ),
 )
 
-# 合并：原 5 条基线 + E6/01 分析师能力 10 条 + E7 新增 5 条
-GOLDEN: tuple[GoldenCase, ...] = _BASE_GOLDEN + ANALYST_GOLDEN
+# --- CONVERSE/01 对话快路径基线（mock 可验证，无需真实 LLM）---
+# 这些用例的价值不在"答案写得好不好"，而在**过程不变量**：
+# 身份/寒暄/超范围问题必须零工具、零 SQL、零 LLM，直接 FINISH。
+# 最后一条是**非干扰对照**——证明快路径不会把真实业务问题误吞掉。
+CONVERSE_GOLDEN: tuple[GoldenCase, ...] = (
+    GoldenCase(
+        id="c_identity",
+        query="你是谁",
+        forbidden_tools=("schema_search", "sql_query", "freeform", "python_analysis"),
+        expect_no_sql=True,
+        must_find=("数据分析",),
+        tags=("conversation", "identity"),
+    ),
+    GoldenCase(
+        id="c_capability",
+        query="你能做什么",
+        forbidden_tools=("schema_search", "sql_query", "freeform"),
+        expect_no_sql=True,
+        must_find=("数据",),
+        tags=("conversation", "capability"),
+    ),
+    GoldenCase(
+        id="c_greeting",
+        query="你好",
+        forbidden_tools=("schema_search", "sql_query"),
+        expect_no_sql=True,
+        tags=("conversation", "greeting"),
+    ),
+    GoldenCase(
+        id="c_thanks",
+        query="谢谢",
+        forbidden_tools=("schema_search", "sql_query"),
+        expect_no_sql=True,
+        tags=("conversation", "greeting"),
+    ),
+    GoldenCase(
+        id="c_out_of_scope",
+        query="讲个笑话",
+        forbidden_tools=("schema_search", "sql_query"),
+        expect_no_sql=True,
+        must_not_appear=("数据分析报告",),
+        tags=("conversation", "off_scope"),
+    ),
+    GoldenCase(
+        id="c_business_not_swallowed",
+        query="你是谁负责营收分析",
+        # 关键非干扰对照：含「你是谁」但本质是业务问题，必须回落重链取数，
+        # 不能被快路径误判成自我介绍。
+        expected_tools=("schema_search",),
+        tags=("conversation", "non_interference"),
+    ),
+)
+
+# 合并：原基线 + E6/01 分析师能力 + E7 新增 + CONVERSE/01 对话快路径。
+# runner / switch_matrix 都读本变量，对话用例随之进入统一基线（mock 可验证）。
+GOLDEN: tuple[GoldenCase, ...] = _BASE_GOLDEN + ANALYST_GOLDEN + CONVERSE_GOLDEN
+# 兼容别名：保留显式命名，供只关心"含对话基线"的调用方引用。
+GOLDEN_WITH_CONVERSE: tuple[GoldenCase, ...] = GOLDEN

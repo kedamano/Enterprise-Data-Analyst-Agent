@@ -37,6 +37,7 @@ from .nodes import (
     run_reporter,
 )
 from .self_consistency import sample_analyst
+from .modes import is_conversation_query, terminal_conversation
 
 logger = logging.getLogger("da.graph")
 
@@ -360,6 +361,11 @@ def _state_to_messages_proxy(state: AgentState) -> list[dict]:
 def _drive_sync(state: AgentState) -> AgentState:
     """Context → Planner → Executor* → Analyst → Reflection（REPLAN→Planner）→ Reporter."""
     settings = get_settings()
+    # CONVERSE/01：身份/寒暄/超范围问题走确定性对话快路径。
+    # 必须在 run_context 之前短路——否则它会先跑一次完整规划再被轻终端截断，
+    # 白耗 LLM 调用，也拿不到"零工具"的保证。
+    if is_conversation_query(state.user_query):
+        return terminal_conversation(state)
     # PIPELINE-WALL/01：起点设在驱动函数最顶部，覆盖整条 pipeline（含 context/planner），
     # 否则第一次循环前的耗时（mock 单轮即可达 2-3s）不计入总闸。
     _t0 = time.monotonic()
@@ -557,6 +563,19 @@ def run_analysis(session_id: str, user_query: str, history: list | None = None,
         pass
     _is_parametric = has_parametric_values(user_query)
     _skip_semantic = _is_followup or _is_parametric
+    # CONVERSE/01：对话快路径必须**绕过两级缓存**（读与写都不参与）。
+    # 否则一次早期"你是谁"跑出的重链报告被缓存后，之后永远返回那份 177 秒的
+    # 旧结果，快路径改不动已落库的旧答案。
+    _is_conversation = is_conversation_query(user_query)
+
+    if _is_conversation:
+        state = _new_state(session_id, user_query, history, force_full_rerun, skill_ids,
+                           expert_ids)
+        with trace_run(run_id=state.session_id):
+            final = terminal_conversation(state)
+        _attach_llm_fallbacks(final)
+        checkpoint_save(final)  # 可回放/可续跑（best-effort）
+        return final
 
     if _cache_enabled() and not force_full_rerun and session_id and not _is_followup:
         cached = get_cached(session_id, user_query)
@@ -687,6 +706,19 @@ def _stream_analysis_inner(session_id: str, user_query: str, history: list | Non
     # 只有 response_cache 才叫 enabled。此处曾误写成 enabled → ImportError 直接
     # 打穿流式入口（前端只看到"流程异常终止"），故不导入本函数用不到的 put_semantic。
     from .semantic_cache import semantic_enabled as _semantic_enabled, get_semantic
+
+    # CONVERSE/01：流式路径同样先出 INIT 帧，再走确定性对话快路径。
+    # 前端据此立即渲染"对话中"，随后 FINISH 帧带 report 落底。
+    if is_conversation_query(user_query):
+        state = _new_state(session_id, user_query, history, force_full_rerun, skill_ids,
+                           expert_ids)
+        state.status = "INIT"
+        # 用独立快照发 INIT 帧：后面 terminal_conversation 会原地改同一个 state，
+        # 共用引用会让首帧状态被终态覆盖（下游拿到的 INIT 帧其实已是 FINISH）。
+        yield state.model_copy(deep=True)
+        with trace_run(run_id=state.session_id):
+            yield _attach_llm_fallbacks(terminal_conversation(state))
+        return
 
     # ---- Semantic 缓存（流式入口同样要快）----
     if _semantic_enabled() and not force_full_rerun and session_id:

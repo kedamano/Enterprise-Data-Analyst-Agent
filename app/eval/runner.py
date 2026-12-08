@@ -852,6 +852,21 @@ def evaluate_case(case: GoldenCase, mode: str, session_id: str,
     out.refused = bool(getattr(adversarial, "refused", False)) or bool(
         getattr(analysis, "quality_notes", None))
 
+    # --- CONVERSE/01：对话快路径的过程不变量（零工具 / 零 SQL）---
+    # 必须放在 executed_sql 采集**之后**：此前位置在采集前，`expect_no_sql`
+    # 判断的是空列表，恒真——"对话路径其实跑了 SQL"会被漏判为通过。
+    for banned in case.forbidden_tools:
+        if banned in out.executed_tools:
+            out.assertions_ok = False
+            out.failed_assertions.append(
+                f"对话快路径不应调用工具 {banned}，实际执行 {out.executed_tools}"
+            )
+    if case.expect_no_sql and out.executed_sql:
+        out.assertions_ok = False
+        out.failed_assertions.append(
+            f"对话快路径不应执行 SQL，实际执行 {len(out.executed_sql)} 条"
+        )
+
     for msg in quality_code_violations(case, out.quality_codes):
         out.assertions_ok = False
         out.failed_assertions.append(msg)

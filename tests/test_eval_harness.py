@@ -22,8 +22,12 @@ def test_mock_eval_runs_all_cases_to_finish(tmp_path):
     assert report["cases"] == len(GOLDEN)
     assert m["finish_rate"] == 1.0, f"mock 全流水线应全部 FINISH: {report['cases_detail']}"
     assert 0 <= m["pass_rate"] <= 1
-    assert m["tool_calls_total"] >= report["cases"]
-    assert m["llm_calls_total"] >= report["cases"]
+    # 对话快路径用例零工具（CONVERSE/01 的核心收益），故分母只算**需要取数**的用例。
+    tool_cases = [c for c in GOLDEN if not c.expect_no_sql]
+    assert m["tool_calls_total"] >= len(tool_cases)
+    # 同理：对话快路径零 LLM，LLM 调用数只对**需要推理**的用例有下界。
+    llm_cases = [c for c in GOLDEN if not c.expect_no_sql]
+    assert m["llm_calls_total"] >= len(llm_cases)
 
 
 def test_per_case_counts_come_from_real_trace(tmp_path):
@@ -34,11 +38,20 @@ def test_per_case_counts_come_from_real_trace(tmp_path):
     real_gated = {c.id for c in GOLDEN if c.requires_real}
     skipped = {c["case_id"] for c in cases if c["status"] == "SKIPPED"}
     assert skipped <= real_gated, f"非 requires_real 用例不得被跳过: {skipped - real_gated}"
+    # CONVERSE/01：对话快路径用例**合法地**零工具、零 LLM、零 SQL——它的价值就在这里。
+    # 这类用例必须被单独核对，反过来也证明"零工具"不是全链路退化出来的假象。
+    convo_ids = {c.id for c in GOLDEN if c.expect_no_sql}
 
     for case in cases:
         if case["status"] == "SKIPPED":
             continue
         assert case["status"] == "FINISH", case
+        if case["case_id"] in convo_ids:
+            assert case["tool_calls"] == 0, f"{case['case_id']} 对话快路径不应调用工具"
+            assert case["llm_calls"] == 0, f"{case['case_id']} 对话快路径不应调用 LLM"
+            assert not case["executed_tools"], f"{case['case_id']} 不应有工具集合"
+            assert case["tool_success"] == 0, f"{case['case_id']} 不应有成功工具调用"
+            continue
         assert case["tool_calls"] >= 1, f"{case['case_id']} 至少执行一次工具"
         assert case["llm_calls"] >= 1, f"{case['case_id']} 至少驱动一次 LLM 阶段"
         # 轻模式（sql_only/quick_answer）合法地不跑 Reflection → None 可接受
