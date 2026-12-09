@@ -66,6 +66,48 @@ function inferColCount(cells: string[]): number {
 }
 
 /**
+ * 保护代码内容用的哨兵字符（Unicode 私用区，几乎不会与 LLM 输出撞车）。
+ *
+ * 关键约束：哨兵**绝不能含换行**。
+ * 早期实现用 `\n__CODE_BLOCK_0__\n` 做占位，于是
+ *   `| 事实表 | `fact_sales`（销售额、数量） |`
+ * 被从中间劈成三行，表格结构当场崩坏；随后"缺分隔线"补偿逻辑又按碎片行
+ * 补出一条 `| --- | --- | --- |`，报告里于是多出一行孤零零的 `---`。
+ * 同时哨兵也不能含竖线——否则单元格切分会把代码里的 `|` 当成列分隔符。
+ */
+const GUARD_OPEN = "\uE000";
+const GUARD_CLOSE = "\uE001";
+
+/** 把一行管道行切成单元格（消掉首尾管道产生的空串）。 */
+function splitCells(line: string): string[] {
+  let s = line.trim();
+  if (s.startsWith("|")) s = s.slice(1);
+  if (s.endsWith("|")) s = s.slice(0, -1);
+  if (!s.trim()) return [];
+  return s.split("|");
+}
+
+/** 是否是「表格行」：以 `|` 开头且至少两列。 */
+function isTableRow(line: string): boolean {
+  const t = line.trim();
+  return t.startsWith("|") && splitCells(t).length >= 2;
+}
+
+/** 是否是 GFM 分隔行（`|---|---|` / `|:---:|`）。 */
+function isSeparatorRow(line: string): boolean {
+  const t = line.trim();
+  if (!t.startsWith("|")) return false;
+  const cells = splitCells(t);
+  return cells.length >= 2 && cells.every((c) => /^:?-+:?$/.test(c.trim()));
+}
+
+/** 生成与表头等宽的分隔行。 */
+function separatorRow(header: string): string {
+  const cols = Math.max(splitCells(header).length, 2);
+  return `|${Array(cols).fill(" --- ").join("|")}|`;
+}
+
+/**
  * 把 LLM / 工具_digest 里常见的"伪表格"修成标准 GFM 表格：
  *  1. 单行连续管道符：`预览： | a | b | | 1 | 2 | ...`
  *  2. 多行有表头但没分隔线：`| a | b |\n| 1 | 2 |`
@@ -75,14 +117,22 @@ function inferColCount(cells: string[]): number {
 function normalizeMarkdownTables(md: string): string {
   if (!md) return md;
 
-  // 先把 code block 占位保护起来
+  // 先把代码内容占位保护起来（哨兵不含换行 / 竖线，见 GUARD_OPEN 注释）
   const codeBlocks: string[] = [];
-  const protectCode = (m: string) => {
+  const codeSpans: string[] = [];
+  const guard = (kind: "blk" | "cod", i: number) =>
+    `${GUARD_OPEN}${kind}${i}${GUARD_CLOSE}`;
+
+  // fenced block（整块，含换行）→ 单 token；末尾未闭合的也一并保护
+  let text = md.replace(/```[\s\S]*?```|```[\s\S]*$/g, (m) => {
     codeBlocks.push(m);
-    return `\n__CODE_BLOCK_${codeBlocks.length - 1}__\n`;
-  };
-  let text = md.replace(/```[\s\S]*?```/g, protectCode);
-  text = text.replace(/`[^`\n]+`/g, protectCode);
+    return guard("blk", codeBlocks.length - 1);
+  });
+  // 行内代码 → 单 token
+  text = text.replace(/`[^`\n]+`/g, (m) => {
+    codeSpans.push(m);
+    return guard("cod", codeSpans.length - 1);
+  });
 
   // 1) 单行连续管道：把 "前缀： |a|b| |1|2| |3|4" 拆成多行表格
   text = text.replace(
@@ -115,33 +165,41 @@ function normalizeMarkdownTables(md: string): string {
     },
   );
 
-  // 2) 多行表格缺分隔线：扫描每一行，若当前行是表格行且下一行不是分隔线也不是空行，
-  //    则插入 `|---|---|`。
+  // 2) 多行表格缺分隔线。
+  //    GFM 表格 = 表头 + 分隔行 + 数据行，整块连续。LLM 常常漏掉分隔行，
+  //    整块会被当成普通段落。这里按「连续表格行」分块，只在块首补一条分隔行。
+  //    分块处理保证不会把分隔行插到数据行中间（早期实现按"上一行不是表格行"
+  //    判断，遇到被劈开的碎片行就会误插出一条多余的 `| --- | --- | --- |`）。
   const lines = text.split("\n");
-  const tableRowRe = /^\s*\|(?:[^|]*\|){2,}\s*$/;
-  const sepRowRe = /^\s*\|(?:\s*:?-+:?\s*\|){2,}\s*$/;
-  const isDataRow = (l: string) => tableRowRe.test(l) && !sepRowRe.test(l);
   const out: string[] = [];
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i];
-    out.push(line);
-    // 仅当当前行是「表格首行/表头」（上一行不是任何表格行），且下一行是数据行
-    // 且非分隔线时，才补一条分隔线。数据行之间不再误插。
-    if (isDataRow(line)) {
-      const prev = lines[i - 1] ?? "";
-      const next = lines[i + 1];
-      if (!tableRowRe.test(prev) && next && isDataRow(next)) {
-        const cols = line.split("|").length - 1;
-        out.push("|" + Array(Math.max(cols, 2)).fill(" --- ").join("|") + "|");
-      }
+  let block: string[] = [];
+  const flush = () => {
+    if (block.length === 0) return;
+    // 块内第二行已经是分隔行 → 不重复补
+    const needsSep = block.length >= 2 && !isSeparatorRow(block[1]);
+    out.push(
+      ...(needsSep
+        ? [block[0], separatorRow(block[0]), ...block.slice(1)]
+        : block),
+    );
+    block = [];
+  };
+  for (const line of lines) {
+    if (isTableRow(line)) {
+      block.push(line);
+    } else {
+      flush();
+      out.push(line);
     }
   }
+  flush();
   text = out.join("\n");
 
-  // 还原 code block
+  // 还原代码内容
   text = text.replace(
-    /\n__CODE_BLOCK_(\d+)__\n/g,
-    (_m, idx) => "\n" + codeBlocks[Number(idx)] + "\n",
+    new RegExp(`${GUARD_OPEN}(blk|cod)(\\d+)${GUARD_CLOSE}`, "g"),
+    (_m, kind, idx) =>
+      kind === "blk" ? codeBlocks[Number(idx)] : codeSpans[Number(idx)],
   );
 
   return text;
