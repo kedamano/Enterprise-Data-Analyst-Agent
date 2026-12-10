@@ -26,7 +26,9 @@ import logging
 from typing import Any
 
 from ...grounding import step_value_index, value_match_kind
-from .sources import _is_numeric, resolve_sql_source, resolve_step_source
+from .sources import resolve_sql_source, resolve_step_source
+
+from ...grounding import numeric_constituents
 
 logger = logging.getLogger("da.acceptance_gate")
 
@@ -45,6 +47,14 @@ def audit_findings(findings: list[Any], tool_results: list[Any],
     any-tool 口径（``acceptance_gate_any_tool_source=True``）：修 FP 根因——gate 与 eval
     复核改用**同一出处定义**（任意 SUCCESS 工具步骤），消除"数值在非 SQL 工具输出里、
     gate 却判 failed"的纯口径误报（fp_rate=0.5 的来源）。
+
+    **constituent 粒度（E2）**：一条 ``evidence.value`` 常是复合串
+    （``"33,588 vs 34,452"``、``"volume_effect≈-405,544；price_effect≈-5,064,100"``），
+    里面每个数字都是**独立**主张。按 constituent 计数后，gate 与
+    ``sources.trace_coverage`` / ``runner.acceptance_gate_recheck`` 三端共用同一分母，
+    不再出现"gate 说 3 条、覆盖率说 0 条"的口径分裂。``unresolved[]`` 逐 constituent
+    落一条，``value`` 放 constituent（float，供复核端 ``_value_grounded`` 直接重判），
+    ``evidence_value`` 保留原始复合串作溯源。
     """
     try:
         results = list(tool_results or [])
@@ -58,9 +68,9 @@ def audit_findings(findings: list[Any], tool_results: list[Any],
             unresolved: list[dict[str, Any]] = []
             total_f = passed_f = 0
             for ev in (getattr(f, "evidence", None) or []):
-                if not _is_numeric(getattr(ev, "value", None)):
+                claims = numeric_constituents(getattr(ev, "value", None))
+                if not claims:
                     continue  # 非数值 evidence（解读/建议）不参与验收
-                total_f += 1
                 sql_id = getattr(ev, "sql_id", None)
                 if any_tool:
                     resolved = bool(
@@ -70,20 +80,21 @@ def audit_findings(findings: list[Any], tool_results: list[Any],
                     resolved = bool(
                         sql_id and resolve_sql_source(sql_id, results) is not None
                     )
-                # strict：有效 sql_id 之外，还要 value 真的落在该步骤输出里
-                # （value_in_step 支持直接/单位换算/同步骤减法三类匹配）
-                match = (value_match_kind(getattr(ev, "value", None),
-                                          sql_id, by_step)
-                         if strict else "non_strict")
-                grounded = resolved and match is not None
-                if grounded:
-                    passed_f += 1
-                else:
+                for c in claims:
+                    total_f += 1
+                    # strict：有效 sql_id 之外，还要这个数值真的落在该步骤输出里
+                    # （value_match_kind 支持直接/单位换算/同步骤减法三类匹配）
+                    match = (value_match_kind(c, str(sql_id or ""), by_step)
+                             if strict else "non_strict")
+                    if resolved and match is not None:
+                        passed_f += 1
+                        continue
                     reason = ("value_absent_from_step" if (strict and resolved and match is None)
                               else "no_valid_sql_step")
                     unresolved.append({
                         "sql_id": sql_id or "",
-                        "value": getattr(ev, "value", None),
+                        "value": c,
+                        "evidence_value": getattr(ev, "value", None),
                         "reason": reason,
                         # 有出处但匹配失败时给出诊断（供离线校准）
                         **({"match_attempted": "value_absent_from_step"}

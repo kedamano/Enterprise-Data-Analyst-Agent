@@ -11,7 +11,29 @@ import json
 import re
 from typing import Any
 
-_NUMBER_RE = re.compile(r"\d[\d,]*\.?\d*")
+# 数值扫描规则：可选符号 + 千分位 + 小数 + 科学计数法。
+#
+# **必须带符号**：此前 ``\d[\d,]*\.?\d*`` 不含符号，``step_value_index`` 把工具输出里
+# 所有负数都存成正数，于是报告写的 ``-33.88`` 永远匹配不到 ``-33.88``（只能靠同步骤
+# 减法偶然蒙对）。负号只吃**独立出现**的（前面不是数字/小数点/逗号），否则
+# ``2024-11`` 的月份尾巴会被当成 ``-11``，``1-2`` 会被读成 ``1`` 和 ``-2``。
+_NUMBER_RE = re.compile(
+    r"(?<![\d.,])[-+]?\d[\d,]*(?:\.\d+)?(?:[eE][-+]?\d+)?"
+)
+
+# 复合数值的 token 规则：可选符号 + 千分位 + 小数。负号只吃**独立出现**的
+# （前面不是数字/小数点/逗号），否则 "2024-11" 的月份尾巴会被当成 -11。
+_NUMERIC_TOKEN_RE = re.compile(r"(?<![\d.,])[-+]?\d[\d,]*(?:\.\d+)?")
+_SCI_RE = re.compile(r"[-+]?\d+(?:\.\d+)?[eE][-+]?\d+")
+
+# 时间标签不是数值主张：报告里几乎每份都有日期/月份/年份，不先剥离，
+# "2024-11: 294,000" 会被拆成 2024 / 11 / 294,000 三个 claim，分母被系统性虚增。
+# 顺序敏感：先吃掉"年-月"完整日期，再吃孤立的"月""年"。
+_PERIOD_RE = re.compile(
+    r"\d{4}\s*[-/年]\s*\d{1,2}\s*(?:月|日|[-/]\d{1,2}\s*日?)?"
+    r"|\d{1,2}\s*月\s*"
+    r"|\d{4}\s*年\s*"
+)
 
 # 常见单位换算倍率（报告值 × 倍率 = 原始 SQL 输出值）。
 # 万 → ×10000；亿 → ×100000000；百分比 → ×100（比率→百分数）。
@@ -37,7 +59,13 @@ def unit_conversions(value: float) -> list[float]:
 
 
 def number_tokens(text: str) -> list[str]:
-    """文本里的数值字面量（保序、含千分位）。"""
+    """文本里的数值字面量（保序、含千分位、**保留符号**）。
+
+    符号保留是 I/O 实测暴露的口径缺陷：工具输出 ``{"change_pct": -33.04}`` 序列化成
+    ``-33.04``，扫描规则不含负号时 ``step_value_index`` 存进去的是 ``33.04``，报告正文
+    的 ``-33.04`` 直接匹配永远失败。保留符号后 ``2024-11`` 仍拆成 ``2024`` / ``11``
+    （lookbehind 挡住负号），不会引入日期噪声。
+    """
     return _NUMBER_RE.findall(text or "")
 
 
@@ -47,6 +75,63 @@ def as_float(token: str) -> float | None:
         return float(str(token).replace(",", ""))
     except (TypeError, ValueError):
         return None
+
+
+def numeric_constituents(value: Any) -> list[float]:
+    """把一个 evidence 取值拆成它主张的**数值 constituent**列表。
+
+    为什么需要它（I/O 实测暴露的口径盲区）：``sources.trace_coverage`` 此前只认
+    ``float(value)`` 能**整体**解析的单一数值。真实 Analyst 产物里大量 evidence 是
+    复合串——``"10,828,418.42 vs 16,171,021.74，差额=-5,342,603.32"``、
+    ``"volume_effect≈-405,544；price_effect≈-5,064,100"``——``float()`` 一律失败，
+    **整条 evidence 被跳过**：一次完整分析跑下来 ``numeric_claims=0``、覆盖率恒
+    ``None``，指标对最该被看见的部分完全失明。
+
+    每个 constituent 都是一条**独立**数值主张（表里的一行、一项对比、一个占比），
+    所以按 constituent 计数，而不是按 evidence 计数——把"一个 evidence 塞了 6 个
+    数字"和"只塞了 1 个"在分母上区分开。
+
+    剥离规则（有界、可审计，不退化成"任意文本里的数字都算 claim"）：
+
+    1. **时间标签先剥**（``2024-11`` / ``7月`` / ``2024 年``）——日期不是业务量主张，
+       否则分母被系统性虚增；
+    2. 科学计数法整体作为一个 constituent（``1.2e8`` ≠ ``1.2`` + ``8``）；
+    3. 剩余数值字面量按 ``_NUMERIC_TOKEN_RE`` 提取，保留符号与千分位。
+
+    返回**空列表**表示"这个取值不主张任何数值"（解读/建议文本）。
+    """
+    if value is None or isinstance(value, bool):
+        return []
+    if isinstance(value, (int, float)):
+        return [float(value)]
+    if not isinstance(value, str):
+        return []
+    text = value.strip()
+    if not text:
+        return []
+
+    # 整体就是一个数值（含 "1.2e8"、"-35.61"、"1,245"）→ 单一 constituent
+    bare = _SCI_RE.fullmatch(text) or _NUMERIC_TOKEN_RE.fullmatch(text)
+    if bare:
+        n = as_float(text.replace(" ", ""))
+        return [n] if n is not None else []
+
+    stripped = _PERIOD_RE.sub(" ", text)
+    out: list[float] = []
+    for token in _SCI_RE.findall(stripped):
+        n = as_float(token.replace(" ", ""))
+        if n is not None:
+            out.append(n)
+    for token in _NUMERIC_TOKEN_RE.findall(_SCI_RE.sub(" ", stripped)):
+        n = as_float(token)
+        if n is not None:
+            out.append(n)
+    return out
+
+
+def claims_of_value(value: Any) -> int:
+    """一个 evidence 取值主张的数值 claim 条数（``0`` = 非数值主张）。"""
+    return len(numeric_constituents(value))
 
 
 def step_value_index(tool_results: list[Any]) -> dict[str, list[float]]:

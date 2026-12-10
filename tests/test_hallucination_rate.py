@@ -76,8 +76,16 @@ def test_non_numeric_findings_do_not_count():
 def test_fully_traced_is_zero_hallucination():
     state = _state(_finding("华东营收 1.2 亿", value=120000000, sql_id="s1"))
     cov = trace_coverage(state.analysis.findings, state.tool_results)
-    assert cov == {"numeric_claims": 1, "traced_claims": 1,
-                   "rate": 1.0, "hallucination_rate": 0.0}
+    # 逐键断言（不是整 dict 相等）：trace_coverage 现在带 E2 的 grounded / 复合占比层，
+    # 用 == 断言整 dict 会把新字段的语义测试写死成"字段列表必须不变"。
+    assert cov["numeric_claims"] == 1
+    assert cov["traced_claims"] == 1
+    assert cov["rate"] == 1.0
+    assert cov["hallucination_rate"] == 0.0
+    assert cov["grounded_claims"] == 0
+    assert cov["grounded_rate"] == 0.0
+    # 一条非复合数值 evidence → 0/1 复合占比，是定义好的 0.0，不是 None
+    assert cov["composite_evidence_ratio"] == 0.0
 
 
 def test_fabricated_number_is_flagged():
