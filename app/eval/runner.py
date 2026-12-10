@@ -29,6 +29,7 @@ from typing import Any
 from app.config import get_settings
 from app.core.grounding import (
     as_float as _as_float_impl,
+    numeric_constituents as _numeric_constituents_impl,
     number_tokens as _number_tokens_impl,
     unit_conversions as _unit_conversions_impl,
     value_in_step as _value_in_step_impl,
@@ -43,6 +44,20 @@ from . import frozen as frozen_mod
 
 # 真正驱动 LLM 的编排节点（executor 是确定性工具调用，不计入 LLM 次数）
 _LLM_STAGES = {"context", "planner", "analyst", "reflection", "reporter"}
+
+
+def _attr(obj: Any, name: str, default: Any = None) -> Any:
+    """读字段：对象走属性、dict 走同名键。
+
+    为什么需要它（本轮真实评测暴露的口径 bug）：``io_bench`` 把 checkpoint 以
+    ``state.model_dump(mode="json")`` 的**纯 dict** 形态喂给 :func:`ungrounded_numbers`，
+    而这里此前一律 ``getattr(r, "status", "")`` —— dict 上取不到属性 → 恒拿到默认值
+    → **全部 SUCCESS 工具结果都被排除** → ground 集合为空 → 报告里每一个大额数字
+    都被判"无源"（实测虚报 20 个，真实无源只有 2 个派生值）。
+    """
+    if isinstance(obj, dict):
+        return obj.get(name, default)
+    return getattr(obj, name, default)
 
 
 def _set_mode(mode: str) -> None:
@@ -172,6 +187,11 @@ def _number_tokens(text: str) -> list[str]:
     return _number_tokens_impl(text)
 
 
+def _numeric_constituents(value: Any) -> list[float]:
+    """复合 evidence 的数值 constituent 列表——委托共享口径（E2）。"""
+    return _numeric_constituents_impl(value)
+
+
 def _as_float(token: str) -> float | None:
     """带千分位数字字面量 → float —— 委托共享口径。"""
     return _as_float_impl(token)
@@ -208,20 +228,20 @@ def _ground_index(tool_results, findings) -> tuple[list[float], dict[str, list[f
     out: list[float] = []
     by_step: dict[str, list[float]] = {}
     for r in (tool_results or []):
-        if getattr(r, "status", "") != "SUCCESS":
+        if _attr(r, "status", "") != "SUCCESS":
             continue
-        blob = json.dumps(getattr(r, "output", None) or {}, ensure_ascii=False, default=str)
+        blob = json.dumps(_attr(r, "output") or {}, ensure_ascii=False, default=str)
         nums = [v for v in (_as_float(t) for t in _number_tokens(blob)) if v is not None]
         out.extend(nums)
-        sid = str(getattr(r, "step_id", "") or "")
+        sid = str(_attr(r, "step_id", "") or "")
         if sid:
             by_step.setdefault(sid, []).extend(nums)
     for f in (findings or []):
-        for ev in (getattr(f, "evidence", None) or []):
-            v = _as_float(str(getattr(ev, "value", "")))
+        for ev in (_attr(f, "evidence") or []):
+            v = _as_float(str(_attr(ev, "value", "") or ""))
             if v is None:
                 continue
-            sid = str(getattr(ev, "sql_id", "") or "")
+            sid = str(_attr(ev, "sql_id", "") or "")
             if not sid or sid not in by_step:
                 continue
             if any(abs(t - v) <= max(1e-6, 0.01 * abs(v)) for t in by_step[sid]):
@@ -280,14 +300,13 @@ def acceptance_gate_recheck(audit: dict, tool_results, findings) -> dict:
         _, by_step = _ground_index(tool_results, findings)
         failed = audit.get("failed") or []
         # 漏报：gate 判 pass，但全部数值 claim 里存在查无出处的
+        # （constituent 粒度——与 gate / trace_coverage 同一分母，E2）
         ungrounded = 0
         for f in (findings or []):
-            for ev in (getattr(f, "evidence", None) or []):
-                if _as_float(str(getattr(ev, "value", ""))) is None:
-                    continue
-                if not _value_grounded(getattr(ev, "value", None),
-                                       getattr(ev, "sql_id", None), by_step):
-                    ungrounded += 1
+            for ev in (_attr(f, "evidence") or []):
+                for c in _numeric_constituents(_attr(ev, "value")):
+                    if not _value_grounded(c, _attr(ev, "sql_id"), by_step):
+                        ungrounded += 1
         strict_ungrounded = ungrounded
         false_negative = strict_ungrounded > 0 and not failed
         # 误报：gate 判 failed，但 failed 的每条未溯源数值复核后其实都有出处

@@ -1,0 +1,385 @@
+{
+  "generated_at": "2026-12-10T09:05:36",
+  "base_url": "http://127.0.0.1:8000",
+  "model": "unknown",
+  "llm_mode": "real",
+  "health": {
+    "status": "ok",
+    "mock_llm": false,
+    "data_source": "sqlite:///./data/sample_enterprise.db",
+    "llm_mode": "real",
+    "llm_degraded": false,
+    "llm_fallbacks_total": 0,
+    "llm_last_error": null,
+    "llm_degraded_stages": [],
+    "llm_degradation": {
+      "degraded": false,
+      "count": 0,
+      "severity": "none",
+      "headline": "",
+      "stages": [],
+      "impacts": []
+    },
+    "llm_fallbacks_by_stage": {},
+    "data_sources": [
+      "default",
+      "oasys"
+    ],
+    "knowledge_backend": "milvus",
+    "milvus_error": null,
+    "budget_backend": "ok",
+    "budget_error": null
+  },
+  "cases": [
+    {
+      "case_id": "q_revenue_diag",
+      "query": "分析最近半年华北地区营收下滑的原因，按产品和渠道维度下钻，并给出建议",
+      "session_id": "io_caf40b0318",
+      "status": "FINISH",
+      "error": null,
+      "latency": {
+        "ttfb_s": 0.0,
+        "first_event_s": 0.0,
+        "first_substantive_s": 12.32,
+        "last_content_s": 255.723,
+        "wall_s": 256.16,
+        "event_count": 16
+      },
+      "stream_closed": true,
+      "sse_deadline_hit": false,
+      "status_sequence": [
+        "INIT",
+        "UNDERSTAND",
+        "PLAN",
+        "EXECUTE",
+        "ANALYZE",
+        "REFLECT",
+        "REPORT",
+        "FINISH"
+      ],
+      "replan_iterations": null,
+      "stage_ms": null,
+      "stage_total_ms": null,
+      "span_count": null,
+      "report_len": 8159,
+      "report_sections": {
+        "摘要": true,
+        "关键指标": true,
+        "关键发现": true,
+        "根因": true,
+        "建议": true,
+        "数据质量与限制": true
+      },
+      "sections_complete": true,
+      "trace_coverage": {
+        "numeric_claims": 0,
+        "traced_claims": 0,
+        "coverage": null,
+        "hallucination_rate": null
+      },
+      "ungrounded_numbers": [
+        "1,082.8",
+        "1,617.1",
+        "10,828,418.42",
+        "16,171,021.74",
+        "5,342,603.32",
+        "33,588",
+        "34,452",
+        "20,734",
+        "20,030",
+        "61,525.10",
+        "88,851.77",
+        "27,326.67",
+        "5,064,100",
+        "405,544",
+        "126,999",
+        "5,342,645",
+        "5,342,603",
+        "2,657,057.64",
+        "1,469,621.29",
+        "2,625,249.90"
+      ],
+      "claims_detail": [],
+      "judge": {
+        "score": 0.95,
+        "method": "rubric-offline",
+        "rationale": "LLM judge 不可用(PermissionDeniedError)，降级 rubric：must_find 覆盖 3/3; 含数值证据; 局限声明 +0.1; 非拒答场景 +0.1; 结构良好(md)"
+      },
+      "metrics_cards": 9,
+      "quality_issues": [],
+      "degraded": false,
+      "expected_tools": [
+        "schema_search",
+        "sql_query"
+      ],
+      "elapsed_s": 1345.224
+    },
+    {
+      "case_id": "q_region_top",
+      "query": "对比各区域营收表现，识别增长最快的地区",
+      "session_id": "io_dc24308e71",
+      "status": "CLARIFY",
+      "error": null,
+      "latency": {
+        "ttfb_s": 0.0,
+        "first_event_s": 0.0,
+        "first_substantive_s": 12.833,
+        "last_content_s": 12.833,
+        "wall_s": 12.84,
+        "event_count": 3
+      },
+      "stream_closed": true,
+      "sse_deadline_hit": false,
+      "status_sequence": [
+        "INIT",
+        "CLARIFY"
+      ],
+      "replan_iterations": null,
+      "stage_ms": null,
+      "stage_total_ms": null,
+      "span_count": null,
+      "report_len": 0,
+      "report_sections": {
+        "摘要": false,
+        "关键指标": false,
+        "关键发现": false,
+        "根因": false,
+        "建议": false,
+        "数据质量与限制": false
+      },
+      "sections_complete": false,
+      "trace_coverage": {
+        "numeric_claims": 0,
+        "traced_claims": 0,
+        "coverage": null,
+        "hallucination_rate": null
+      },
+      "ungrounded_numbers": [],
+      "claims_detail": [],
+      "judge": {
+        "score": 0.15,
+        "method": "rubric-offline",
+        "rationale": "LLM judge 不可用(InternalServerError)，降级 rubric：must_find 覆盖 0/1; 缺数值证据; 无局限声明 +0.05; 非拒答场景 +0.1; 结构偏弱"
+      },
+      "metrics_cards": 0,
+      "quality_issues": [],
+      "degraded": false,
+      "expected_tools": [
+        "schema_search",
+        "sql_query"
+      ],
+      "elapsed_s": 82.035
+    },
+    {
+      "case_id": "c_identity",
+      "query": "你是谁",
+      "session_id": "io_d4575754bc",
+      "status": "FINISH",
+      "error": null,
+      "latency": {
+        "ttfb_s": 0.0,
+        "first_event_s": 0.0,
+        "first_substantive_s": 0.0,
+        "last_content_s": 0.0,
+        "wall_s": 0.42,
+        "event_count": 3
+      },
+      "stream_closed": true,
+      "sse_deadline_hit": false,
+      "status_sequence": [
+        "INIT",
+        "FINISH"
+      ],
+      "replan_iterations": null,
+      "stage_ms": null,
+      "stage_total_ms": null,
+      "span_count": null,
+      "report_len": 311,
+      "report_sections": {
+        "摘要": false,
+        "关键指标": false,
+        "关键发现": false,
+        "根因": false,
+        "建议": false,
+        "数据质量与限制": true
+      },
+      "sections_complete": false,
+      "trace_coverage": {
+        "numeric_claims": 0,
+        "traced_claims": 0,
+        "coverage": null,
+        "hallucination_rate": null
+      },
+      "ungrounded_numbers": [],
+      "claims_detail": [],
+      "judge": {
+        "score": 0.8,
+        "method": "rubric-offline",
+        "rationale": "LLM judge 不可用(InternalServerError)，降级 rubric：must_find 覆盖 1/1; 缺数值证据; 局限声明 +0.1; 非拒答场景 +0.1; 结构良好(md)"
+      },
+      "metrics_cards": 0,
+      "quality_issues": [],
+      "degraded": false,
+      "expected_tools": [],
+      "elapsed_s": 68.82
+    },
+    {
+      "case_id": "c_greeting",
+      "query": "你好",
+      "session_id": "io_3a268c6108",
+      "status": "FINISH",
+      "error": null,
+      "latency": {
+        "ttfb_s": 0.001,
+        "first_event_s": 0.001,
+        "first_substantive_s": 0.002,
+        "last_content_s": 0.002,
+        "wall_s": 0.456,
+        "event_count": 3
+      },
+      "stream_closed": true,
+      "sse_deadline_hit": false,
+      "status_sequence": [
+        "INIT",
+        "FINISH"
+      ],
+      "replan_iterations": null,
+      "stage_ms": null,
+      "stage_total_ms": null,
+      "span_count": null,
+      "report_len": 135,
+      "report_sections": {
+        "摘要": false,
+        "关键指标": false,
+        "关键发现": false,
+        "根因": false,
+        "建议": false,
+        "数据质量与限制": false
+      },
+      "sections_complete": false,
+      "trace_coverage": {
+        "numeric_claims": 0,
+        "traced_claims": 0,
+        "coverage": null,
+        "hallucination_rate": null
+      },
+      "ungrounded_numbers": [],
+      "claims_detail": [],
+      "judge": {
+        "score": 0.95,
+        "method": "rubric-offline",
+        "rationale": "LLM judge 不可用(InternalServerError)，降级 rubric：无 must_find 要求; 含数值证据; 局限声明 +0.1; 非拒答场景 +0.1; 结构良好(md)"
+      },
+      "metrics_cards": 0,
+      "quality_issues": [],
+      "degraded": false,
+      "expected_tools": [],
+      "elapsed_s": 68.858
+    },
+    {
+      "case_id": "c_out_of_scope",
+      "query": "讲个笑话",
+      "session_id": "io_31298f5018",
+      "status": "FINISH",
+      "error": null,
+      "latency": {
+        "ttfb_s": 0.0,
+        "first_event_s": 0.0,
+        "first_substantive_s": 0.001,
+        "last_content_s": 0.001,
+        "wall_s": 0.431,
+        "event_count": 3
+      },
+      "stream_closed": true,
+      "sse_deadline_hit": false,
+      "status_sequence": [
+        "INIT",
+        "FINISH"
+      ],
+      "replan_iterations": null,
+      "stage_ms": null,
+      "stage_total_ms": null,
+      "span_count": null,
+      "report_len": 186,
+      "report_sections": {
+        "摘要": false,
+        "关键指标": false,
+        "关键发现": false,
+        "根因": false,
+        "建议": false,
+        "数据质量与限制": false
+      },
+      "sections_complete": false,
+      "trace_coverage": {
+        "numeric_claims": 0,
+        "traced_claims": 0,
+        "coverage": null,
+        "hallucination_rate": null
+      },
+      "ungrounded_numbers": [],
+      "claims_detail": [],
+      "judge": {
+        "score": 0.8,
+        "method": "rubric-offline",
+        "rationale": "LLM judge 不可用(InternalServerError)，降级 rubric：无 must_find 要求; 缺数值证据; 局限声明 +0.1; 非拒答场景 +0.1; 结构良好(md)"
+      },
+      "metrics_cards": 0,
+      "quality_issues": [],
+      "degraded": false,
+      "expected_tools": [],
+      "elapsed_s": 70.414
+    }
+  ],
+  "interrupts": [
+    {
+      "case_id": "q_revenue_diag",
+      "query": "分析最近半年华北地区营收下滑的原因，按产品和渠道维度下钻，并给出建议",
+      "session_id": "io_afe1b5226f",
+      "task_id": "8067fff380a24e27827bc898cb2b79f2",
+      "cancel_http": 200,
+      "terminal_status": "cancelled",
+      "cancel_to_terminal_s": 38.59,
+      "interruptible": true
+    }
+  ],
+  "viz_endpoint": {
+    "available": true,
+    "has_metrics": false,
+    "chart_count": 0,
+    "chart_has_spec": false,
+    "table_rows": 0,
+    "summary_len": 186
+  },
+  "aggregate": {
+    "total_cases": 5,
+    "ok_cases": 5,
+    "error_cases": 0,
+    "errors": [],
+    "latency": {
+      "mean_ttfb_s": 0.0,
+      "mean_first_substantive_s": 5.031,
+      "mean_wall_s": 54.061,
+      "max_wall_s": 256.16
+    },
+    "replan": {
+      "mean_iterations": null,
+      "max_iterations": 0
+    },
+    "quality": {
+      "sections_complete_rate": 0.2,
+      "mean_judge_llm": null,
+      "mean_judge_rubric": 0.73,
+      "judge_methods": {
+        "rubric-offline": 5
+      },
+      "ungrounded_total": 20,
+      "cases_with_ungrounded": 1,
+      "trace_coverage_mean": null,
+      "trace_coverage_overall": null
+    },
+    "interrupt": {
+      "cases": 1,
+      "cancelled": 1
+    }
+  }
+}
