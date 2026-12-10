@@ -21,6 +21,7 @@ from ...config import get_settings
 from ...infrastructure.observability.metrics import record_tool_call
 from .errors import ErrorClass, classify_error
 from .specs import AUDIT_LOG, TOOL_SPECS, RateLimiter, ToolPermission, ToolSpec
+from ..harness.tool_registry import sync_bindings_into
 from . import (
     freeform,
     knowledge_tool,
@@ -44,6 +45,10 @@ REGISTRY: dict[str, Any] = {
     "generate_report": report_tool.run,
     "image_analyze": vision_tool.run,
 }
+
+# TOOLREG/01：把声明式注册表（@register_tool）追加的 handler 合并进权威 REGISTRY。
+# 幂等；已有名字不覆盖。默认无追加项时为 no-op，现有行为不变。
+sync_bindings_into(REGISTRY)
 
 # Tools that need a writable scratch dir for artifact hand-off.
 _SCRATCH_TOOLS = {"python_analysis", "visualization"}
@@ -271,6 +276,26 @@ def execute_tool(step_id: str, tool: str, params: dict[str, Any], session_id: st
                 record_tool_call(tool, time.time() - started, False)
                 _audit(step_id, tool, session_id, res)
                 return res
+    # HOOK/01：PreToolUse 挂点 —— 业务方可 deny 一次工具调用（安全阀）。
+    # 默认关；deny 不参与重试（返回 NON_RETRYABLE）。fail-open：hook 自身异常在
+    # emit 内部已吞掉，这里只处理显式 deny 结果。
+    if getattr(get_settings(), "harness_hooks_enabled", False):
+        try:
+            from ..harness.hooks import HookDecision, emit_pre_tool_use
+            _pre = emit_pre_tool_use(tool, params, session_id, step_id)
+            if _pre.decision == HookDecision.DENY:
+                res = ToolResult(
+                    step_id=step_id, tool=tool, status="FAILED",
+                    input=input_for_result,
+                    error=f"hook denied: {_pre.reason or 'blocked by PreToolUse hook'}",
+                    error_class="NON_RETRYABLE",
+                    execution_time_ms=int((time.time() - started) * 1000),
+                )
+                record_tool_call(tool, time.time() - started, False)
+                _audit(step_id, tool, session_id, res)
+                return res
+        except Exception:
+            pass  # hook 故障绝不打断工具调用
     max_attempts = 1 + get_settings().max_tool_retries
     last_raw: dict[str, Any] = {}
     for attempt in range(1, max_attempts + 1):
@@ -282,7 +307,26 @@ def execute_tool(step_id: str, tool: str, params: dict[str, Any], session_id: st
             call_params = params
             if tool in ("sql_query", "freeform", "schema_search", "dataset_profile", "image_analyze") and session_id:
                 call_params = {**params, "_session_id": session_id}
-            raw = REGISTRY[tool](call_params, wd) if tool in _SCRATCH_TOOLS else REGISTRY[tool](call_params)
+            _invoke = (lambda: REGISTRY[tool](call_params, wd)) if tool in _SCRATCH_TOOLS \
+                else (lambda: REGISTRY[tool](call_params))
+            # HOOK/01：PostToolUse 挂点 —— 包裹真实调用，让观测类 hook 看见原始结果。
+            # 默认关；开启时经 wrap_tool_call 触发，关时直接调用（零开销）。
+            if getattr(get_settings(), "harness_hooks_enabled", False):
+                from ..harness.hooks import wrap_tool_call
+                raw, _hstats = wrap_tool_call(tool, call_params, session_id, step_id, _invoke)
+                if isinstance(raw, dict) and raw.get("hook_denied"):
+                    # 理论不可达（PreToolUse 已在循环外拦），防御性兜底
+                    res = ToolResult(
+                        step_id=step_id, tool=tool, status="FAILED",
+                        input=input_for_result, error=raw.get("error"),
+                        error_class="NON_RETRYABLE",
+                        execution_time_ms=int((time.time() - started) * 1000),
+                    )
+                    record_tool_call(tool, time.time() - started, False)
+                    _audit(step_id, tool, session_id, res)
+                    return res
+            else:
+                raw = _invoke()
             # 上下文预算与落盘数据必须分开：_cap_output 只约束"进 LLM 的行数"，
             # CSV 物化要用**未截断**的完整结果（否则大结果被悄悄少写）。
             full_rows = (raw or {}).get("rows") if isinstance(raw, dict) else None
