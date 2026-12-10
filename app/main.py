@@ -29,6 +29,7 @@ from .api.routes import (
     export,
     feedback,
     files,
+    harness,
     health,
     jobs,
     knowledge,
@@ -210,6 +211,7 @@ app.include_router(budget.router, prefix=settings.api_prefix)
 app.include_router(analytics.router, prefix=settings.api_prefix)
 app.include_router(feedback.router, prefix=settings.api_prefix)
 app.include_router(experts.router, prefix=settings.api_prefix)
+app.include_router(harness.router, prefix=settings.api_prefix)
 if settings.workflow_jobs_enabled:
     app.include_router(jobs.router, prefix=f"{settings.api_prefix}/jobs")
 app.include_router(providers.router, prefix=settings.api_prefix)
