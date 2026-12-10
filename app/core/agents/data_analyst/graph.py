@@ -321,6 +321,59 @@ def _attach_prompt_guard(state: AgentState) -> None:
     }
 
 
+def _finish_agent_loop(state: AgentState) -> AgentState:
+    """AGENTLOOP/01 收尾：保留模型在 submit_report 写的**定稿**报告，只补非破坏性护栏。
+
+    与 ``run_reporter`` 的区别：reporter 会用 LLM 重新生成报告（覆盖模型定稿），那会
+    抹掉"模型自主交付"的语义。这里**不重生成**，只做四件非破坏性增强：
+    ① 数字来源引用块 ② 图表内嵌 ③ 报告数字 lint ④ 溯源覆盖率埋点。
+    全部 fail-open：任何一步故障都不影响模型报告交付。
+    """
+    # ① 数字来源引用块（每条数值 evidence → [src: step_id]）
+    try:
+        from .sources import append_citations
+        state.report = append_citations(state.report or "", state.analysis, state.tool_results)
+    except Exception:
+        pass
+    # ② 图表内嵌（有图才追加；无图不留空标题）
+    try:
+        from .charts import collect_charts, embed_charts
+        charts = collect_charts(state)
+        if get_settings().auto_report_charts_enabled and not charts:
+            try:
+                from .report_viz import auto_charts
+                charts = auto_charts(state, max_charts=get_settings().auto_report_charts_max)
+            except Exception as _av_exc:
+                logger.warning("agent loop 报告强制配图失败（fail-open）：%s", _av_exc)
+        state.report = embed_charts(state.report or "", charts, state.session_id)
+    except Exception:
+        pass
+    # ③ 报告正文数字 lint（warning 不阻断）
+    try:
+        from .verify_lint import run_lint
+        _lint = run_lint(state)
+        if _lint is not None:
+            state.metadata["report_lint"] = _lint
+            if _lint.get("low_confidence"):
+                state.metadata.setdefault("warnings", []).append(
+                    f"报告数字 lint 低置信度：命中率 {_lint.get('rate')}，"
+                    f"未命中 {_lint.get('unmatched', [])[:5]}")
+    except Exception:
+        pass
+    # ④ 溯源覆盖率埋点（与 eval 同一口径）
+    try:
+        from .sources import trace_coverage
+        from ....infrastructure.observability.metrics import record_trace_coverage
+        cov = trace_coverage(state.analysis.findings, state.tool_results)
+        record_trace_coverage(cov["numeric_claims"], cov["traced_claims"])
+    except Exception:
+        pass
+    # 终态：模型已交付定稿报告 → FINISH
+    if state.status == "REPORT":
+        state.status = "FINISH"
+    return _attach_llm_fallbacks(state)
+
+
 def _state_to_messages_proxy(state: AgentState) -> list[dict]:
     """从 AgentState 提取近似 messages 列表（用于 token 估算，不修改 schema）。
 
@@ -375,6 +428,19 @@ def _drive_sync(state: AgentState) -> AgentState:
         # CLARIFY/01：澄清是一次对话回合的终点——等用户回答，不进 planner
         return _attach_llm_fallbacks(state)
     _resolve_route(state)
+    # AGENTLOOP/01：模型驱动的单循环执行器（可选，默认关）。开启且非 mock 时由模型
+    # 每步自主决定调哪个工具，循环到模型 submit_report 交付。关闭 / mock / 故障一律
+    # 返回 None → 走下方固定流水线（零影响）。轻模式（sql_only/quick_answer）不抢，
+    # 仍走既有轻终端路径。
+    if state.mode not in ("sql_only", "quick_answer"):
+        try:
+            from ....core.agents.data_analyst.agent_loop import run_agent_loop
+            _loop = run_agent_loop(state)
+            if _loop is not None:
+                _check_budget(state, estimated=6000)
+                return _finish_agent_loop(_loop)
+        except Exception as exc:  # noqa: BLE001 — fail-open：回落固定流水线
+            state.metadata["agent_loop_error"] = str(exc)[:300]
     _it = _try_iteration(state)
     if _it is not None:
         return _it
@@ -483,6 +549,17 @@ def _drive_sync(state: AgentState) -> AgentState:
             except Exception:
                 logger.warning("上下文压缩异常（已 fail-open，忽略）", exc_info=True)
 
+            # CTX-ACT/01：LLM 主动上下文压缩。截断压缩跑完后，对已截断的旧 tool_result
+            # 用 light-tier LLM 重写为语义摘要（关键指标+口径+下一步），提升压缩质量。
+            # 默认关 + fail-open。skipped_mock / summarized 写 metadata 供 eval 用。
+            try:
+                from ....core.memory.active_compression import apply_active_compression
+                _act = apply_active_compression(state)
+                if _act.get("summarized") or _act.get("error"):
+                    state.metadata["context_active_compression"] = _act
+            except Exception:
+                logger.warning("主动上下文压缩异常（fail-open，忽略）", exc_info=True)
+
         # CTX/01：手写 handoff note。压缩后 token 仍偏高时，额外生成一份五段结构化
         # 交接（目标/已做/发现/下一步/风险）给下一轮 Planner，对抗 Reflection"失忆"。
         # 断在哪：_compress_context 是截断式压缩，缩小了上下文但没为"下一步"留显式交接。
@@ -505,6 +582,24 @@ def _drive_sync(state: AgentState) -> AgentState:
                 logger.warning("handoff note 生成异常（已 fail-open，忽略）", exc_info=True)
 
         if state.status == "REPORT":
+            # GOALJUDGE/01：独立 Goal 判官反早停。Reflection 既当执行者又当裁判，易
+            # 自评"够了"。Reporter 定稿前由独立上下文判官复核目标达成度：不满意且
+            # goal-judge 独立额度未尽 → 追加一轮 REPLAN。默认关 + fail-open。
+            if getattr(get_settings(), "goal_judge_enabled", False):
+                try:
+                    from .goal_judge import judge_goal, should_replan_from_judge
+                    _verdict = judge_goal(state)
+                    if _verdict is not None:
+                        state.metadata["goal_judge"] = _verdict.model_dump()
+                        _go, _why = should_replan_from_judge(state, _verdict)
+                        if _go:
+                            state.metadata["goal_judge_replans"] = int(
+                                (state.metadata.get("goal_judge_replans") or 0)) + 1
+                            state.metadata["goal_judge_replan_reason"] = _why
+                            state.status = "REPLAN"
+                            continue  # 回到 planner，带判官建议的下一目标
+                except Exception as exc:  # fail-open：判官故障绝不打断交付
+                    state.metadata["goal_judge_error"] = str(exc)[:200]
             _check_budget(state, estimated=6000)
             return run_reporter(state)
         if state.status in ("FAILED", "ERROR"):
@@ -598,6 +693,13 @@ def run_analysis(session_id: str, user_query: str, history: list | None = None,
     state = _new_state(session_id, user_query, history, force_full_rerun, skill_ids,
                        expert_ids)
     with trace_run(run_id=state.session_id):
+        # HOOK/01：UserPromptSubmit 挂点（观测类，不改写 query）。默认关；hook 故障 fail-open。
+        if getattr(get_settings(), "harness_hooks_enabled", False):
+            try:
+                from ....core.harness.hooks import emit_user_prompt_submit
+                emit_user_prompt_submit(state.user_query, session_id, state.metadata)
+            except Exception:
+                pass
         # 编排节点抛出的异常（畸形模型输出、上游 5xx、依赖缺失…）**必须**收敛成
         # status=ERROR，而不是裸穿透 `run_analysis`：否则一次调用就把调用方（API / eval
         # runner）整体打挂 —— 实测一次真实 eval 重跑因此丢掉了全部 7 条已跑基线。
@@ -611,6 +713,13 @@ def run_analysis(session_id: str, user_query: str, history: list | None = None,
             state.metadata["aborted_by_exception"] = type(exc).__name__
             final = state
     _attach_llm_fallbacks(final)  # DEGRADE/01：降级对调用方可见
+    # HOOK/01：Stop 挂点（循环终态观测）。默认关；fail-open。
+    if getattr(get_settings(), "harness_hooks_enabled", False):
+        try:
+            from ....core.harness.hooks import emit_stop
+            emit_stop(final.status, final.session_id, final.metadata)
+        except Exception:
+            pass
     checkpoint_save(final)  # 可回放/可续跑（best-effort）
     if _cache_enabled() and final.status == "FINISH":
         put_cached(final.session_id, user_query, final)
@@ -664,9 +773,29 @@ def stream_analysis(session_id: str, user_query: str, history: list | None = Non
     from .semantic_cache import put_semantic as _put_semantic
 
     last: AgentState | None = None
+    # TRACE/02：把内层生成器钉在**同一个 contextvars.Context** 里驱动。
+    #
+    # 为什么必须这样：``trace_run.__enter__`` 是在内层生成器体内执行的，而 SSE 路径
+    # 由 Starlette ``StreamingResponse`` → ``anyio.to_thread.run_sync`` 驱动——每次
+    # ``next()`` 都在**事件循环 context 的新副本**里跑。于是 tracer 只在"第一次
+    # next() 的那个副本"里可见，首个 yield 之后 ``@trace`` 退化成自建
+    # ``Tracer(persist=False)``：span 只进内存 ``_RECENT``，``trace_run.__exit__``
+    # 时 ``persist()`` 因 spans 为空直接返回 → ``data/traces/{run_id}.jsonl``
+    # 永远不生成（真实评测实测 spans=0）。
+    #
+    # ``Context.run`` 把线程当前 context **换成本对象**（不是拷贝），因此在
+    # ``ctx.run(next, inner)`` 内做的 ``set`` 会保留在 ``ctx`` 上，跨 yield 边界
+    # 持续可见；线程切换（anyio worker thread）也不影响，因为换的是 context
+    # 而非线程本地槽位。同步路径 ``run_analysis`` 无 yield 边界，本来就正常。
+    ctx = contextvars.copy_context()
+    inner = _stream_analysis_inner(session_id, user_query, history,
+                                   force_full_rerun, skill_ids, expert_ids)
     try:
-        for snap in _stream_analysis_inner(session_id, user_query, history,
-                                           force_full_rerun, skill_ids, expert_ids):
+        while True:
+            try:
+                snap = ctx.run(next, inner)
+            except StopIteration:
+                break
             last = snap
             yield snap
     except Exception as exc:
@@ -683,6 +812,13 @@ def stream_analysis(session_id: str, user_query: str, history: list | None = Non
         last = _attach_llm_fallbacks(st)
         yield last
     finally:
+        # 客户端中途断连 / 提前退出时把内层生成器收掉：让 ``with trace_run(...)``
+        # 的 ``__exit__`` 在**同一个 ctx** 里执行，``reset(token)`` 不再抛
+        # "created in a different Context"，span 也能正常 persist。
+        try:
+            ctx.run(inner.close)
+        except Exception:
+            logger.debug("内层流式生成器关闭异常（忽略）", exc_info=True)
         if last is not None and last.status in _TERMINAL_STATUSES:
             checkpoint_save(last)  # 可回放/可续跑（best-effort）
             if _cache_enabled():
@@ -745,6 +881,24 @@ def _stream_analysis_inner(session_id: str, user_query: str, history: list | Non
         if _it is not None:
             yield _attach_llm_fallbacks(_it)
             return
+
+        # AGENTLOOP/01：流式路径同样接入模型驱动单循环（与 _drive_sync 一致）。
+        # 先 yield 一帧 EXECUTE 快照（前端立即看到"模型自主调度中"），再跑循环。
+        # 关闭 / mock / 故障返回 None → 回落下方固定流水线（零影响）。
+        if state.mode not in ("sql_only", "quick_answer"):
+            try:
+                from ....core.agents.data_analyst.agent_loop import run_agent_loop
+                state.status = "EXECUTE"
+                state.metadata["agent_loop_active"] = True
+                yield _attach_llm_fallbacks(state.model_copy(deep=True))
+                _loop = run_agent_loop(state)
+                if _loop is not None:
+                    _check_budget(_loop, estimated=6000)
+                    yield _attach_llm_fallbacks(_finish_agent_loop(_loop))
+                    return
+                state.metadata.pop("agent_loop_active", None)
+            except Exception as exc:  # noqa: BLE001 — fail-open：回落固定流水线
+                state.metadata["agent_loop_error"] = str(exc)[:300]
 
         from ....core.memory.compression import ContextCompressor, ContextOverflow, _compress_context
 

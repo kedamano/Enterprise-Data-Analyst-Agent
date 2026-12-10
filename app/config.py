@@ -630,6 +630,49 @@ class Settings(BaseSettings):
     # 仍失败再走原有 legacy 回退。提升慢/贵模型不可用时的可用性。
     difficulty_escalate_on_failure: bool = True
 
+    # ---- HARNESS/01：通用 agent harness 能力层（借鉴 learn-claude-code） ----
+    # 五项能力各自独立开关，全部默认关（灰度推进，现网行为不变）。
+
+    # HOOK/01（s04）：agent 循环固定挂点回调（UserPromptSubmit/PreToolUse/PostToolUse/Stop）。
+    # 开启后 execute_tool 走 PreToolUse→invoke→PostToolUse 包裹；PreToolUse 可 deny 一次调用。
+    harness_hooks_enabled: bool = False
+
+    # TOOLREG/01（s02）：声明式工具注册表。开启后 execute_tool 读取 @register_tool
+    # 追加的绑定与 plannable 排除表（现有内置工具不受影响，仍走原 TOOL_SPECS/REGISTRY）。
+    tool_registry_extensions_enabled: bool = False
+
+    # CTX-ACT/01（s08）：LLM 主动上下文压缩。断在哪：_compress_context 是纯截断式（regex
+    # 抓数字 + 首尾保留），压缩质量差、丢语义。开启后对被压缩的旧 tool_result 先走一次
+    # light-tier LLM 摘要（关键指标+口径+下一步），失败回退截断。仅在
+    # context_compression_enabled=True 时生效。默认关。
+    context_active_compression_enabled: bool = False
+    # 主动压缩最多处理几条旧 tool_result（防 light-tier 成本失控）。0 = 不限制。
+    context_active_compression_max_items: int = 6
+
+    # GOALJUDGE/01（s17）：独立 Goal 判官（反早停）。断在哪：Reflection 既当"执行者"（写
+    # quality_notes / 判 REPLAN）又当"裁判"（decision 直接决定终态），自我评审易早停——
+    # 模型倾向认为"我做的够了"。开启后 Reporter 定稿前由独立判官用不同 stage 复核：
+    # 目标是否真被回答 / 关键证据是否齐 / 是否有未披露的重大缺口，verdict!=satisfied
+    # 且 replan 额度未用尽 → 追加一轮 REPLAN。默认关，且仅在非 mock 下生效。
+    goal_judge_enabled: bool = False
+    # 判官可追加的最大 REPLAN 轮数（叠加在 state.max_replans 之上，防无限循环）。
+    goal_judge_max_extra_replans: int = 1
+
+    # SUBAGENT/01（s06）：真·子 agent 独立上下文委托。断在哪：experts.py 是"同上下文换
+    # persona"，review.py 盲评有独立上下文但只覆盖报告评审一个点。开启后提供一个通用
+    # ``run_subagent``：为每个委托任务开全新上下文（只喂任务 brief + 必要证据），与主
+    # pipeline 上下文完全隔离，产出结构化结论并入 metadata。默认关。
+    subagent_delegation_enabled: bool = False
+    subagent_max_chars: int = 6000
+
+    # AGENTLOOP/01：模型驱动的单循环执行器。断在哪：现有六节点流水线由**代码写死**编排
+    # （planner→executor→analyst→...），模型只在节点内部做局部决策。本开关开启后改用
+    # 单循环 ``while: 模型决定调哪个工具 → 执行 → 观察结果 → 喂回``，**模型拿方向盘**，
+    # 由协议层 ``tools=[...]`` + ``tool_choice`` 驱动。默认关（灰度），关时零影响既有流水线。
+    agent_loop_enabled: bool = False
+    # 单循环最大迭代轮数（每轮模型可发起 ≤1 个工具调用；超出强制终止防无限跑）。
+    agent_loop_max_iterations: int = 24
+
     # AgentState 检查点目录（可回放/可续跑）
     checkpoint_dir: str = "data/checkpoints"
     # 长期记忆（跨会话）JSONL 落盘路径（PG 可用时走 PG；此处是可测试/可迁移的兜底位置）
