@@ -637,8 +637,9 @@ class Settings(BaseSettings):
     # 开启后 execute_tool 走 PreToolUse→invoke→PostToolUse 包裹；PreToolUse 可 deny 一次调用。
     harness_hooks_enabled: bool = False
 
-    # TOOLREG/01（s02）：声明式工具注册表。开启后 execute_tool 读取 @register_tool
-    # 追加的绑定与 plannable 排除表（现有内置工具不受影响，仍走原 TOOL_SPECS/REGISTRY）。
+    # TOOLREG/01（s02）：声明式工具注册表。门禁 sync_bindings_into——默认关时扩展注册
+    # （@register_tool）只声明契约、不接入可执行 REGISTRY，现网行为不变；开启后才把扩展
+    # handler 合并进运行期。内置工具不受此开关影响（本就在 REGISTRY，不靠本层合并）。
     tool_registry_extensions_enabled: bool = False
 
     # CTX-ACT/01（s08）：LLM 主动上下文压缩。断在哪：_compress_context 是纯截断式（regex

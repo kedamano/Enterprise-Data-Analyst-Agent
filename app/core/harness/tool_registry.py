@@ -114,7 +114,14 @@ def sync_bindings_into(registry: dict[str, Any]) -> int:
     """把本层累积的 handler 绑定合并进领域 REGISTRY（幂等）。返回合并条数。
 
     领域层（tools/__init__.py）在 import 末尾调用一次；已有名字不覆盖（REGISTRY 权威）。
+
+    由 ``tool_registry_extensions_enabled`` 门禁：默认关时扩展注册（``@register_tool``）
+    只声明、不进入可执行 REGISTRY，现网行为 100% 不变；开启后才把扩展 handler 接入运行期。
+    内置工具不受此开关影响（它们本就在 REGISTRY 里，不靠本层合并）。
     """
+    from ...config import get_settings
+    if not getattr(get_settings(), "tool_registry_extensions_enabled", False):
+        return 0
     n = 0
     for name, fn in _BINDINGS.items():
         if name not in registry:

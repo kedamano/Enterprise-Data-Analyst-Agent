@@ -78,6 +78,39 @@ def _cap_output(raw: dict[str, Any]) -> dict[str, Any]:
             capped[key] = value[:_MAX_TEXT] + _TRUNC
     return capped
 
+
+def _cap_output_observed(tool: str, raw: dict[str, Any], session_id: str,
+                         step_id: str) -> dict[str, Any]:
+    """截断 + 挂 HOOK/01 OnLargeOutput 观测点。
+
+    截断本身不变（``_cap_output`` 仍是唯一口径）；这里只在**真的发生了截断**时
+    触发一次观测 hook，让审计/成本观测看见"哪个工具的输出被砍了多少"。
+    fail-open：hook 不可改回已截断的输出（上下文预算是安全不变量）。
+    """
+    capped = _cap_output(raw) if isinstance(raw, dict) else raw
+    if not (getattr(get_settings(), "harness_hooks_enabled", False)
+            and isinstance(raw, dict) and isinstance(capped, dict) and capped is not raw):
+        return capped
+    try:
+        capped_fields = {
+            k: len(capped.get(k) or 0)
+            for k in raw
+            if k in raw and isinstance(raw[k], (list, str))
+            and isinstance(capped.get(k), (list, str))
+            and len(raw[k]) != len(capped[k])
+        }
+        if capped_fields:
+            from ..harness.hooks import emit_on_large_output
+            emit_on_large_output(
+                tool, capped,
+                {"original_sizes": {k: len(raw[k]) for k in capped_fields},
+                 "capped_sizes": capped_fields,
+                 "max_rows": _MAX_ROWS, "max_text": _MAX_TEXT},
+                session_id, step_id)
+    except Exception:
+        pass  # 观测 hook 故障绝不影响截断结果
+    return capped
+
 _SECRET_RE = ("password", "secret", "api_key", "apikey", "token", "credential",
               "authorization", "private_key")
 
@@ -330,7 +363,7 @@ def execute_tool(step_id: str, tool: str, params: dict[str, Any], session_id: st
             # 上下文预算与落盘数据必须分开：_cap_output 只约束"进 LLM 的行数"，
             # CSV 物化要用**未截断**的完整结果（否则大结果被悄悄少写）。
             full_rows = (raw or {}).get("rows") if isinstance(raw, dict) else None
-            raw = _cap_output(raw or {}) if isinstance(raw, dict) else raw
+            raw = _cap_output_observed(tool, raw or {}, session_id, step_id)
             ok = bool(raw.get("ok", True)) if isinstance(raw, dict) else True
             if ok or attempt >= max_attempts:
                 res = _to_result(step_id, tool, input_for_result, raw or {}, ok, attempt, started, wd,

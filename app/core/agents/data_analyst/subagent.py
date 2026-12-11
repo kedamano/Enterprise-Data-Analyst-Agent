@@ -68,14 +68,17 @@ def run_subagent(
     max_c = int(max_chars or getattr(settings, "subagent_max_chars", 6000) or 6000)
     out: dict[str, Any] = {"ok": False, "result": {}, "error": None, "chars": 0}
 
+    # 参数校验先于模式短路：空 brief 是调用方契约错误，无论开关/mock 状态都应如实报出，
+    # 而不是被 "subagent_delegation_enabled=False" / "mock llm" 掩盖（否则调用方拿不到
+    # 真实失败原因，无法区分"没开开关"和"传错了参数"）。
+    if not task_brief or not str(task_brief).strip():
+        out["error"] = "empty task_brief"
+        return out
     if not getattr(settings, "subagent_delegation_enabled", False):
         out["error"] = "subagent_delegation_enabled=False"
         return out
     if settings.use_mock_llm:
         out["error"] = "mock llm"
-        return out
-    if not task_brief or not str(task_brief).strip():
-        out["error"] = "empty task_brief"
         return out
 
     # 上下文最小化：只装 brief + 证据切片，截断到 max_chars

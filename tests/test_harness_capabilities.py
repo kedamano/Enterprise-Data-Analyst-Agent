@@ -85,18 +85,77 @@ class TestHooks:
         assert res.error_class == "NON_RETRYABLE"
         assert "hook denied" in (res.error or "")
 
+    def test_on_large_output_fires_when_truncated(self, monkeypatch):
+        # 截断发生时 OnLargeOutput 必须被观测到，且 payload 带 capped_sizes
+        from app.core.harness import hooks
+        from app.core.tools import REGISTRY, execute_tool
+
+        s = get_settings()
+        monkeypatch.setattr(s, "harness_hooks_enabled", True, raising=False)
+        monkeypatch.setitem(REGISTRY, "schema_search",
+                            lambda params: {"ok": True,
+                                            "rows": [{"id": i} for i in range(5000)]})
+        seen = []
+        hooks.register_hook(hooks.HookEvent.ON_LARGE_OUTPUT,
+                            lambda p: seen.append(p))
+        res = execute_tool("s1", "schema_search", {}, "sess")
+        assert res.status == "SUCCESS"
+        assert len(seen) == 1
+        payload = seen[0]
+        assert payload["tool"] == "schema_search"
+        assert payload["stats"]["original_sizes"]["rows"] == 5000
+        # capped 是 2000 行列表 + 追加的 "…[截断]" 标记，故长度为上限+标记
+        assert payload["stats"]["capped_sizes"]["rows"] <= 2001
+        # 进 LLM 的结果确实被截断（上下文预算不变量）
+        assert len(res.output["rows"]) <= 2001
+
+    def test_on_large_output_not_fired_when_disabled(self, monkeypatch):
+        from app.core.harness import hooks
+        from app.core.tools import REGISTRY, execute_tool
+
+        s = get_settings()
+        monkeypatch.setattr(s, "harness_hooks_enabled", False, raising=False)
+        monkeypatch.setitem(REGISTRY, "schema_search",
+                            lambda params: {"ok": True,
+                                            "rows": [{"id": i} for i in range(5000)]})
+        seen = []
+        hooks.register_hook(hooks.HookEvent.ON_LARGE_OUTPUT,
+                            lambda p: seen.append(p))
+        execute_tool("s1", "schema_search", {}, "sess")
+        assert seen == []
+
+    def test_on_large_output_not_fired_when_small(self, monkeypatch):
+        from app.core.harness import hooks
+        from app.core.tools import REGISTRY, execute_tool
+
+        s = get_settings()
+        monkeypatch.setattr(s, "harness_hooks_enabled", True, raising=False)
+        monkeypatch.setitem(REGISTRY, "schema_search",
+                            lambda params: {"ok": True, "rows": [{"id": 1}]})
+        seen = []
+        hooks.register_hook(hooks.HookEvent.ON_LARGE_OUTPUT,
+                            lambda p: seen.append(p))
+        execute_tool("s1", "schema_search", {}, "sess")
+        assert seen == []
+
 
 # --------------------------------------------------------------------------- #
 # TOOLREG/01（s02）
 # --------------------------------------------------------------------------- #
 class TestToolRegistry:
+    def setup_method(self):
+        # 隔离：清空扩展绑定旁路表，防其他测试 @register_tool 留下的条目污染 delta 断言
+        from app.core.harness.tool_registry import _BINDINGS
+        _BINDINGS.clear()
+
     def teardown_method(self):
         # 清理运行期追加的工具，防污染其他测试
         from app.core.tools import specs as sp
-        for name in ("__test_tool__", "__test_tool_np__"):
+        for name in ("__test_tool__", "__test_tool_np__", "__test_ext__",
+                     "__test_dict__"):
             sp.TOOL_SPECS.pop(name, None)
         sp.NOT_PLANNABLE_TOOLS = sp.NOT_PLANNABLE_TOOLS - {
-            "__test_tool__", "__test_tool_np__"}
+            "__test_tool__", "__test_tool_np__", "__test_ext__", "__test_dict__"}
 
     def test_register_tool_writes_spec_and_plannable(self):
         from app.core.harness.tool_registry import register_tool
@@ -132,11 +191,51 @@ class TestToolRegistry:
                 permission=ToolPermission.READ_DATA, timeout_s=5,
                 data_scope="t", rate_limit_per_min=1))
 
+    def test_register_tool_accepts_dict_spec(self):
+        # dict spec 经 _coerce_spec 归一成 ToolSpec，便于极简声明
+        from app.core.harness.tool_registry import register_tool
+        from app.core.tools import specs as sp
+
+        @register_tool({
+            "name": "__test_dict__", "description": "d",
+            "permission": "COMPUTE", "timeout_s": 5, "data_scope": "t",
+            "rate_limit_per_min": 10})
+        def handler(params):
+            return {"ok": True}
+
+        assert isinstance(sp.TOOL_SPECS["__test_dict__"], sp.ToolSpec)
+
     def test_existing_tools_unaffected(self):
         from app.core.tools.specs import TOOL_SPECS
         # 内置工具仍齐全
         for name in ("sql_query", "python_analysis", "schema_search"):
             assert name in TOOL_SPECS
+
+    def test_sync_gated_by_flag(self, monkeypatch):
+        # 默认关：扩展注册的 handler 不进入可执行 REGISTRY（现网行为不变）
+        from app.core.harness.tool_registry import (
+            register_tool, sync_bindings_into)
+        from app.core.tools import specs as sp
+        from app.core.tools.specs import ToolPermission, ToolSpec
+
+        s = get_settings()
+        monkeypatch.setattr(s, "tool_registry_extensions_enabled", False, raising=False)
+        register_tool(ToolSpec(
+            name="__test_ext__", description="t",
+            permission=ToolPermission.COMPUTE, timeout_s=5, data_scope="test",
+            rate_limit_per_min=10), handler=lambda p: {"ok": True})
+        scratch = {}
+        assert sync_bindings_into(scratch) == 0
+        assert "__test_ext__" not in scratch
+
+        # 开启：扩展 handler 才接入可执行 REGISTRY
+        monkeypatch.setattr(s, "tool_registry_extensions_enabled", True, raising=False)
+        assert sync_bindings_into(scratch) == 1
+        assert scratch["__test_ext__"]({"x": 1}) == {"ok": True}
+
+        # 幂等：已合并的名字不重复计数
+        assert sync_bindings_into(scratch) == 0
+        sp.TOOL_SPECS.pop("__test_ext__", None)
 
 
 # --------------------------------------------------------------------------- #

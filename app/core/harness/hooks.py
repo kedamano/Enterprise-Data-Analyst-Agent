@@ -35,6 +35,7 @@ class HookEvent(str, Enum):
     USER_PROMPT_SUBMIT = "UserPromptSubmit"  # 用户 query 进入循环前
     PRE_TOOL_USE = "PreToolUse"              # 工具调用前（可 deny）
     POST_TOOL_USE = "PostToolUse"            # 工具调用后（观测结果）
+    ON_LARGE_OUTPUT = "OnLargeOutput"        # 大输出被截断时（观测，可改写截断策略）
     STOP = "Stop"                            # 循环终态
 
 
@@ -139,6 +140,19 @@ def emit_post_tool_use(tool: str, params: dict[str, Any], result: Any,
     payload = {"tool": tool, "params": params, "result": result,
                "session_id": session_id, "step_id": step_id}
     _emit(HookEvent.POST_TOOL_USE, payload, blocking=False)
+
+
+def emit_on_large_output(tool: str, truncated: dict[str, Any], stats: dict[str, Any],
+                         session_id: str = "", step_id: str = "") -> None:
+    """触发 OnLargeOutput。某工具输出超阈值被截断时观测（审计/告警）。
+
+    纯观测：返回值忽略，hook 不可改回已被截断的输出（截断是上下文预算的安全
+    不变量，不允许业务 hook 反向放大）。payload 带 tool + 截断后 raw + 统计
+    （哪些字段被截 / 各截掉多少），供 eval 与成本观测消费。
+    """
+    payload = {"tool": tool, "truncated": truncated, "stats": stats,
+               "session_id": session_id, "step_id": step_id}
+    _emit(HookEvent.ON_LARGE_OUTPUT, payload, blocking=False)
 
 
 def emit_stop(status: str, session_id: str = "",
