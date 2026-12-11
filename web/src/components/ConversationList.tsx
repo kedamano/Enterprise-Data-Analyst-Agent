@@ -1,5 +1,5 @@
 import { motion, AnimatePresence } from "motion/react";
-import { Plus, MessageSquare, Trash2, PanelLeftClose } from "@/components/icons";
+import { MessageSquare, Trash2, PanelLeftClose } from "@/components/icons";
 import type { Conversation } from "@/lib/types";
 
 function timeAgo(ts: number): string {
@@ -78,15 +78,6 @@ export function ConversationList({
                 className="grid h-7 w-7 shrink-0 place-items-center rounded-control text-ink-3 transition hover:bg-canvas hover:text-ink-2"
               >
                 <PanelLeftClose className="h-4 w-4" />
-              </button>
-            </div>
-
-            <div className="shrink-0 px-2.5 pt-2.5">
-              <button
-                onClick={onNew}
-                className="flex w-full items-center justify-center gap-1.5 rounded-control bg-brand px-3 py-2 text-small font-medium text-white transition hover:bg-brand-hover"
-              >
-                <Plus className="h-4 w-4" /> 新建对话
               </button>
             </div>
 

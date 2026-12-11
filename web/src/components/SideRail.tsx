@@ -193,7 +193,7 @@ export function SideRail({
               e.preventDefault();
               onToggleList();
             }}
-            title={showList ? "隐藏会话列表" : "显示会话列表"}
+            title={showList ? "收起会话历史" : "会话历史"}
             active={showList}
           >
             <MessagesSquare className="h-5 w-5" />

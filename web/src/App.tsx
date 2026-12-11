@@ -199,7 +199,8 @@ export default function App() {
   );
   // 启动时从 #conv= 恢复活动会话（F5 刷新 / 深链分享）
   const [activeId, setActiveId] = useState<string | null>(readConvFromHash);
-  const [showList, setShowList] = useState(true);
+  // 会话列表默认收起：不再常驻左侧占位，由 rail 的「会话历史」按钮按需展开。
+  const [showList, setShowList] = useState(false);
   const [streaming, setStreaming] = useState(false);
   const [docsOpen, setDocsOpen] = useState(false);
   // UI 视图：SPA 单页内切换，与 URL hash 双向绑定（见 readViewFromHash / writeViewToHash）

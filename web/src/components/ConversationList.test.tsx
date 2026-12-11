@@ -53,12 +53,12 @@ describe("ConversationList", () => {
     expect(onSelect).toHaveBeenCalledWith("c-2");
   });
 
-  it("点击「新建对话」按钮 → 触发 onNew", () => {
-    const onNew = vi.fn();
-    renderList({ onNew });
+  it("点击「收起会话列表」按钮 → 触发 onToggle", () => {
+    const onToggle = vi.fn();
+    renderList({ onToggle });
 
-    fireEvent.click(screen.getByRole("button", { name: /新建对话/ }));
-    expect(onNew).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole("button", { name: /收起会话列表/ }));
+    expect(onToggle).toHaveBeenCalledTimes(1);
   });
 
   it("删除按钮 → 触发 onDelete", () => {
