@@ -282,13 +282,10 @@ export function AuthCentre({
               "relative h-full w-[200%] text-white",
               "transition-transform duration-500 ease-in-out",
               isRegister ? "-translate-x-1/2" : "translate-x-0",
-              // 渐变背景：项目品牌色
-              "bg-gradient-to-r from-brand to-brand-hover",
+              // 单色背景：与全局 ink 品牌一致，不再用靛蓝→藏青渐变
+              "bg-brand",
             ].join(" ")}
-            style={{
-              background:
-                "linear-gradient(135deg, var(--color-brand) 0%, #0f2c48 100%)",
-            }}
+            style={{ background: "var(--color-brand)" }}
           >
             {/* ---- 右侧（login 时显示：引导去注册） ---- */}
             <div

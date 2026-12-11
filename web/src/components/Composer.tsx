@@ -290,7 +290,8 @@ export function Composer({
       onDragLeave={onDragLeave}
       onDrop={onDrop}
       className={cn(
-        "relative rounded-panel border bg-paper shadow-sm transition",
+        "relative rounded-panel border bg-paper transition",
+        "focus-within:border-rule-strong",
         dragging ? "border-rule-strong ring-2 ring-rule-strong ring-offset-2 ring-offset-paper" : "border-rule",
       )}
     >

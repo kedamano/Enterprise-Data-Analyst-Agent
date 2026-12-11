@@ -106,7 +106,7 @@ export function DataSourcesView() {
             <span
               className={`rounded-full border px-3 py-1 text-small ${
                 llmOk
-                  ? "border-verified bg-verified-soft text-verified"
+                  ? "border-rule bg-canvas text-ink-2"
                   : "border-attention bg-attention-soft text-attention"
               }`}
             >

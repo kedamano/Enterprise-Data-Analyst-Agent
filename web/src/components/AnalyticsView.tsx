@@ -53,18 +53,12 @@ function KpiCard({
   sub?: string;
   accent?: "brand" | "emerald" | "amber" | "rose";
 }) {
-  const ring: Record<string, string> = {
-    brand: "text-brand",
-    emerald: "text-verified",
-    amber: "text-attention",
-    rose: "text-danger",
-  };
   return (
     <div className="rounded-panel border border-rule bg-white p-4 shadow-sm">
       <div className="text-micro font-medium text-ink-3">{label}</div>
-      <div className={`mt-1 text-title font-semibold ${ring[accent]}`}>
-        {value}
-      </div>
+      {/* KPI 数值不按分类上色：成功率绿、耗时琥珀只是装饰编码，不是实时状态。
+          统一走 ink 主文字，状态色只留给真正反映健康度的元素。 */}
+      <div className="mt-1 text-title font-semibold text-ink">{value}</div>
       {sub ? <div className="mt-0.5 text-micro text-ink-3">{sub}</div> : null}
     </div>
   );
