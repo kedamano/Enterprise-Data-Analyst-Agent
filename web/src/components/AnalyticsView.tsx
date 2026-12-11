@@ -365,20 +365,10 @@ function FeedbackStatsPanel({ stats }: { stats: FeedbackStats | null }) {
 
   return (
     <>
-      {/* 5 KPI cards */}
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
+      {/* 3 KPI cards：只留有决策意义的三项，去掉 👍/👎 计数冗余展示 */}
+      <div className="grid gap-4 sm:grid-cols-3">
         <KpiCard label="总反馈数" value={s.total} accent="brand" />
         <KpiCard label="好评率" value={fmtPct(s.satisfaction_rate)} accent="emerald" />
-        <KpiCard
-          label="👍 好评"
-          value={s.thumbs_up.toLocaleString()}
-          accent="emerald"
-        />
-        <KpiCard
-          label="👎 差评"
-          value={s.thumbs_down.toLocaleString()}
-          accent="rose"
-        />
         <KpiCard
           label="有文字反馈"
           value={s.comments_with_text.length}

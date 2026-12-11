@@ -28,7 +28,7 @@ describe("FeedbackWidget", () => {
     cleanup();
   });
 
-  it("渲染：显示评分按钮（👍 有帮助 / 👎 没帮助）+ 无评论框", () => {
+  it("渲染：显示评分按钮（有帮助 / 没帮助）+ 无评论框", () => {
     render(<FeedbackWidget sessionId="test-session-1" />);
 
     expect(findBtnByText("有帮助")).toBeInTheDocument();
@@ -38,7 +38,7 @@ describe("FeedbackWidget", () => {
     expect(btns.some((b) => b.textContent?.includes("发送反馈"))).toBe(false);
   });
 
-  it("选星：点击 '👍 有帮助' → 高亮 text-verified 并展开评论框", async () => {
+  it("选星：点击 '有帮助' → 高亮 text-verified 并展开评论框", async () => {
     render(<FeedbackWidget sessionId="test-session-2" />);
 
     fireEvent.click(findBtnByText("有帮助"));
@@ -123,7 +123,7 @@ describe("FeedbackWidget", () => {
     });
   });
 
-  it("选 '👎 没帮助' → 评论框展开，高亮 text-danger", async () => {
+  it("选 '没帮助' → 评论框展开，高亮 text-danger", async () => {
     vi.mocked(submitFeedback).mockResolvedValue(undefined);
 
     render(<FeedbackWidget sessionId="test-session-6" />);

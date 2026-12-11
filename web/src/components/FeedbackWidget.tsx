@@ -2,14 +2,13 @@
  * FeedbackWidget — 分析报告底部的用户反馈组件。
  *
  * 两种反馈方式：
- *   1. 👍 / 👎 大按钮（对应 +1 / -1），点一个即提交
+ *   1. 有帮助 / 没帮助 大按钮（对应 +1 / -1），点一个即提交
  *   2. 展开 "写几句..." 文本框 + 发送（文字随 rating 一起推）
  *
  * 三种状态：loading / success / error。
- *
- * 已提交过时显示 "已反馈" + "修改反馈" 按钮。
  */
 import { useState } from "react";
+import { ThumbsUp, ThumbsDown } from "@/components/icons";
 import { fetchFeedback, submitFeedback, type FeedbackPayload } from "@/lib/api";
 
 export function FeedbackWidget({ sessionId }: { sessionId: string }) {
@@ -74,7 +73,7 @@ export function FeedbackWidget({ sessionId }: { sessionId: string }) {
       <div className="mt-4 rounded-panel border border-rule bg-canvas/40 px-4 py-3">
         <div className="flex items-center justify-between">
           <span className="text-micro text-verified font-medium">
-            已感谢您的反馈 {rating === 1 ? "👍" : "👎"}
+            已感谢您的反馈
           </span>
           <button
             onClick={handleEdit}
@@ -106,7 +105,8 @@ export function FeedbackWidget({ sessionId }: { sessionId: string }) {
             }
             disabled:opacity-50`}
         >
-          👍 有帮助
+          <ThumbsUp className="h-4 w-4" />
+          有帮助
         </button>
         <button
           onClick={() => handleRate(-1)}
@@ -119,7 +119,8 @@ export function FeedbackWidget({ sessionId }: { sessionId: string }) {
             }
             disabled:opacity-50`}
         >
-          👎 没帮助
+          <ThumbsDown className="h-4 w-4" />
+          没帮助
         </button>
         {submitting && (
           <div className="ml-2 h-4 w-4 animate-spin rounded-full border-2 border-brand border-t-transparent" />

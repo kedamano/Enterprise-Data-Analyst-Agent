@@ -14,6 +14,7 @@ import {
   Sparkles,
   ServerCog,
   BarChart3,
+  Boxes,
 } from "@/components/icons";
 import type { ReactNode } from "react";
 import { Avatar } from "@/components/Avatar";
@@ -34,24 +35,36 @@ export type RailView =
   | "analytics"
   | "providers";
 
-/** 应用 Logo：品牌图标（web/public/logo.png），同时用于浏览器 favicon。 */
+/** 应用 Logo：内联单色标记（不依赖外部 logo.png，与单色化设计语言一致）。 */
 function Logo() {
   return (
-    <img
-      src="/logo.png"
-      alt="企业数据分析智能体"
-      width={32}
-      height={32}
-      draggable={false}
-      className="h-8 w-8 select-none rounded-panel object-contain"
-    />
+    <div
+      aria-label="企业数据分析智能体"
+      role="img"
+      className="grid h-9 w-9 select-none place-items-center rounded-panel border border-rule bg-white"
+    >
+      <svg
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="2"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        className="h-5 w-5 text-ink"
+        aria-hidden="true"
+      >
+        {/* 三根柱状条：数据分析的视觉记号 */}
+        <path d="M5 20V12" />
+        <path d="M12 20V5" />
+        <path d="M19 20V9" />
+      </svg>
+    </div>
   );
 }
 
 /**
  * 图标按钮（图标-only 模式），tooltip 用原生 title 属性显示。
- * 不依赖 useSidebar / hover-expand，固定 36px 方块，永远不撑开容器。
- * 配色：浅色 hover 背景 + 紫色高亮，匹配参考图的左侧栏风格。
+ * 固定 40px 方块，永远不撑开容器。
  */
 function RailLink({
   onClick,
@@ -71,7 +84,7 @@ function RailLink({
       title={title}
       aria-label={title}
       aria-current={active ? "page" : undefined}
-      className={`grid h-9 w-9 place-items-center rounded-panel transition ${
+      className={`grid h-10 w-10 place-items-center rounded-panel transition ${
         active
           ? "bg-canvas text-ink"
           : "text-ink-3 hover:bg-canvas hover:text-ink-2"
@@ -99,7 +112,7 @@ function UserEntry({
   const { user, ready } = useAuth();
 
   if (!ready) {
-    return <span className="grid h-9 w-9 place-items-center rounded-full bg-canvas" />;
+    return <span className="grid h-10 w-10 place-items-center rounded-full bg-canvas" />;
   }
 
   if (!user) {
@@ -109,7 +122,7 @@ function UserEntry({
         onClick={onClick}
         title="登录 / 注册"
         aria-label="登录 / 注册"
-        className="grid h-9 w-9 place-items-center rounded-panel text-ink-3 transition hover:bg-canvas hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand"
+      className="grid h-10 w-10 place-items-center rounded-panel text-ink-3 transition hover:bg-canvas hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand"
       >
         <LogIn className="h-5 w-5" />
       </button>
@@ -124,7 +137,7 @@ function UserEntry({
       title={`${name} · ${roleLabel(user.role)}`}
       aria-label={`账号设置：${name}`}
       aria-current={active ? "page" : undefined}
-      className={`grid h-9 w-9 place-items-center rounded-panel transition ${
+      className={`grid h-10 w-10 place-items-center rounded-panel transition ${
         active ? "bg-canvas" : "hover:bg-canvas"
       }`}
     >
@@ -151,18 +164,19 @@ export function SideRail({
   return (
     <Sidebar open={false} setOpen={() => undefined} animate={false}>
       <SidebarBody
-        className="w-[56px] !w-[56px] shrink-0 flex-col items-center border-r border-rule bg-canvas px-1.5 py-3"
-        style={{ width: 56 }}
+        className="w-[68px] !w-[68px] shrink-0 flex-col items-center border-r border-rule bg-canvas px-2 py-4"
+        style={{ width: 68 }}
       >
         <Logo />
 
         {/*
-          图标紧贴 Logo 连续排列（分 3 组，细线分隔）。
-          此前工具组用 mt-auto 贴底，在 900px 高的窗口里会在图标之间留出
-          ~500px 纯白空洞 —— 视觉上像「导航图标之间全是空白」。
-          也不做垂直居中：居中会把空洞劈成「Logo 下方 + 图标下方」两段，同样扎眼。
+          按语义分四组，组间细线分隔：
+          会话 / 数据 / 扩展 / 系统。
+          不做 mt-auto 贴底（在 900px 窗口里会留大段空洞），
+          也不做垂直居中（会把空洞劈成两段）。
         */}
-        <div className="mt-2.5 flex flex-col items-center gap-0.5">
+        <div className="mt-3 flex w-full flex-col items-center gap-1">
+          {/* 会话组 */}
           <RailLink
             onClick={(e) => {
               e.preventDefault();
@@ -184,6 +198,10 @@ export function SideRail({
           >
             <MessagesSquare className="h-5 w-5" />
           </RailLink>
+
+          <span aria-hidden className="my-1 h-px w-7 shrink-0 bg-rule" />
+
+          {/* 数据组 */}
           <RailLink
             onClick={(e) => {
               e.preventDefault();
@@ -214,6 +232,10 @@ export function SideRail({
           >
             <FolderOpen className="h-5 w-5" />
           </RailLink>
+
+          <span aria-hidden className="my-1 h-px w-7 shrink-0 bg-rule" />
+
+          {/* 扩展组 */}
           <RailLink
             onClick={(e) => {
               e.preventDefault();
@@ -242,7 +264,7 @@ export function SideRail({
             title="模型供应商"
             active={view === "providers"}
           >
-            <ServerCog className="h-5 w-5" />
+            <Boxes className="h-5 w-5" />
           </RailLink>
           <RailLink
             onClick={(e) => {
@@ -255,8 +277,9 @@ export function SideRail({
             <BarChart3 className="h-5 w-5" />
           </RailLink>
 
-          <span aria-hidden className="my-1.5 h-px w-6 shrink-0 bg-rule" />
+          <span aria-hidden className="my-1 h-px w-7 shrink-0 bg-rule" />
 
+          {/* 系统组 */}
           <RailLink
             onClick={(e) => {
               e.preventDefault();
@@ -277,7 +300,7 @@ export function SideRail({
             <Settings className="h-5 w-5" />
           </RailLink>
 
-          <span aria-hidden className="my-1.5 h-px w-6 shrink-0 bg-rule" />
+          <span aria-hidden className="my-1 h-px w-7 shrink-0 bg-rule" />
 
           {/* 账号：未登录=登录入口，已登录=头像（点击进设置） */}
           <UserEntry active={view === "settings"} onClick={() => onNavigate("settings")} />

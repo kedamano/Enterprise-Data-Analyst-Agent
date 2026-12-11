@@ -64,6 +64,7 @@ export {
   IconTool as Wrench,
   IconPackage as Package,
   IconPackageExport as PackageOpen,
+  IconBoxMultiple as Boxes,
 
   // ── 知识 / 文件 ────────────────────────────────────────────────
   IconBook as BookOpen,
