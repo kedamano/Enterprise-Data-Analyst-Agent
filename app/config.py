@@ -668,8 +668,9 @@ class Settings(BaseSettings):
     # AGENTLOOP/01：模型驱动的单循环执行器。断在哪：现有六节点流水线由**代码写死**编排
     # （planner→executor→analyst→...），模型只在节点内部做局部决策。本开关开启后改用
     # 单循环 ``while: 模型决定调哪个工具 → 执行 → 观察结果 → 喂回``，**模型拿方向盘**，
-    # 由协议层 ``tools=[...]`` + ``tool_choice`` 驱动。默认关（灰度），关时零影响既有流水线。
-    agent_loop_enabled: bool = False
+    # 由协议层 ``tools=[...]`` + ``tool_choice`` 驱动。默认开启（模型自主调度为主路径）；
+    # mock / 无 key / 循环异常时自动回落固定流水线，不影响离线测试与降级可用性。
+    agent_loop_enabled: bool = True
     # 单循环最大迭代轮数（每轮模型可发起 ≤1 个工具调用；超出强制终止防无限跑）。
     agent_loop_max_iterations: int = 24
 

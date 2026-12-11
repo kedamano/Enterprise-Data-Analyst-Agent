@@ -883,16 +883,18 @@ def _stream_analysis_inner(session_id: str, user_query: str, history: list | Non
             return
 
         # AGENTLOOP/01：流式路径同样接入模型驱动单循环（与 _drive_sync 一致）。
-        # 先 yield 一帧 EXECUTE 快照（前端立即看到"模型自主调度中"），再跑循环。
+        # 先跑循环，确认真走循环（非 mock / 未回落）才 yield 一帧 EXECUTE 快照
+        # （前端立即看到"模型自主调度中"）。若先 yield 再判 mock，回落流水线时会
+        # 多发一帧 tool_results 为空的 EXECUTE（踩空，前端计数虚高）。
         # 关闭 / mock / 故障返回 None → 回落下方固定流水线（零影响）。
         if state.mode not in ("sql_only", "quick_answer"):
             try:
                 from ....core.agents.data_analyst.agent_loop import run_agent_loop
-                state.status = "EXECUTE"
-                state.metadata["agent_loop_active"] = True
-                yield _attach_llm_fallbacks(state.model_copy(deep=True))
                 _loop = run_agent_loop(state)
                 if _loop is not None:
+                    state.status = "EXECUTE"
+                    state.metadata["agent_loop_active"] = True
+                    yield _attach_llm_fallbacks(state.model_copy(deep=True))
                     _check_budget(_loop, estimated=6000)
                     yield _attach_llm_fallbacks(_finish_agent_loop(_loop))
                     return
