@@ -37,6 +37,8 @@ def test_all_seven_tools_declared():
         "sql_query", "python_analysis", "visualization", "generate_report",
         "freeform",  # E2：模型产出的只读自由 SQL 工具
         "image_analyze",  # P2-2：多模态图片视觉解析
+        # FILETOOL/01：Claude Code 式通用文件工具（沙箱内 read/write/edit/grep）
+        "file_read", "file_write", "file_edit", "file_grep",
     }
     assert expected == set(TOOL_SPECS)
 

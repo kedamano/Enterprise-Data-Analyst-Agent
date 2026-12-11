@@ -245,6 +245,80 @@ TOOL_SPECS: dict[str, ToolSpec] = {
             "required": ["image"],
         },
     ),
+    # FILETOOL/01：Claude Code 式通用文件工具，全部沙箱在 session_workdir 内。
+    # read/grep 挂 READ_METADATA（只读元数据面，不含业务数据语义）；
+    # write/edit 挂 COMPUTE（沙箱内写，词表无 WRITE，符合规格 §22 NO WRITE ACCESS）。
+    "file_read": ToolSpec(
+        name="file_read",
+        description="Read a text file from the session sandbox with line numbers. "
+                    "Supports offset/limit for large files.",
+        permission=ToolPermission.READ_METADATA,
+        timeout_s=10,
+        data_scope="sandbox:per-session-workdir",
+        rate_limit_per_min=120,
+        input_schema={
+            "type": "object",
+            "properties": {
+                "path": {"type": "string", "description": "相对沙箱根的路径"},
+                "offset": {"type": "integer", "description": "起始行偏移（0-based）"},
+                "limit": {"type": "integer", "description": "返回行数（默认 2000）"},
+            },
+            "required": ["path"],
+        },
+    ),
+    "file_write": ToolSpec(
+        name="file_write",
+        description="Write (create or overwrite) a text file inside the session sandbox.",
+        permission=ToolPermission.COMPUTE,
+        timeout_s=10,
+        data_scope="sandbox:per-session-workdir",
+        rate_limit_per_min=60,
+        input_schema={
+            "type": "object",
+            "properties": {
+                "path": {"type": "string"},
+                "content": {"type": "string"},
+            },
+            "required": ["path", "content"],
+        },
+    ),
+    "file_edit": ToolSpec(
+        name="file_edit",
+        description="Replace an exact substring in a sandbox file. "
+                    "old_str must match uniquely unless replace_all=true.",
+        permission=ToolPermission.COMPUTE,
+        timeout_s=10,
+        data_scope="sandbox:per-session-workdir",
+        rate_limit_per_min=60,
+        input_schema={
+            "type": "object",
+            "properties": {
+                "path": {"type": "string"},
+                "old_str": {"type": "string"},
+                "new_str": {"type": "string"},
+                "replace_all": {"type": "boolean", "default": False},
+            },
+            "required": ["path", "old_str", "new_str"],
+        },
+    ),
+    "file_grep": ToolSpec(
+        name="file_grep",
+        description="Search files inside the session sandbox by regex pattern. "
+                    "Supports glob filter and returns matched lines with line numbers.",
+        permission=ToolPermission.READ_METADATA,
+        timeout_s=15,
+        data_scope="sandbox:per-session-workdir",
+        rate_limit_per_min=60,
+        input_schema={
+            "type": "object",
+            "properties": {
+                "pattern": {"type": "string", "description": "Python 正则"},
+                "path": {"type": "string", "description": "搜索起始路径（目录或文件）"},
+                "glob": {"type": "string", "description": "文件名 glob 过滤，如 *.py"},
+            },
+            "required": ["pattern"],
+        },
+    ),
 }
 
 # --------------------------------------------------------------------------- #

@@ -23,6 +23,7 @@ from .errors import ErrorClass, classify_error
 from .specs import AUDIT_LOG, TOOL_SPECS, RateLimiter, ToolPermission, ToolSpec
 from ..harness.tool_registry import sync_bindings_into
 from . import (
+    file_tool,
     freeform,
     knowledge_tool,
     profile_tool,
@@ -44,6 +45,10 @@ REGISTRY: dict[str, Any] = {
     "visualization": viz_tool.run,
     "generate_report": report_tool.run,
     "image_analyze": vision_tool.run,
+    "file_read": file_tool.read,
+    "file_write": file_tool.write,
+    "file_edit": file_tool.edit,
+    "file_grep": file_tool.grep,
 }
 
 # TOOLREG/01：把声明式注册表（@register_tool）追加的 handler 合并进权威 REGISTRY。
@@ -51,7 +56,9 @@ REGISTRY: dict[str, Any] = {
 sync_bindings_into(REGISTRY)
 
 # Tools that need a writable scratch dir for artifact hand-off.
-_SCRATCH_TOOLS = {"python_analysis", "visualization"}
+# FILETOOL/01：文件工具也吃 session_workdir —— 它们的 path 一律相对沙箱根解析。
+_SCRATCH_TOOLS = {"python_analysis", "visualization", "file_read", "file_write",
+                  "file_edit", "file_grep"}
 
 # 高危工具：执行任意代码/横跨权限面，审计必须带标记（供合规/告警筛选）
 _HIGH_RISK_TOOLS = {"python_analysis"}
