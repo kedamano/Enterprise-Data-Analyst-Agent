@@ -4,7 +4,6 @@ import {
 } from "@/components/ui/sidebar";
 import {
   Plus,
-  MessagesSquare,
   BookOpen,
   Settings,
   FileText,
@@ -150,15 +149,11 @@ export function SideRail({
   view,
   onNavigate,
   onNew,
-  onToggleList,
-  showList,
   onOpenDocs,
 }: {
   view: RailView;
   onNavigate: (v: RailView) => void;
   onNew: () => void;
-  onToggleList: () => void;
-  showList: boolean;
   onOpenDocs: () => void;
 }) {
   return (
@@ -187,16 +182,6 @@ export function SideRail({
             active={view === "chat"}
           >
             <Plus className="h-5 w-5" />
-          </RailLink>
-          <RailLink
-            onClick={(e) => {
-              e.preventDefault();
-              onToggleList();
-            }}
-            title={showList ? "收起会话历史" : "会话历史"}
-            active={showList}
-          >
-            <MessagesSquare className="h-5 w-5" />
           </RailLink>
 
           <span aria-hidden className="my-1 h-px w-7 shrink-0 bg-rule" />

@@ -9,7 +9,7 @@ import {
   ModalBody,
   ModalContent,
 } from "@/components/ui/animated-modal";
-import { History, Settings2 } from "@/components/icons";
+import { History, MessagesSquare, Settings2 } from "@/components/icons";
 import { FeedbackWidget } from "@/components/FeedbackWidget";
 import { SideRail } from "@/components/SideRail";
 import { ConversationList } from "@/components/ConversationList";
@@ -540,8 +540,6 @@ export default function App() {
             view={view}
             onNavigate={setView}
             onNew={newConversation}
-            onToggleList={() => setShowList((s) => !s)}
-            showList={showList}
             onOpenDocs={() => setDocsOpen(true)}
           />
 
@@ -597,6 +595,20 @@ export default function App() {
               </div>
               <div className="flex shrink-0 items-center gap-2">
                 <RuntimeBadge health={health} failed={healthFailed} />
+                {/* 会话历史入口：挂在顶部工具栏，按需展开左侧列表 */}
+                <button
+                  onClick={() => setShowList((s) => !s)}
+                  aria-label={showList ? "收起会话历史" : "会话历史"}
+                  title={showList ? "收起会话历史" : "会话历史"}
+                  aria-pressed={showList}
+                  className={`inline-flex items-center gap-1.5 rounded-control border px-3 py-1.5 text-small font-medium transition ${
+                    showList
+                      ? "border-rule bg-canvas text-ink"
+                      : "border-transparent bg-transparent text-ink-2 hover:bg-canvas hover:text-ink"
+                  }`}
+                >
+                  <MessagesSquare className="h-4 w-4" /> 会话历史
+                </button>
                 <button
                   onClick={newConversation}
                   className="inline-flex items-center gap-1.5 rounded-control border border-transparent bg-ink px-3 py-1.5 text-small font-medium text-white transition hover:bg-brand-hover"
