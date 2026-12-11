@@ -63,20 +63,60 @@ def test_stream_emits_execute_frames_with_steps(stream_env):
     assert final_status in ("FINISH", "FAILED", "ERROR", "CLARIFY")
 
 
-def test_iter_executor_all_frame_count_matches_tool_results(stream_env):
+def test_iter_executor_all_frame_count_matches_tool_results(stream_env, monkeypatch):
     """iter_executor_all 的 EXECUTE 帧数 = 最终 tool_results 的步骤数（前端口径）。"""
-    from app.core.agents.data_analyst.graph import stream_analysis
     from app.core.agents.data_analyst.nodes import iter_executor_all
+    import app.core.agents.data_analyst.nodes as nd
+    from app.core.agents.data_analyst.state import (
+        AgentState,
+        PlanModel,
+        PlanStep,
+        ToolResult,
+    )
 
-    # 用流式跑到执行器前，再单独驱动执行器逐步快照
-    gen = stream_analysis("ex_iter", "分析各区域营收")
-    state = None
-    for snap in gen:
-        state = snap
-        if state.plan and state.plan.steps:
-            break
-    gen.close()
-    assert state is not None
+    # AGENTLOOP/01：单循环默认开启后，plan 是循环里 make_plan 的产物，循环连着
+    # execute_plan 一起跑——靠「流跑到 plan 就 break」拿到的 state 此时 tool_results
+    # 已被填、再驱动 iter_executor_all 会重复计数。这里改为直接构造一个「已规划、
+    # 未执行」的 state，精确钉住 iter_executor_all 的独立契约（每步一帧 + 帧数匹配
+    # + 终态 ANALYZE），不依赖流式时序。
+    #
+    # 同时 stub 掉 execute_tool：mock 下 sql_query 会因 schema 错误触发 recovery /
+    # auto-schema discovery 额外步骤，污染「一计划步骤 = 一帧」的口径。stub 让每步
+    # 确定性成功，2 步 = 2 帧 = 2 结果，契约更干净。
+    def _fake_execute(step_id, tool, params, session_id=None):
+        return ToolResult(step_id=step_id, tool=tool, status="SUCCESS",
+                          result={"ok": True, "columns": ["region"], "rows": []})
+
+    monkeypatch.setattr(nd, "execute_tool", _fake_execute)
+    monkeypatch.setattr(nd, "build_executor_params", lambda state, step: {})
+
+    state = AgentState(
+        session_id="ex_iter",
+        user_query="分析各区域营收",
+        plan=PlanModel(goal="各区域营收", steps=[
+            PlanStep(id="s1", objective="o", action="a", tool="sql_query", dependencies=[]),
+            PlanStep(id="s2", objective="o", action="a", tool="sql_query",
+                     dependencies=["s1"]),
+        ]),
+    )
+
+    # AGENTLOOP/01：单循环默认开启后，plan 是循环里 make_plan 的产物，循环连着
+    # execute_plan 一起跑——靠「流跑到 plan 就 break」拿到的 state 此时 tool_results
+    # 已被填、再驱动 iter_executor_all 会重复计数。这里改为直接构造一个「已规划、
+    # 未执行」的 state，精确钉住 iter_executor_all 的独立契约（每步一帧 + 帧数匹配
+    # + 终态 ANALYZE），不依赖流式时序。步骤自带 input.sql → 不触发自动 schema 发现
+    # 步骤，避免额外 __auto_schema 结果干扰帧数口径。
+    state = AgentState(
+        session_id="ex_iter",
+        user_query="分析各区域营收",
+        plan=PlanModel(goal="各区域营收", steps=[
+            PlanStep(id="s1", objective="o", action="a", tool="sql_query",
+                     input={"sql": "SELECT region, SUM(amount) FROM revenue GROUP BY region"}),
+            PlanStep(id="s2", objective="o", action="a", tool="sql_query",
+                     dependencies=["s1"],
+                     input={"sql": "SELECT region FROM revenue"}),
+        ]),
+    )
 
     exec_count = 0
     last_status = ""

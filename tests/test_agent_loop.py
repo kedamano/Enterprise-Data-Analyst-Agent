@@ -1,9 +1,11 @@
-"""AGENTLOOP/01 模型驱动单循环执行器契约测试。
+"""AGENTLOOP/01 + ORCH/01 模型驱动单循环执行器契约测试。
 
 钉住：
-- 默认关 / mock：``run_agent_loop`` 返回 None，graph 回落现有流水线（零影响）。
+- 关闭开关：``run_agent_loop`` 返回 None，graph 回落现有流水线（零影响）。
 - 开启 + 真实 LLM（Fake ``complete_with_tools``）：模型先调真实工具、再 ``submit_report``
   交付定稿报告；报告保留、护栏（citations/charts/lint）跑过、status=FINISH。
+- mock 模式（ORCH/01）：不再短路回流水线，由 MockLLM 单循环脚本驱动同一条 while
+  路径（plan→execute→analyze→reflect→submit），离线 eval 也走单循环。
 - 模型不调工具只回内容 → 报告 = content。
 - 迭代耗尽 → FAILED + metadata 记 max_iterations。
 
@@ -72,8 +74,17 @@ class TestAgentLoopDisabled:
         assert run_agent_loop(state) is None
 
     def test_mock_returns_none(self, monkeypatch, state):
+        """ORCH/01：mock 模式不再短路回流水线——MockLLM 单循环脚本驱动 while 路径。
+
+        旧契约（mock 返回 None 回落）已废弃：本轮目标是让离线 eval 也走同一条
+        单循环。mock 开且开关开 → 循环跑完并 submit_report 交付（详见
+        tests/test_agent_loop_mock.py 的端到端契约）。
+        """
         _enable(monkeypatch, agent_loop_enabled=True, mock_llm=True)
-        assert run_agent_loop(state) is None
+        out = run_agent_loop(state)
+        assert out is not None, "mock 应由单循环脚本驱动，不再返回 None"
+        assert out.status == "REPORT"
+        assert out.metadata["agent_loop"]["ended"] == FINISH_TOOL
 
 
 # --------------------------------------------------------------------------- #

@@ -745,6 +745,9 @@ class MockLLM(BaseLLM):
     ) -> dict[str, Any]:
         """离线环境不支持原生 function-calling：返回空 tool_calls，
         上层（Planner）据此回退到自研 JSON 计划器。"""
+        # ORCH/01：单循环 stage 走确定性脚本，让离线 eval 也跑同一条 while 路径。
+        if stage == "agent_loop":
+            return self._stage_agent_loop(system, user, tools)
         return {"tool_calls": [], "content": f"[mock:{stage}] （离线模式不支持原生 tool calling）"}
 
     def _stage_memory_summary(self, user: str) -> str:
@@ -887,6 +890,87 @@ class MockLLM(BaseLLM):
     def _stage_reporter(self, user: str) -> dict:
         # reporter returns a markdown string (not json) per the spec.
         return {"__markdown__": True}  # signal handled by node
+
+    def _stage_agent_loop(self, system: str, user: str, tools: list[dict[str, Any]]) -> dict[str, Any]:
+        """ORCH/01：MockLLM 的**单循环确定性脚本**——离线环境里"模型自主决策"的替身。
+
+        与真实 LLM 共用同一条 ``while`` 路径：解析 task_context 看上一轮做了什么，
+        决定下一步调**编排工具**（make_plan/execute_plan/analyze_findings/reflect_quality）
+        还是 **submit_report** 交付。每轮一个工具，与单循环语义一致。
+
+        脚本顺序：plan → execute → analyze → reflect；
+        reflect=PASS → submit_report（用 report_tool 模板生成真实 Markdown，
+        与旧流水线的 Mock reporter 同源）；
+        reflect=REPLAN 且未达上限 → 回 make_plan（run_reflection 每轮自增
+        replan_count，达上限后脚本改走 submit_report，不会无限空转）；
+        reflect=FAIL → submit_report 兜底（把缺口写进报告）。
+        """
+        ctx = self._extract_json(user) or {}
+        # 编排工具不进 tool_results（它们操作 state 本身），graph 在 task_context
+        # 里单列 orch_history 记录已调过的编排工具名——脚本据此判断"下一档该挂哪个"。
+        orchestrations_done = set(ctx.get("orch_history") or [])
+        replan_count = int(ctx.get("replan_count") or 0)
+        max_replans = int(ctx.get("max_replans") or 2)
+
+        # 编排工具名（与 agent_loop.ORCHESTRATION_TOOLS 对齐；此处不 import 避免
+        # 循环依赖——用字面量）。
+        has_plan = "make_plan" in orchestrations_done
+        has_execute = "execute_plan" in orchestrations_done
+        has_analyze = "analyze_findings" in orchestrations_done
+        has_reflect = "reflect_quality" in orchestrations_done
+
+        if not has_plan:
+            return {"tool_calls": [{"name": "make_plan", "arguments": {}}], "content": ""}
+        if not has_execute:
+            return {"tool_calls": [{"name": "execute_plan", "arguments": {}}], "content": ""}
+        if not has_analyze:
+            return {"tool_calls": [{"name": "analyze_findings", "arguments": {}}], "content": ""}
+        if not has_reflect:
+            return {"tool_calls": [{"name": "reflect_quality", "arguments": {}}], "content": ""}
+
+        # 四个编排都已跑过：看 reflection 决策。决策落在最近一次 analyze/reflect
+        # 的产物里，但脚本侧只能从 task_context 读 tool_history（编排工具不进
+        # tool_results）——所以直接读 ctx 里 reflection 决策（graph 会注入）。
+        decision = str(ctx.get("reflection_decision") or "").upper()
+        if decision == "REPLAN" and replan_count < max_replans:
+            # 让循环回到 make_plan 再规划一次。run_reflection 在 REPLAN 时已自增
+            # replan_count，所以下一轮到这里 replan_count 变大；达到上限就走兜底
+            # 交付（与旧流水线 best-effort 语义一致）。防死循环交给 loop 的
+            # max_iterations（mock 侧 max_iter 已抬到 >=8）。
+            return {"tool_calls": [{"name": "make_plan", "arguments": {}}], "content": ""}
+
+        # PASS / FAIL / 已 replan 过 → 交付报告（用 report_tool 模板，与旧流水线同源）
+        report_md = self._mock_loop_report(ctx)
+        return {"tool_calls": [{"name": "submit_report",
+                                "arguments": {"report": report_md}}], "content": ""}
+
+    def _mock_loop_report(self, ctx: dict) -> str:
+        """离线单循环报告：复用 report_tool 模板，与旧流水线 Mock reporter 同源。
+
+        ctx 需携带 analysis/reflection 的 dict（graph 侧注入 task_context）。
+        缺失或构造失败 → 退化为极简 Markdown（fail-open，不阻断交付）。
+        """
+        try:
+            from app.core.agents.data_analyst.state import (
+                AnalysisResult, ReflectionResult,
+            )
+            from app.core.tools.report_tool import run as _report_run
+            analysis = AnalysisResult.model_validate(ctx.get("analysis") or {})
+            refl_raw = ctx.get("reflection")
+            reflection = ReflectionResult.model_validate(refl_raw) if refl_raw else None
+            out = _report_run({
+                "analysis": analysis.model_dump(),
+                "reflection": reflection.model_dump() if reflection else None,
+                "objective": ctx.get("objective") or ctx.get("user_query") or "业务分析",
+            })
+            md = out.get("report") or ""
+            if md.strip():
+                return md
+        except Exception:
+            pass
+        # 兜底：极简 Markdown，保证 submit_report 永远有内容可交付
+        q = str(ctx.get("user_query") or "业务分析")
+        return f"# 数据分析报告\n\n针对「{q[:120]}」的分析已完成。详见工具调用历史。\n"
 
     def _stage_caliber(self, user: str) -> dict:
         """E4/03 LLM 语义口径判读：离线确定性近似 —— 只在"明显歧义"时给一个 issue。

@@ -431,8 +431,10 @@ def _drive_sync(state: AgentState) -> AgentState:
     # AGENTLOOP/01：模型驱动的单循环执行器（可选，默认关）。开启且非 mock 时由模型
     # 每步自主决定调哪个工具，循环到模型 submit_report 交付。关闭 / mock / 故障一律
     # 返回 None → 走下方固定流水线（零影响）。轻模式（sql_only/quick_answer）不抢，
-    # 仍走既有轻终端路径。
-    if state.mode not in ("sql_only", "quick_answer"):
+    # 仍走既有轻终端路径。python_code 也是专用路由（模型真写码 → 沙箱验证 → 交付
+    # ```python 块），交给 deliver_python_code 而非单循环的通用报告。单循环拥有的是
+    # 「full」主分析路径——「模型决定下一步」的价值正是在多步骤业务分析里。
+    if state.mode == "full":
         try:
             from ....core.agents.data_analyst.agent_loop import run_agent_loop
             _loop = run_agent_loop(state)
@@ -888,7 +890,9 @@ def _stream_analysis_inner(session_id: str, user_query: str, history: list | Non
         # （对标 Codex/WorkBuddy 逐步执行可见性）。若先 yield 再判 mock，回落流水线时
         # 会多发一帧 tool_results 为空的 EXECUTE（踩空），故用哨兵区分"真走循环"。
         # 关闭 / mock / 故障返回 None → 回落下方固定流水线（零影响）。
-        if state.mode not in ("sql_only", "quick_answer"):
+        # 与 _drive_sync 同口径：仅 full 主分析路径走单循环。python_code/sql_only/
+        # quick_answer 是专用确定性交付路由，不被单循环拦截。
+        if state.mode == "full":
             try:
                 from ....core.agents.data_analyst.agent_loop import run_agent_loop
                 import queue as _queue
