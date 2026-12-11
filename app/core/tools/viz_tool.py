@@ -144,12 +144,46 @@ def run(params: dict[str, Any], workdir: str | None = None,
     # VIZ/03：除静态 PNG 外再产一份结构化 spec（类型+数据），前端可用 ECharts/Recharts
     # 渲染交互图（hover/缩放）；后端保持 renderer-agnostic，只管发 spec。x/y 用原始列名，
     # 无列名（自动配图传 label/value）时回退到 x/y 参数本身。
+    x_key = x or "label"
+    y_key = y or "value"
     spec = {
         "type": chart_type,
         "title": title,
-        "x": x or "label",
-        "y": y or "value",
+        "x": x_key,
+        "y": y_key,
         "data": data,
     }
+    # VIZ/04：把同一份数据预编译成两种前端渲染器的原生形状——前端按自身技术栈
+    # 直接取对应字段渲染交互图（tooltip/hover/缩放），无需再自行拼 option。
+    # ECharts 用显式 option（category 轴 + tooltip + legend）；Recharts 给
+    # {type, data, xKey, yKeys[]}，组件直接吃。data 保持原始行字典，两种渲染器共享。
+    try:
+        xs_v = [r.get(x_key) if isinstance(r, dict) else r for r in data]
+        ys_v = [r.get(y_key) if isinstance(r, dict) else r for r in data]
+        spec["echarts_option"] = _build_echarts_option(chart_type, title, xs_v, ys_v,
+                                                       x_key, y_key)
+        spec["recharts"] = {"type": chart_type, "data": data,
+                            "xKey": x_key, "yKeys": [y_key]}
+    except Exception:  # 预编译失败不阻塞主链路，前端仍可用 type/x/y/data 兜底
+        pass
     return {"ok": True, "image_path": str(out_path), "chart_type": chart_type,
             "points": len(data), "chart_spec": spec}
+
+
+def _build_echarts_option(chart_type: str, title: str, xs: list[Any], ys: list[Any],
+                          x_key: str, y_key: str) -> dict[str, Any]:
+    """把 {type,xs,ys} 编成 ECharts option。pie 用 name/value 对，其余用 category 轴。"""
+    base: dict[str, Any] = {
+        "title": {"text": title},
+        "tooltip": {"trigger": "item" if chart_type == "pie" else "axis"},
+    }
+    if chart_type == "pie":
+        pairs = [{"name": str(a), "value": b} for a, b in zip(xs, ys)]
+        base["series"] = [{"type": "pie", "name": title or y_key, "data": pairs}]
+        return base
+    base["xAxis"] = {"type": "category", "name": x_key, "data": [str(a) for a in xs]}
+    base["yAxis"] = {"type": "value", "name": y_key}
+    base["legend"] = {}
+    series_type = "line" if chart_type == "line" else "bar"
+    base["series"] = [{"type": series_type, "name": y_key, "data": list(ys)}]
+    return base

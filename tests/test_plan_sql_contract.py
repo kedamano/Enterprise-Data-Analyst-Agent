@@ -263,3 +263,34 @@ def test_planner_context_omits_schema_key_when_absent(monkeypatch):
     monkeypatch.setattr(nodes, "_llm_model", _fake_llm)
     nodes.run_planner(_state())
     assert "discovered_schema" not in captured["user"]
+
+
+def test_discovered_schema_text_carries_column_types(monkeypatch):
+    """T2SQL/01：schema 摘要的列带类型标注，planner 才能正确选聚合/日期函数。
+
+    断在哪：只有列名时模型分不清 revenue（可 SUM）和 channel_name（只能等值），
+    会误对文本列做聚合。schema_search 返回的 SQLAlchemy 类型必须压成短词标注
+    （`revenue:NUMERIC`），既给模型类型信号又不撑爆 prompt 预算。
+    """
+    from app.core.agents.data_analyst.nodes import _discovered_schema_text
+    from app.core.agents.data_analyst.state import ToolResult
+
+    st = _state()
+    st.tool_results = [ToolResult(
+        step_id="s1", tool="schema_search", status="SUCCESS",
+        output={"ok": True, "tables": [{
+            "table": "fact_sales", "row_count": 3120,
+            "columns": [
+                {"name": "sale_date", "type": "DATE"},
+                {"name": "revenue", "type": "NUMERIC(12, 2)"},
+                {"name": "channel_name", "type": "VARCHAR(64)"},
+                {"name": "notes", "type": ""},  # 空类型 → 只出列名，不硬编类型
+            ],
+        }]})]
+    text = _discovered_schema_text(st)
+    assert "sale_date:DATE" in text, text
+    assert "revenue:NUMERIC" in text, "带精度的类型要压成短词 NUMERIC"
+    assert "channel_name:VARCHAR" in text
+    assert "notes" in text and "notes:" not in text, "空类型只出列名，不冒号挂空"
+    # 类型标注绝不夹带数据行（脱敏纪律）
+    assert "row_sample" not in text and '"values"' not in text

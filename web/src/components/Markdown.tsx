@@ -1,6 +1,14 @@
 import { Children, type ReactNode } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
+import { lazy, Suspense } from "react";
+import type { ChartSpec } from "@/lib/api";
+
+// VIZ/04：图表库（echarts+recharts）体积大，懒加载——只有报告里真出现交互图时
+// 才拉这坨 JS，报告纯文本首屏不背这 1.5MB+。
+const InteractiveChart = lazy(() =>
+  import("./InteractiveChart").then((m) => ({ default: m.InteractiveChart })),
+);
 
 const BR_PATTERN = /<br\s*\/?>/i;
 
@@ -92,7 +100,24 @@ function alignNumericColumns(md: string): string {
   return lines.join("\n");
 }
 
-export function Markdown({ children }: { children: string }) {
+/** 图名 → 交互 spec。命中时报告里那张静态 PNG 升级成 ECharts/Recharts 交互图。 */
+export type ChartSpecMap = Record<string, ChartSpec>;
+
+/** 从报告内嵌图源 `/api/v1/chat/analyze/chart/{sid}/{name}` 提取图名。 */
+function chartNameFromSrc(src: unknown): string | null {
+  const url = typeof src === "string" ? src : (src as { src?: string } | undefined)?.src;
+  if (!url) return null;
+  const idx = url.lastIndexOf("/");
+  return idx >= 0 ? decodeURIComponent(url.slice(idx + 1)) : null;
+}
+
+export function Markdown({
+  children,
+  chartSpecs,
+}: {
+  children: string;
+  chartSpecs?: ChartSpecMap;
+}) {
   return (
     <div className="da-markdown text-body leading-[1.8] text-ink-2">
       <ReactMarkdown
@@ -144,13 +169,37 @@ export function Markdown({ children }: { children: string }) {
           ),
           // D51：报告图内嵌的图源（`![标题](/api/v1/chat/analyze/chart/...)`）。
           // 后端只提供位图（不含 svg）——同源 inline 的 SVG 可带脚本。
-          img: ({ ...p }) => (
-            <img
-              className="my-3 h-auto max-w-full rounded-control border border-rule bg-white"
-              loading="lazy"
-              {...p}
-            />
-          ),
+          // VIZ/04：命中 chartSpecs 的图升级成 ECharts/Recharts 交互图（tooltip/hover），
+          // 未命中（旧产物/无 spec）回退静态 PNG，保证报告永不为空。
+          img: ({ src, alt, ...p }) => {
+            const name = chartNameFromSrc(src);
+            const spec = name && chartSpecs ? chartSpecs[name] : undefined;
+            if (spec) {
+              return (
+                <div className="my-3 rounded-control border border-rule bg-white p-2">
+                  <Suspense
+                    fallback={
+                      <div
+                        className="h-72 animate-pulse rounded bg-canvas"
+                        aria-label="图表加载中"
+                      />
+                    }
+                  >
+                    <InteractiveChart spec={spec} />
+                  </Suspense>
+                </div>
+              );
+            }
+            return (
+              <img
+                className="my-3 h-auto max-w-full rounded-control border border-rule bg-white"
+                loading="lazy"
+                src={src}
+                alt={alt}
+                {...p}
+              />
+            );
+          },
           strong: ({ ...p }) => (
             <strong className="font-semibold text-ink" {...p} />
           ),

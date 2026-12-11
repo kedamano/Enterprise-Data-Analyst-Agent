@@ -194,19 +194,23 @@ def auto_charts(state: Any, max_charts: int = 2) -> list[dict[str, Any]]:
         if not resolved.is_file() or resolved.name != name:
             continue
         used.add(name)
+        # VIZ/04：直接复用 viz_run 返回的 chart_spec——它已含 type/x/y/data 通用形状
+        # 加预编译的 echarts_option/recharts，避免这里再拼一份和工具侧不一致。
+        spec = dict(result.get("chart_spec") or {
+            "type": chart_type, "title": title,
+            "x": dim_label, "y": y, "data": data,
+        })
+        # 自动配图传给 viz_run 的是 label/value 通用键，但报告读者要看到**业务列名**
+        # （营收/日期）而非 label/value。覆写通用形状的 x/y 为业务列名；
+        # data 的行键仍是 label/value，echarts_option/recharts 已按该键预编译，保持不变。
+        spec["x"] = dim_label
+        spec["y"] = y
         charts.append({
             "name": name,
             "title": title,
             "chart_type": result.get("chart_type") or chart_type,
             "step_id": ev.get("step", ""),
             "path": str(resolved),
-            # VIZ/03：把结构化 spec 一并带上，供 /analyze/report/viz 出交互图。
-            "chart_spec": {
-                "type": result.get("chart_type") or chart_type,
-                "title": title,
-                "x": dim_label,
-                "y": y,
-                "data": data,
-            },
+            "chart_spec": spec,
         })
     return charts

@@ -198,7 +198,7 @@ export function ChatMessage({ message, sessionId, onAnswer }: {
                 )}
               </div>
             </div>
-            <Report raw={message.text ?? ""} />
+            <Report raw={message.text ?? ""} sessionId={sessionId} />
             {/* D51：#7 导出预览 —— 打包前先说清楚包里有什么（与真实 zip 同源） */}
             {sessionId && <ExportPreview sessionId={sessionId} />}
           </div>

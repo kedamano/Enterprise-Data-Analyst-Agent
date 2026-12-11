@@ -1248,3 +1248,58 @@ export async function activateProvider(id: number, model?: string): Promise<{
     body: JSON.stringify(model ? { model } : {}),
   });
 }
+
+// ---------------------------------------------------------------- VIZ/04 交互图表
+
+/** 单张图表的结构化 spec：type/x/y/data 通用形状 + 预编译的 echarts_option/recharts。 */
+export interface ChartSpec {
+  type?: string;
+  title?: string;
+  x?: string;
+  y?: string;
+  data?: Record<string, unknown>[];
+  echarts_option?: Record<string, unknown>;
+  recharts?: { type?: string; data?: Record<string, unknown>[]; xKey?: string; yKeys?: string[] };
+}
+
+export interface ReportVizChart {
+  name: string;
+  title: string;
+  chart_type: string;
+  step_id: string;
+  url: string;
+  chart_spec?: ChartSpec | null;
+}
+
+export interface ReportVizResponse {
+  session_id: string;
+  objective: string;
+  summary: string;
+  metrics: Record<string, unknown>[];
+  charts: ReportVizChart[];
+  table: Record<string, unknown>;
+  degraded: boolean;
+}
+
+/**
+ * 拉取结构化可视化报告（`GET /analyze/report/viz/{sid}`）。
+ *
+ * 前端用它把报告里的静态 PNG 图升级成 ECharts/Recharts 交互图：按图名把
+ * chart_spec 关联到报告 markdown 内嵌的 `analyze/chart/{sid}/{name}` 图源上。
+ * 404/失败一律返回 null，调用方回退静态图（图表不是报告的必需品）。
+ */
+export async function fetchReportViz(
+  sessionId: string,
+  signal?: AbortSignal,
+): Promise<ReportVizResponse | null> {
+  try {
+    const res = await fetch(`/api/v1/chat/analyze/report/viz/${sessionId}`, {
+      headers: { ...authHeaders() },
+      signal,
+    });
+    if (!res.ok) return null;
+    return (await res.json()) as ReportVizResponse;
+  } catch {
+    return null;
+  }
+}

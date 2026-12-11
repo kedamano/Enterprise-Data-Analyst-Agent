@@ -1,5 +1,7 @@
 import { FeedbackWidget } from "./FeedbackWidget";
-import { Markdown } from "./Markdown";
+import { Markdown, type ChartSpecMap } from "./Markdown";
+import { useEffect, useState } from "react";
+import { fetchReportViz, type ReportVizResponse } from "@/lib/api";
 
 /**
  * 报告归一化：
@@ -207,6 +209,33 @@ function normalizeMarkdownTables(md: string): string {
 
 export function Report({ raw, sessionId }: { raw: string; sessionId?: string }) {
   const { content, degraded } = unwrapReport(raw);
+  // VIZ/04：拉本会话的结构化可视化报告，按图名建 name→spec 映射，
+  // 交给 Markdown 把报告里的静态 PNG 升级成 ECharts/Recharts 交互图。
+  // 失败/404 一律回退静态图，图表不是报告的必需品。手动 fetch 而非 react-query：
+  // 报告是一次性快照，无需缓存失效语义，也免去宿主必须包 QueryClientProvider。
+  const [viz, setViz] = useState<ReportVizResponse | null>(null);
+  useEffect(() => {
+    if (!sessionId || degraded) {
+      setViz(null);
+      return;
+    }
+    const ac = new AbortController();
+    let alive = true;
+    fetchReportViz(sessionId, ac.signal).then((r) => {
+      if (alive) setViz(r);
+    });
+    return () => {
+      alive = false;
+      ac.abort();
+    };
+  }, [sessionId, degraded]);
+  const chartSpecs: ChartSpecMap | undefined = viz?.charts?.length
+    ? Object.fromEntries(
+        viz.charts
+          .filter((c) => c.chart_spec)
+          .map((c) => [c.name, c.chart_spec as ChartSpecMap[string]]),
+      )
+    : undefined;
 
   if (degraded) {
     return (
@@ -222,7 +251,7 @@ export function Report({ raw, sessionId }: { raw: string; sessionId?: string }) 
 
   return (
     <>
-      <Markdown>{normalizeMarkdownTables(content)}</Markdown>
+      <Markdown chartSpecs={chartSpecs}>{normalizeMarkdownTables(content)}</Markdown>
       {sessionId ? <FeedbackWidget sessionId={sessionId} /> : null}
     </>
   );

@@ -611,7 +611,19 @@ def _discovered_schema_text(state: AgentState) -> str:
         return ""
     lines: list[str] = []
     for t in res.output["tables"][:_MAX_SCHEMA_TABLES_IN_PROMPT]:
-        cols = [str(c.get("name") or "") for c in (t.get("columns") or [])]
+        # T2SQL/01：schema_search 返回每列的 SQLAlchemy 类型（INTEGER/VARCHAR/DATE...）。
+        # 带上类型，planner 才能正确判断哪列 SUM/AVG（数值）、哪列套日期函数（DATE）、
+        # 哪列字符串等值——只有列名时模型会误对文本列做聚合。类型压缩成短词避免撑爆预算。
+        def _col(c: dict[str, Any]) -> str:
+            name = str(c.get("name") or "")
+            raw = str(c.get("type") or "").strip()
+            if not raw:
+                return name
+            # `VARCHAR(255)` → `VARCHAR`；括号长度对写 SQL 无用，省 token
+            base = raw.split("(")[0].strip().upper()
+            return f"{name}:{base}"
+
+        cols = [_col(c) for c in (t.get("columns") or [])]
         rc = t.get("row_count")
         suffix = f"  rows≈{rc}" if isinstance(rc, int) else ""
         # E7/02：非主源的表必须标注来源——planner 据此在 input.source 里显式指名，

@@ -114,6 +114,49 @@ def test_viz_tool_emits_chart_spec(env):
     assert out["chart_spec"]["data"][1]["v"] == 20
 
 
+def test_viz_tool_spec_has_dual_renderers(env):
+    """VIZ/04：chart_spec 同时预编译 echarts_option 与 recharts，前端零拼装。"""
+    from app.core.tools import viz_tool
+
+    if not viz_tool._HAVE_MPL:  # pragma: no cover
+        pytest.skip("本机未安装 matplotlib")
+    for chart_type in ("bar", "line", "pie"):
+        out = viz_tool.run({"data": [{"d": "华东", "v": 10}, {"d": "华北", "v": 20}],
+                            "x": "d", "y": "v", "chart_type": chart_type,
+                            "title": "占比"}, workdir=str(env))
+        spec = out["chart_spec"]
+        # 通用形状保留（向后兼容旧前端）
+        assert spec["type"] == chart_type
+        assert spec["x"] == "d" and spec["y"] == "v"
+        # ECharts option：有 tooltip + series；非 pie 有 category xAxis
+        opt = spec["echarts_option"]
+        assert opt["tooltip"]["trigger"] == ("item" if chart_type == "pie" else "axis")
+        assert opt["series"] and opt["series"][0]["type"] == chart_type
+        if chart_type != "pie":
+            assert opt["xAxis"]["type"] == "category"
+            assert opt["xAxis"]["data"] == ["华东", "华北"]
+        else:
+            assert opt["series"][0]["data"] == [{"name": "华东", "value": 10},
+                                                {"name": "华北", "value": 20}]
+        # Recharts shape：组件直接吃
+        rc = spec["recharts"]
+        assert rc["type"] == chart_type
+        assert rc["xKey"] == "d" and rc["yKeys"] == ["v"]
+        assert rc["data"] == spec["data"]
+
+
+def test_auto_charts_spec_carries_dual_renderers(env):
+    """VIZ/04：auto_charts 直接复用 viz_run 的 spec，不自己拼一份。"""
+    from app.core.agents.data_analyst.report_viz import auto_charts
+
+    st = _state("sviz04", _sql_step("step1", SALES_ROWS))
+    charts = auto_charts(st, max_charts=1)
+    assert charts and charts[0]["chart_spec"]
+    spec = charts[0]["chart_spec"]
+    assert "echarts_option" in spec and "recharts" in spec
+    assert spec["recharts"]["data"] == spec["data"]
+
+
 def test_report_viz_endpoint(env, monkeypatch):
     """VIZ/02：/analyze/report/viz 返回结构化仪表板 JSON。"""
     from fastapi.testclient import TestClient
