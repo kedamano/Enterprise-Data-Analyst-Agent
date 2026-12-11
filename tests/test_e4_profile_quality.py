@@ -253,3 +253,12 @@ def test_plan_step_defaults_to_table_only(mock_llm_env):
                                   output={"tables": [{"table": "fact_sales", "columns": []}]})]
     step = PlanStep(id="s1", objective="看数据质量", action="画像", tool="dataset_profile")
     assert build_executor_params(st, step) == {"table": "fact_sales"}
+
+
+def test_dataset_alias_is_accepted(profile_env):
+    """回归：input_schema 历史把 dataset 列为 required，模型照传 {"dataset":...}
+    而实现只认 table/sql → 首次必然失败、靠重试才救回。dataset 现为 table 别名，
+    首次调用即成功，不再产生无谓往返。"""
+    out = profile_tool.run({"dataset": "fact_sales"})
+    assert out["ok"], out.get("error")
+    assert out["key_uniqueness"]["likely_key"] == "sale_id"

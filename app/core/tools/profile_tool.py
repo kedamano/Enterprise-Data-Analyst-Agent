@@ -209,6 +209,11 @@ def run(params: dict[str, Any]) -> dict[str, Any]:
 
     table = (params.get("table") or "").strip()
     sql = (params.get("sql") or "").strip()
+    # 别名兜底：input_schema 历史上把 `dataset` 列为 required，模型会照 schema 传
+    # {"dataset":"fact_sales"}，而实现只认 table/sql → 首次必然失败（靠重试才救回）。
+    # 这里把 dataset 当 table 的别名，契约与实现统一，消除一次无谓的往返。
+    if not table:
+        table = (params.get("dataset") or "").strip()
     if not table and not sql:
         return {"ok": False, "error": "缺少 table 或 sql 参数（二选一）"}
     if table and _bad_ident(table):

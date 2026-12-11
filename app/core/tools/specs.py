@@ -134,12 +134,14 @@ TOOL_SPECS: dict[str, ToolSpec] = {
         input_schema={
             "type": "object",
             "properties": {
-                "dataset": {"type": "string"},
-                "table": {"type": "string"},
+                "table": {"type": "string",
+                          "description": "要画像的表名（与 sql 二选一，优先用这个）"},
+                "dataset": {"type": "string",
+                            "description": "table 的别名；传了会被当 table 处理"},
                 "columns": {"type": "array", "items": {"type": "string"}},
                 "sample_rows": {"type": "integer", "default": 1000},
             },
-            "required": ["dataset"],
+            "required": [],
         },
     ),
     "sql_query": ToolSpec(
