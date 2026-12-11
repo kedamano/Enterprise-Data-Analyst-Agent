@@ -883,24 +883,59 @@ def _stream_analysis_inner(session_id: str, user_query: str, history: list | Non
             return
 
         # AGENTLOOP/01：流式路径同样接入模型驱动单循环（与 _drive_sync 一致）。
-        # 先跑循环，确认真走循环（非 mock / 未回落）才 yield 一帧 EXECUTE 快照
-        # （前端立即看到"模型自主调度中"）。若先 yield 再判 mock，回落流水线时会
-        # 多发一帧 tool_results 为空的 EXECUTE（踩空，前端计数虚高）。
+        # 逐帧进度：run_agent_loop 每执行完一个真实工具回调 on_step，我们把状态
+        # 快照推入队列；下方消费循环逐帧 yield，前端"执行一条、显示一条"动态下翻
+        # （对标 Codex/WorkBuddy 逐步执行可见性）。若先 yield 再判 mock，回落流水线时
+        # 会多发一帧 tool_results 为空的 EXECUTE（踩空），故用哨兵区分"真走循环"。
         # 关闭 / mock / 故障返回 None → 回落下方固定流水线（零影响）。
         if state.mode not in ("sql_only", "quick_answer"):
             try:
                 from ....core.agents.data_analyst.agent_loop import run_agent_loop
-                _loop = run_agent_loop(state)
+                import queue as _queue
+                _SENTINEL = object()
+                _frames: _queue.Queue = _queue.Queue()
+
+                def _on_step(snap_state) -> None:
+                    """工具执行完的回调：推一帧快照给消费循环（fail-open）。"""
+                    try:
+                        snap = snap_state.model_copy(deep=True)
+                        snap.status = "EXECUTE"
+                        snap.metadata["agent_loop_active"] = True
+                        _frames.put(snap)
+                    except Exception as exc:  # noqa: BLE001
+                        logger.debug("agent loop 帧队列推送异常（忽略）: %s", exc)
+
+                try:
+                    _loop = run_agent_loop(state, on_step=_on_step)
+                finally:
+                    # 无论循环成功/返回 None/抛异常，都保证哨兵入队，否则消费循环
+                    # 会永远阻塞在 _frames.get()（挂死整个流式请求）。
+                    _frames.put(_SENTINEL)
                 if _loop is not None:
-                    state.status = "EXECUTE"
                     state.metadata["agent_loop_active"] = True
-                    yield _attach_llm_fallbacks(state.model_copy(deep=True))
+                    # 逐帧消费：每帧独立 attach，前端按序渲染工具调用
+                    while True:
+                        item = _frames.get()
+                        if item is _SENTINEL:
+                            break
+                        _check_budget(item, estimated=6000)
+                        yield _attach_llm_fallbacks(item)
                     _check_budget(_loop, estimated=6000)
                     yield _attach_llm_fallbacks(_finish_agent_loop(_loop))
                     return
                 state.metadata.pop("agent_loop_active", None)
             except Exception as exc:  # noqa: BLE001 — fail-open：回落固定流水线
                 state.metadata["agent_loop_error"] = str(exc)[:300]
+                # 兜底：若 _on_step 已推帧但循环中途崩了，哨兵可能已被 finally 推过
+                # 但帧滞留队列 → 排空剩余帧再回落，避免前端漏帧
+                try:
+                    while not _frames.empty():
+                        item = _frames.get_nowait()
+                        if item is _SENTINEL:
+                            break
+                        yield _attach_llm_fallbacks(item)
+                except Exception:
+                    pass
 
         from ....core.memory.compression import ContextCompressor, ContextOverflow, _compress_context
 

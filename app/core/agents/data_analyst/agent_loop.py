@@ -21,7 +21,7 @@ hook、重试、审计、上下文裁剪全部生效。本模块只负责"让模
 from __future__ import annotations
 
 import logging
-from typing import Any, Optional
+from typing import Any, Callable, Optional
 
 from ....config import get_settings
 from .state import AgentState
@@ -31,6 +31,9 @@ logger = logging.getLogger("da.agents.agent_loop")
 # 交付工具（模型用它显式结束循环并给出报告）。不进 TOOL_SPECS —— 它是循环控制信号，
 # 不是真实数据工具（不执行任何计算）。
 FINISH_TOOL = "submit_report"
+
+# 循环内 LLM 调用的有界重试（网络抖动/限流时不立刻放弃模型方向盘）。
+LOOP_LLM_RETRIES = 2
 
 _SYSTEM = (
     "你是数据分析 agent，拥有以下工具。请自主决定每一步调用哪个工具、传什么参数，"
@@ -105,8 +108,16 @@ def _render_history(state: AgentState) -> list[dict[str, Any]]:
     return history
 
 
-def run_agent_loop(state: AgentState) -> Optional[AgentState]:
-    """模型驱动的单循环执行器。返回更新后的 state；不可用/关闭返回 None（graph 回落）。"""
+def run_agent_loop(
+    state: AgentState,
+    on_step: Optional[Callable[[AgentState], None]] = None,
+) -> Optional[AgentState]:
+    """模型驱动的单循环执行器。返回更新后的 state；不可用/关闭返回 None（graph 回落）。
+
+    ``on_step``：每执行完一个真实工具后回调（传入当前 state），供流式路径逐帧
+    yield 进度快照——前端据此"执行一条、显示一条"动态下翻，而非只在头尾各拿一帧。
+    回调异常不阻断循环（fail-open）。
+    """
     settings = get_settings()
     if not getattr(settings, "agent_loop_enabled", False):
         return None
@@ -131,6 +142,29 @@ def run_agent_loop(state: AgentState) -> Optional[AgentState]:
     goal = (getattr(state.context, "objective", "") if state.context else "") \
         or state.user_query
 
+    def _notify() -> None:
+        if on_step is None:
+            return
+        try:
+            on_step(state)
+        except Exception as exc:  # noqa: BLE001 — 逐帧回调故障不影响循环
+            logger.debug("agent loop on_step 回调异常（忽略）: %s", exc)
+
+    def _decide(system: str, user: str, tools: list[dict[str, Any]]) -> dict[str, Any]:
+        """单轮 LLM 决策，带有界重试。全部失败则抛出（由外层按 no_action/fail-open 处理）。"""
+        last_exc: Exception | None = None
+        for attempt in range(LOOP_LLM_RETRIES + 1):
+            try:
+                return llm.complete_with_tools(
+                    system, user, tools, tool_choice="auto", stage="agent_loop",
+                )
+            except Exception as exc:  # noqa: BLE001 — 网络抖动/限流先重试
+                last_exc = exc
+                logger.warning("agent loop 第 %d 轮 LLM 调用失败（%d/%d）: %s",
+                               i, attempt + 1, LOOP_LLM_RETRIES + 1, exc)
+        assert last_exc is not None
+        raise last_exc
+
     try:
         for i in range(1, max_iter + 1):
             state.metadata["agent_loop_iteration"] = i
@@ -148,9 +182,7 @@ def run_agent_loop(state: AgentState) -> Optional[AgentState]:
                 state.user_query, task_context,
                 budget_tokens=settings.prompt_budget_tokens,
             )
-            result = llm.complete_with_tools(
-                _SYSTEM, user, tools, tool_choice="auto", stage="agent_loop",
-            )
+            result = _decide(_SYSTEM, user, tools)
             calls = result.get("tool_calls") or []
             content = result.get("content") or ""
 
@@ -185,6 +217,7 @@ def run_agent_loop(state: AgentState) -> Optional[AgentState]:
             tr = execute_tool(step_id, name, args, session_id=state.session_id)
             state.tool_results.append(tr)
             state.current_step_index = i
+            _notify()
 
         # 迭代耗尽：强制收尾（best-effort 报告）
         state.status = "FAILED"

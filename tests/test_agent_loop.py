@@ -193,3 +193,85 @@ class TestGraphIntegration:
         state.status = "REPORT"
         graph._finish_agent_loop(state)
         assert state.status == "FINISH"
+
+
+# --------------------------------------------------------------------------- #
+# 逐帧进度：on_step 回调 + 流式路径逐帧 yield（前端动态下翻的依据）
+# --------------------------------------------------------------------------- #
+class TestAgentLoopStepProgress:
+    def test_on_step_fires_once_per_real_tool(self, monkeypatch, state):
+        """每个真实工具执行后触发一次 on_step；submit_report 不算工具、不触发。"""
+        _enable(monkeypatch, agent_loop_enabled=True, mock_llm=False, llm_api_key="x")
+        llm = _ScriptedLLM([
+            {"tool_calls": [{"name": "schema_search",
+                             "arguments": {"query": "revenue"}}], "content": ""},
+            {"tool_calls": [{"name": "schema_search",
+                             "arguments": {"query": "orders"}}], "content": ""},
+            {"tool_calls": [{"name": FINISH_TOOL,
+                             "arguments": {"report": "# 报告"}}], "content": ""},
+        ])
+        _patch_llm(monkeypatch, llm)
+
+        seen_iters: list[int] = []
+        out = run_agent_loop(state, on_step=lambda s: seen_iters.append(
+            s.metadata.get("agent_loop_iteration")))
+        assert out is not None
+        # 两次真实工具 → 两次回调（submit_report 不触发）
+        assert seen_iters == [1, 2]
+
+    def test_on_step_exception_does_not_break_loop(self, monkeypatch, state):
+        """on_step 回调自身抛异常不影响循环（fail-open）。"""
+        _enable(monkeypatch, agent_loop_enabled=True, mock_llm=False, llm_api_key="x")
+        llm = _ScriptedLLM([
+            {"tool_calls": [{"name": "schema_search",
+                             "arguments": {"query": "x"}}], "content": ""},
+            {"tool_calls": [{"name": FINISH_TOOL,
+                             "arguments": {"report": "# 报告"}}], "content": ""},
+        ])
+        _patch_llm(monkeypatch, llm)
+
+        def _boom(_s):
+            raise RuntimeError("callback down")
+
+        out = run_agent_loop(state, on_step=_boom)
+        assert out is not None
+        assert out.status == "REPORT"
+        assert "报告" in out.report
+
+    def test_stream_yields_progress_frames_between_bookends(self, monkeypatch, tmp_path):
+        """流式单循环：每个真实工具执行后 yield 一帧 EXECUTE（不止头尾两帧）。"""
+        import app.infrastructure.llm.router as router
+        from app.core.agents.data_analyst import graph
+
+        monkeypatch.setenv("MOCK_LLM", "false")
+        monkeypatch.setenv("REDIS_URL", "")
+        monkeypatch.setenv("CHECKPOINT_DIR", str(tmp_path / "ck"))
+        get_settings.cache_clear()
+        router.reset_llm()
+
+        _enable(monkeypatch, agent_loop_enabled=True, mock_llm=False, llm_api_key="x",
+                prompt_guard_enabled=False)
+        llm = _ScriptedLLM([
+            {"tool_calls": [{"name": "schema_search",
+                             "arguments": {"query": "revenue"}}], "content": ""},
+            {"tool_calls": [{"name": "schema_search",
+                             "arguments": {"query": "orders"}}], "content": ""},
+            {"tool_calls": [{"name": FINISH_TOOL,
+                             "arguments": {"report": "# 流式报告"}}], "content": ""},
+        ])
+        monkeypatch.setattr(router, "_llm", llm, raising=False)
+
+        try:
+            execute_frames = 0
+            final_status = ""
+            for snap in graph.stream_analysis("s_loop_frames", "上季度营收趋势如何"):
+                if snap.status == "EXECUTE" and snap.metadata.get("agent_loop_active"):
+                    execute_frames += 1
+                    assert snap.tool_results, "逐帧快照应带已完成工具结果"
+                final_status = snap.status
+            # 两次真实工具 → 两帧逐帧进度（此前只在头尾各一帧）
+            assert execute_frames == 2, "每个工具执行后应 yield 一帧进度"
+            assert final_status == "FINISH"
+        finally:
+            get_settings.cache_clear()
+            router.reset_llm()
