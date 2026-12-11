@@ -198,13 +198,14 @@ def auto_charts(state: Any, max_charts: int = 2) -> list[dict[str, Any]]:
         # 加预编译的 echarts_option/recharts，避免这里再拼一份和工具侧不一致。
         spec = dict(result.get("chart_spec") or {
             "type": chart_type, "title": title,
-            "x": dim_label, "y": y, "data": data,
+            "x": "label", "y": "value", "data": data,
         })
-        # 自动配图传给 viz_run 的是 label/value 通用键，但报告读者要看到**业务列名**
-        # （营收/日期）而非 label/value。覆写通用形状的 x/y 为业务列名；
-        # data 的行键仍是 label/value，echarts_option/recharts 已按该键预编译，保持不变。
-        spec["x"] = dim_label
-        spec["y"] = y
+        # 自动配图传给 viz_run 的是 label/value 通用键，data 行键、预编译的
+        # echarts_option/recharts 都按 label/value 建的。**x/y 是数据键**，必须与
+        # 行键一致，否则前端按 x/y 取值会全读到 undefined → 空白图（真模型跑
+        # "月度趋势+预测"时暴露）。业务列名（营收/日期）不写进 x/y，改放 display
+        # ——它只给读者/上游看，绝不被渲染器当 key 用。业务语义仍在 title 里。
+        spec["display"] = {"x": dim_label, "y": y}
         charts.append({
             "name": name,
             "title": title,

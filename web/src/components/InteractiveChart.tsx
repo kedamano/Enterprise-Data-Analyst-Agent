@@ -65,10 +65,15 @@ function RechartsView({ spec }: { spec: ChartSpec }) {
   const r = spec.recharts;
   const type = (r?.type ?? spec.type ?? "bar").toLowerCase();
   const data = r?.data ?? spec.data ?? [];
-  const xKey = r?.xKey ?? spec.x ?? "label";
-  const yKeys = r?.yKeys ?? [spec.y ?? "value"];
-
   if (!data.length) return null;
+  // 防御：早期 checkpoint 的 chart_spec 把 x/y 覆写成业务列名，但 data 行键是
+  // {label,value}，按 x/y 取值会全 undefined → 空白图。首行不含该键时退回
+  // label/value，保证图永远画得出（真数据仍在，只是轴名回落）。
+  const probe = data[0] as Record<string, unknown>;
+  const rawX = r?.xKey ?? spec.x ?? "label";
+  const rawY = r?.yKeys ?? [spec.y ?? "value"];
+  const xKey = rawX in probe ? rawX : "label";
+  const yKeys = rawY.map((k) => (k in probe ? k : "value"));
 
   const common = (
     <>

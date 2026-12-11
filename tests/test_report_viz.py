@@ -75,8 +75,12 @@ def test_auto_charts_generates_from_real_evidence(env):
     assert charts, "有数值证据时应至少补出 1 张图"
     c = charts[0]
     assert c["name"].endswith(".png")
-    assert c["chart_spec"]["y"] == "营收"
+    # x/y 是**数据键**，必须与 data 行键一致（历史 bug：曾被覆写成业务列名，
+    # 前端按 x/y 取值全 undefined → 空白图）。业务列名放 display，不进 x/y。
+    assert c["chart_spec"]["x"] == "label" and c["chart_spec"]["y"] == "value"
+    assert c["chart_spec"]["display"] == {"x": "日期", "y": "营收"}
     assert len(c["chart_spec"]["data"]) == 3
+    assert set(c["chart_spec"]["data"][0]) == {"label", "value"}
     # 文件真的落在会话目录、且是合法字节
     p = env / c["name"]
     assert p.is_file() and p.read_bytes()[:8] == PNG_BYTES[:8]
@@ -157,6 +161,28 @@ def test_auto_charts_spec_carries_dual_renderers(env):
     assert spec["recharts"]["data"] == spec["data"]
 
 
+def test_auto_charts_spec_keys_are_self_consistent(env):
+    """回归：spec 的 x/y 与预编译渲染块必须都指向 data 的真实行键。
+
+    历史缺陷——auto_charts 把 x/y 覆写成业务列名（month/营收），而 data 行键
+    仍是 {label,value}，前端 RechartsView 按 x/y 取值全 undefined → 图空白只剩图例。
+    钉死"任一渲染器读到的 key 都在 data 行里真实存在"这一不变量。
+    """
+    from app.core.agents.data_analyst.report_viz import auto_charts
+
+    st = _state("skeys", _sql_step("step1", SALES_ROWS))
+    charts = auto_charts(st, max_charts=1)
+    spec = charts[0]["chart_spec"]
+    row = spec["data"][0]
+    rc = spec["recharts"]
+    # 通用形状的 x/y、recharts 的 xKey/yKeys 全部落在真实行键内
+    assert spec["x"] in row and spec["y"] in row
+    assert rc["xKey"] in row
+    assert all(k in row for k in rc["yKeys"])
+    # ECharts 的 series 数据已按 category 直出（非列名寻址），不依赖 x/y
+    assert spec["echarts_option"]["series"][0]["data"]
+
+
 def test_report_viz_endpoint(env, monkeypatch):
     """VIZ/02：/analyze/report/viz 返回结构化仪表板 JSON。"""
     from fastapi.testclient import TestClient
@@ -184,7 +210,9 @@ def test_report_viz_endpoint(env, monkeypatch):
     assert body["charts"], "强制配图后端点应带回至少一张图"
     ch = body["charts"][0]
     assert ch["url"].startswith("/api/v1/chat/analyze/chart/sviz/")
-    assert ch["chart_spec"]["y"] == "营收"
+    # x/y = 数据键（与 data 行键一致）；业务列名在 display
+    assert ch["chart_spec"]["y"] == "value"
+    assert ch["chart_spec"]["display"] == {"x": "日期", "y": "营收"}
 
 
 def test_report_viz_404_when_no_run(env, monkeypatch):
