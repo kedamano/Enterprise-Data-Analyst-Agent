@@ -17,10 +17,10 @@
      CJK 交给系统 UI 字体 —— 中文网页字重 700+ 的完整字库动辄数 MB，
      自托管的收益远低于代价，且中文用户对系统字体的字形更熟悉。
      两类字体在同一行里协作：数字获得 Plex 的辨识度，汉字保持原生观感。 */
-  --font-sans: "IBM Plex Sans", ui-sans-serif, system-ui, -apple-system,
-    "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei",
+  --font-sans: "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI",
+    "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei",
     "Noto Sans CJK SC", sans-serif;
-  --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, Consolas,
+  --font-mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas,
     "Liberation Mono", monospace;
 
   /* ---- 字号（6 档，替代原来挤在 10–13.5px 的 8 档） ----------------------
@@ -55,18 +55,18 @@
   /* ---- 色彩 --------------------------------------------------------------
      ink 系（文字层级）· canvas/paper/rule（表面层级）· 语义色（只在表达含义时出现）
      单一品牌色，不再用「靛蓝 + 紫罗兰」双色渐变。 */
-  --color-ink: #0e1726; /* 主文字、标题 */
-  --color-ink-2: #46586c; /* 次要文字、说明 */
-  --color-ink-3: #71849a; /* 元信息、占位、禁用 */
+  --color-ink: #1a1a1a; /* 主文字、标题 */
+  --color-ink-2: #5c5c5c; /* 次要文字、说明 */
+  --color-ink-3: #9a9a9a; /* 元信息、占位、禁用 */
 
-  --color-canvas: #f4f7fa; /* 页面底色 */
+  --color-canvas: #f7f7f8; /* 页面底色、侧栏底色 */
   --color-paper: #ffffff; /* 卡片、输入框、表格 */
-  --color-rule: #e2e8ef; /* 分隔线、边框 */
-  --color-rule-strong: #cbd5e1; /* 强调边框、hover 态 */
+  --color-rule: #ececec; /* 分隔线、边框 */
+  --color-rule-strong: #dcdcdc; /* 强调边框、hover 态 */
 
-  --color-brand: #143a5e; /* 品牌色：主操作、当前选中、链接 */
-  --color-brand-hover: #0f2c48;
-  --color-brand-soft: #eaf0f6; /* 品牌色浅底（选中行、徽标底） */
+  --color-brand: #1a1a1a; /* 品牌色：主操作、当前选中、链接 */
+  --color-brand-hover: #000000;
+  --color-brand-soft: #efefef; /* 品牌色浅底（选中行、徽标底） */
 
   --color-verified: #1b7f5a; /* 成功、已完成、健康 */
   --color-verified-soft: #e8f4ef;
@@ -96,12 +96,13 @@ body,
 }
 
 body {
-  background-color: var(--color-canvas);
+  background-color: var(--color-paper);
   color: var(--color-ink);
   font-family: var(--font-sans);
   font-size: var(--text-body);
   line-height: 1.6;
   -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
   text-rendering: optimizeLegibility;
 }
 
@@ -115,8 +116,9 @@ body {
 /* ---- 键盘焦点 --------------------------------------------------------------
    此前只有约 5% 的可交互元素有 focus 样式。这里统一给所有可聚焦元素
    一个清晰的、在任何底色上都可见的焦点环；鼠标点击不显示（:focus-visible）。 */
+.on-light :focus-visible,
 :focus-visible {
-  outline: 2px solid var(--color-brand);
+  outline: 2px solid var(--color-rule-strong);
   outline-offset: 2px;
   border-radius: var(--radius-control);
 }

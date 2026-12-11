@@ -7,16 +7,8 @@ import type { AuthUser } from "@/lib/user";
  * 配色由 id 哈希决定——同一个人每次渲染都是同一个颜色，不会闪成随机色。
  * 也刻意不用 `index` 或随机数：那会让同一个人在列表里每次刷新换一种颜色。
  */
-const PALETTE = [
-  "bg-brand",
-  "bg-brand",
-  "bg-brand",
-  "bg-verified",
-  "bg-attention",
-  "bg-danger",
-  "bg-teal-500",
-  "bg-fuchsia-500",
-];
+/* 单色系：所有字母头像统一中性灰，不再按 id 哈希出彩虹色。 */
+const PALETTE = ["bg-ink-3", "bg-ink-2", "bg-ink-3", "bg-neutral-700"];
 
 function paletteOf(seed: string): string {
   let h = 0;

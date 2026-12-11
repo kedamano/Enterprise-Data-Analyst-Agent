@@ -173,12 +173,12 @@ function RuntimeBadge({
 
   const cls =
     tone === "ok"
-      ? "border-verified bg-verified-soft text-verified"
+      ? "border-rule bg-canvas text-ink-2"
       : tone === "warn"
         ? "border-attention bg-attention-soft text-attention"
         : "border-rule bg-canvas text-ink-3";
   const dot =
-    tone === "ok" ? "bg-verified" : tone === "warn" ? "bg-attention" : "bg-ink-3";
+    tone === "ok" ? "bg-ink-3" : tone === "warn" ? "bg-attention" : "bg-ink-3";
 
   return (
     <span
@@ -534,7 +534,7 @@ export default function App() {
     <QueryClientProvider client={queryClient}>
     <ModalProvider>
       <SidebarProvider>
-        <div className="flex h-full w-full overflow-hidden bg-canvas text-ink">
+        <div className="flex h-full w-full overflow-hidden bg-paper text-ink">
           <SideRail
             view={view}
             onNavigate={setView}
@@ -566,7 +566,7 @@ export default function App() {
             runtime={runtimeState(health, healthFailed)}
           />
 
-          <main className="relative flex min-w-0 flex-1 flex-col bg-canvas">
+          <main className="relative flex min-w-0 flex-1 flex-col bg-paper">
             {view !== "chat" ? (
               <div className="min-h-0 flex-1 overflow-hidden">
                 {view === "knowledge" && <KnowledgeView />}
@@ -598,13 +598,13 @@ export default function App() {
                 <RuntimeBadge health={health} failed={healthFailed} />
                 <button
                   onClick={newConversation}
-                  className="inline-flex items-center gap-1.5 rounded-control border border-rule bg-white px-3 py-1.5 text-small font-medium text-ink-2 shadow-sm transition hover:border-rule-strong hover:bg-canvas"
+                  className="inline-flex items-center gap-1.5 rounded-control border border-transparent bg-ink px-3 py-1.5 text-small font-medium text-white transition hover:bg-brand-hover"
                 >
                   <History className="h-4 w-4" /> 新对话
                 </button>
                 <button
                   onClick={() => setDocsOpen(true)}
-                  className="grid h-8 w-8 place-items-center rounded-control border border-rule bg-white text-ink-3 shadow-sm transition hover:text-ink"
+                  className="grid h-8 w-8 place-items-center rounded-control border border-rule bg-paper text-ink-3 transition hover:text-ink"
                   title="使用文档"
                   aria-label="使用文档"
                 >

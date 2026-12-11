@@ -93,7 +93,7 @@ export function DataSourcesView() {
   };
 
   return (
-    <div className="flex h-full min-h-0 flex-col bg-canvas">
+    <div className="flex h-full min-h-0 flex-col bg-paper">
       {/* 页头 */}
       <div className="flex h-14 shrink-0 items-center gap-2.5 border-b border-rule bg-white px-6">
         <Database className="h-5 w-5 text-verified" />

@@ -58,7 +58,7 @@ export function ConversationList({
           animate={{ width: 272, opacity: 1 }}
           exit={{ width: 0, opacity: 0 }}
           transition={{ duration: 0.25 }}
-          className="hidden shrink-0 overflow-hidden border-r border-rule bg-white md:block"
+          className="hidden shrink-0 overflow-hidden border-r border-rule bg-canvas md:block"
         >
           <div className="flex h-full w-[272px] flex-col">
             {/* 标题 + 收起（Logo 已由左侧细导航栏展示，这里不再重复） */}
@@ -130,7 +130,7 @@ export function ConversationList({
                   onClick={() => onSelect(c.id)}
                   className={`group flex cursor-pointer items-center gap-2 rounded-control px-2 py-2 transition ${
                     c.id === activeId
-                      ? "border border-rule-strong bg-brand-soft text-brand shadow-sm"
+                      ? "border border-rule bg-paper text-ink shadow-none"
                       : "border border-transparent text-ink-2 hover:bg-canvas hover:text-ink"
                   }`}
                 >
@@ -170,9 +170,7 @@ export function ConversationList({
             <div className="flex shrink-0 items-center gap-1.5 border-t border-rule px-3.5 py-2 text-micro text-ink-3">
               <span
                 className={`h-1.5 w-1.5 shrink-0 rounded-full ${
-                  runtime?.tone === "ok"
-                    ? "bg-verified"
-                    : runtime?.tone === "warn"
+                  runtime?.tone === "warn"
                       ? "bg-attention"
                       : "bg-ink-3"
                 }`}

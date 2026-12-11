@@ -257,12 +257,12 @@ export function Composer({
   // 流式：文本输入锁定（不渲染 textarea），但保留「停止」按钮让用户能随时中断。
   if (streaming) {
     return (
-      <div className="flex items-center gap-2.5 rounded-panel border border-brand/40 bg-canvas px-4 py-3 shadow-sm">
+      <div className="flex items-center gap-2.5 rounded-panel border border-rule bg-canvas px-4 py-3">
         <span className="relative flex h-2 w-2 shrink-0">
-          <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-brand opacity-60" />
-          <span className="relative inline-flex h-2 w-2 rounded-full bg-brand" />
+          <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-ink-3 opacity-60" />
+          <span className="relative inline-flex h-2 w-2 rounded-full bg-ink-3" />
         </span>
-        <span className="text-small font-medium text-brand">智能体正在分析…</span>
+        <span className="text-small font-medium text-ink-2">智能体正在分析…</span>
         <span className="inline-flex items-center gap-1.5 text-micro text-ink-3">
           <Lock className="h-3.5 w-3.5" /> 输入已锁定
         </span>
@@ -271,7 +271,7 @@ export function Composer({
           onClick={onStop}
           aria-label="停止"
           title="停止本次分析"
-          className="ml-auto inline-flex h-9 items-center gap-2 rounded-full border border-rule bg-white px-4 text-small font-medium text-ink-2 shadow-sm transition hover:border-danger hover:text-danger focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand focus-visible:ring-offset-2 focus-visible:ring-offset-white"
+          className="ml-auto inline-flex h-9 items-center gap-2 rounded-full border border-rule bg-paper px-4 text-small font-medium text-ink-2 transition hover:border-danger hover:text-danger focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand focus-visible:ring-offset-2 focus-visible:ring-offset-paper"
         >
           <Loader2 className="h-3.5 w-3.5 animate-spin" />
           <Square className="h-3 w-3 fill-current" />
@@ -290,8 +290,8 @@ export function Composer({
       onDragLeave={onDragLeave}
       onDrop={onDrop}
       className={cn(
-        "relative rounded-panel border bg-white shadow-sm transition",
-        dragging ? "border-brand ring-2 ring-brand ring-offset-2 ring-offset-canvas" : "border-rule",
+        "relative rounded-panel border bg-paper shadow-sm transition",
+        dragging ? "border-rule-strong ring-2 ring-rule-strong ring-offset-2 ring-offset-paper" : "border-rule",
       )}
     >
       {/* 拖拽时的提示层 */}
@@ -301,11 +301,11 @@ export function Composer({
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
-            className="pointer-events-none absolute inset-0 z-20 flex flex-col items-center justify-center rounded-panel border-2 border-dashed border-brand bg-brand-soft/90 backdrop-blur-sm"
+            className="pointer-events-none absolute inset-0 z-20 flex flex-col items-center justify-center rounded-panel border-2 border-dashed border-rule-strong bg-paper/90 backdrop-blur-sm"
           >
-            <Paperclip className="h-6 w-6 text-brand" />
-            <p className="mt-2 text-body font-medium text-brand">松开即可上传文件或图片</p>
-            <p className="mt-0.5 text-small text-brand">支持图片 · CSV · Excel · PDF · JSON · 代码文件</p>
+              <Paperclip className="h-6 w-6 text-ink-2" />
+              <p className="mt-2 text-body font-medium text-ink">松开即可上传文件或图片</p>
+              <p className="mt-0.5 text-small text-ink-2">支持图片 · CSV · Excel · PDF · JSON · 代码文件</p>
           </motion.div>
         )}
       </AnimatePresence>
@@ -373,7 +373,7 @@ export function Composer({
           <div
             role="menu"
             aria-label="添加内容"
-            className="relative z-40 mx-2.5 mb-1 overflow-hidden rounded-panel border border-rule bg-white p-1.5 shadow-sm"
+            className="relative z-40 mx-2.5 mb-1 overflow-hidden rounded-panel border border-rule bg-paper p-1.5"
           >
             <button
               type="button"
@@ -459,7 +459,7 @@ export function Composer({
               return (
                 <span
                   key={id}
-                  className="inline-flex items-center gap-1 rounded-control bg-brand-soft px-2 py-1 text-small font-medium text-brand"
+                  className="inline-flex items-center gap-1 rounded-control border border-rule-strong bg-canvas px-2 py-1 text-small font-medium text-ink-2"
                 >
                   <Sparkles className="h-3.5 w-3.5" />
                   {s?.name ?? id}
@@ -467,7 +467,7 @@ export function Composer({
                     type="button"
                     onClick={() => toggleSkill(id)}
                     aria-label={`移除技能 ${s?.name ?? id}`}
-                    className="rounded p-0.5 transition hover:bg-brand/10"
+                    className="rounded p-0.5 transition hover:bg-rule"
                   >
                     <X className="h-3 w-3" />
                   </button>

@@ -72,7 +72,7 @@ export function StageTimeline({
         <span className="flex-1 truncate text-small text-ink-2">
           {running ? (
             <span className="inline-flex items-center gap-2">
-              <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-brand" />
+              <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-ink-3" />
               执行中 ·{" "}
               {events[events.length - 1]?.status
                 ? stageLabel(events[events.length - 1].status)
@@ -139,7 +139,7 @@ export function StageTimeline({
                 e.stopPropagation();
                 setOpenRow(open ? null : i);
               }}
-              className="mt-0.5 inline-flex items-center gap-0.5 text-small text-brand transition hover:underline"
+              className="mt-0.5 inline-flex items-center gap-0.5 text-small text-ink-2 transition hover:underline"
             >
               {open ? "收起详情" : "展开详情"}
               {open ? (
@@ -159,7 +159,7 @@ export function StageTimeline({
       );
     } else if (ev.status === "PLAN") {
       title = "生成分析计划";
-      icon = <Sparkles className="h-3.5 w-3.5 text-brand" />;
+      icon = <Sparkles className="h-3.5 w-3.5 text-ink-3" />;
       content = (
         <p className="mt-0.5 text-small leading-snug text-ink-3">
           已生成分析计划，将依次调用工具取证。
@@ -167,9 +167,9 @@ export function StageTimeline({
       );
     } else if (ev.status === "REPORT") {
       title = "撰写分析报告";
-      icon = <Sparkles className="h-3.5 w-3.5 text-brand" />;
+      icon = <Sparkles className="h-3.5 w-3.5 text-ink-3" />;
       content = (
-        <p className="mt-0.5 text-small leading-snug text-brand">正在撰写业务报告…</p>
+        <p className="mt-0.5 text-small leading-snug text-ink-2">正在撰写业务报告…</p>
       );
     } else if (ev.status === "CLARIFY") {
       title = "等待澄清";

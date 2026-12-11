@@ -120,7 +120,7 @@ export function KnowledgeView() {
   }
 
   return (
-    <div className="flex h-full min-h-0 flex-col bg-canvas">
+    <div className="flex h-full min-h-0 flex-col bg-paper">
       {/* 工具条：搜索 + 类型 + 排序 + 新建（对齐参考图的信息层级） */}
       <div className="flex flex-wrap items-center gap-2.5 border-b border-rule bg-white px-6 py-3">
         <div className="mr-auto flex items-center gap-2.5">
@@ -563,7 +563,7 @@ function KbDetail({ kbId, onBack }: { kbId: string; onBack: () => void }) {
 
   if (loading) {
     return (
-      <div className="flex h-full flex-col bg-canvas">
+      <div className="flex h-full flex-col bg-paper">
         <div className="border-b border-rule bg-white px-6 py-4">
           <div className="h-6 w-32 animate-pulse rounded-control bg-rule" aria-hidden />
         </div>
@@ -579,7 +579,7 @@ function KbDetail({ kbId, onBack }: { kbId: string; onBack: () => void }) {
   const isWeb = base?.kb_type === "website";
 
   return (
-    <div className="flex h-full min-h-0 flex-col bg-canvas">
+    <div className="flex h-full min-h-0 flex-col bg-paper">
       <div className="border-b border-rule bg-white px-6 py-3">
         <div className="flex items-center gap-2.5">
           <button

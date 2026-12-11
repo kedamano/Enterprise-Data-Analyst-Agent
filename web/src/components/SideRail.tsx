@@ -43,7 +43,7 @@ function Logo() {
       width={32}
       height={32}
       draggable={false}
-      className="h-8 w-8 select-none rounded-control object-contain shadow-sm ring-1 ring-rule"
+      className="h-8 w-8 select-none rounded-panel object-contain"
     />
   );
 }
@@ -57,24 +57,13 @@ function RailLink({
   onClick,
   title,
   active,
-  accent,
   children,
 }: {
   onClick?: (e: React.MouseEvent) => void;
   title: string;
   active?: boolean;
-  accent?: "indigo" | "sky" | "amber" | "rose" | "emerald" | "violet" | "slate";
   children: ReactNode;
 }) {
-  const colors: Record<string, string> = {
-    indigo: "bg-brand-soft text-brand",
-    sky: "bg-brand-soft text-brand",
-    amber: "bg-attention-soft text-attention",
-    rose: "bg-danger-soft text-danger",
-    emerald: "bg-verified-soft text-verified",
-    violet: "bg-brand-soft text-brand",
-    slate: "bg-canvas text-ink-2",
-  };
   return (
     <button
       type="button"
@@ -82,10 +71,10 @@ function RailLink({
       title={title}
       aria-label={title}
       aria-current={active ? "page" : undefined}
-      className={`grid h-9 w-9 place-items-center rounded-panel transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand ${
+      className={`grid h-9 w-9 place-items-center rounded-panel transition ${
         active
-          ? colors[accent ?? "indigo"]
-          : "text-ink-3 hover:bg-canvas hover:text-ink"
+          ? "bg-canvas text-ink"
+          : "text-ink-3 hover:bg-canvas hover:text-ink-2"
       }`}
     >
       {children}
@@ -135,8 +124,8 @@ function UserEntry({
       title={`${name} · ${roleLabel(user.role)}`}
       aria-label={`账号设置：${name}`}
       aria-current={active ? "page" : undefined}
-      className={`grid h-9 w-9 place-items-center rounded-panel transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand ${
-        active ? "bg-brand-soft ring-1 ring-brand" : "hover:bg-canvas"
+      className={`grid h-9 w-9 place-items-center rounded-panel transition ${
+        active ? "bg-canvas" : "hover:bg-canvas"
       }`}
     >
       <Avatar user={user} size="xs" />
@@ -162,7 +151,7 @@ export function SideRail({
   return (
     <Sidebar open={false} setOpen={() => undefined} animate={false}>
       <SidebarBody
-        className="w-[56px] !w-[56px] shrink-0 flex-col items-center border-r border-rule bg-white px-1.5 py-3"
+        className="w-[56px] !w-[56px] shrink-0 flex-col items-center border-r border-rule bg-canvas px-1.5 py-3"
         style={{ width: 56 }}
       >
         <Logo />
@@ -181,7 +170,6 @@ export function SideRail({
               onNavigate("chat");
             }}
             title="新对话"
-            accent="indigo"
             active={view === "chat"}
           >
             <Plus className="h-5 w-5" />
@@ -192,7 +180,6 @@ export function SideRail({
               onToggleList();
             }}
             title={showList ? "隐藏会话列表" : "显示会话列表"}
-            accent="sky"
             active={showList}
           >
             <MessagesSquare className="h-5 w-5" />
@@ -203,7 +190,6 @@ export function SideRail({
               onNavigate("datasources");
             }}
             title="数据源"
-            accent="emerald"
             active={view === "datasources"}
           >
             <Database className="h-5 w-5" />
@@ -214,7 +200,6 @@ export function SideRail({
               onNavigate("knowledge");
             }}
             title="知识库"
-            accent="amber"
             active={view === "knowledge"}
           >
             <BookOpen className="h-5 w-5" />
@@ -225,7 +210,6 @@ export function SideRail({
               onNavigate("files");
             }}
             title="文件库"
-            accent="rose"
             active={view === "files"}
           >
             <FolderOpen className="h-5 w-5" />
@@ -236,7 +220,6 @@ export function SideRail({
               onNavigate("skills");
             }}
             title="技能"
-            accent="violet"
             active={view === "skills"}
           >
             <Sparkles className="h-5 w-5" />
@@ -247,7 +230,6 @@ export function SideRail({
               onNavigate("mcp");
             }}
             title="MCP 服务器"
-            accent="indigo"
             active={view === "mcp"}
           >
             <ServerCog className="h-5 w-5" />
@@ -258,7 +240,6 @@ export function SideRail({
               onNavigate("providers");
             }}
             title="模型供应商"
-            accent="amber"
             active={view === "providers"}
           >
             <ServerCog className="h-5 w-5" />
@@ -269,7 +250,6 @@ export function SideRail({
               onNavigate("analytics");
             }}
             title="分析控制台"
-            accent="amber"
             active={view === "analytics"}
           >
             <BarChart3 className="h-5 w-5" />
@@ -283,7 +263,6 @@ export function SideRail({
               onOpenDocs();
             }}
             title="使用文档"
-            accent="indigo"
           >
             <FileText className="h-5 w-5" />
           </RailLink>
@@ -293,7 +272,6 @@ export function SideRail({
               onNavigate("settings");
             }}
             title="设置"
-            accent="slate"
             active={view === "settings"}
           >
             <Settings className="h-5 w-5" />

@@ -100,7 +100,7 @@ export function SettingsView({
   }
 
   return (
-    <div className="flex h-full min-h-0 flex-col bg-canvas">
+    <div className="flex h-full min-h-0 flex-col bg-paper">
       {/* 页头：与数据源页同款 h-14 白条，标题 + 说明 + 角色徽标 */}
       <header className="flex h-14 shrink-0 items-center gap-2.5 border-b border-rule bg-white px-6">
         <Settings className="h-5 w-5 text-ink-3" />

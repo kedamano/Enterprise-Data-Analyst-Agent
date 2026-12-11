@@ -49,7 +49,7 @@ export function Welcome({
   onDataSources?: () => void;
 }) {
   return (
-    <div className="relative flex h-full flex-col items-center overflow-y-auto bg-canvas px-6">
+    <div className="relative flex h-full flex-col items-center overflow-y-auto bg-paper px-6">
       {/* 首屏不铺装饰光晕：靛蓝→紫罗兰的径向光晕是生成式界面的公共默认手法，
           且与「用结构而非装饰传达信息」的原则冲突。留白本身也不该被填满。 */}
 
@@ -88,7 +88,7 @@ export function Welcome({
             <button
               type="button"
               onClick={onUpload}
-              className="flex items-center justify-center gap-2 rounded-panel border border-rule-strong bg-white px-4 py-2.5 text-small font-medium text-ink-2 transition hover:border-verified hover:text-verified"
+              className="flex items-center justify-center gap-2 rounded-panel border border-rule bg-paper px-4 py-2.5 text-small font-medium text-ink-2 transition hover:border-rule-strong hover:text-ink"
             >
               <Upload className="h-4 w-4" /> 上传文件
             </button>
@@ -97,7 +97,7 @@ export function Welcome({
             <button
               type="button"
               onClick={onAddKnowledge}
-              className="flex items-center justify-center gap-2 rounded-panel border border-rule-strong bg-white px-4 py-2.5 text-small font-medium text-ink-2 transition hover:border-attention hover:text-attention"
+              className="flex items-center justify-center gap-2 rounded-panel border border-rule bg-paper px-4 py-2.5 text-small font-medium text-ink-2 transition hover:border-rule-strong hover:text-ink"
             >
               <BookOpen className="h-4 w-4" /> 添加知识
             </button>
@@ -106,7 +106,7 @@ export function Welcome({
             <button
               type="button"
               onClick={onDataSources}
-              className="flex items-center justify-center gap-2 rounded-panel border border-rule-strong bg-white px-4 py-2.5 text-small font-medium text-ink-2 transition hover:border-brand hover:text-brand"
+              className="flex items-center justify-center gap-2 rounded-panel border border-rule bg-paper px-4 py-2.5 text-small font-medium text-ink-2 transition hover:border-rule-strong hover:text-ink"
             >
               <Database className="h-4 w-4" /> 查看数据源
             </button>
@@ -126,7 +126,7 @@ export function Welcome({
               <button
                 key={ex}
                 onClick={() => onPick(ex)}
-                className="flex items-center rounded-panel border border-rule bg-white px-3.5 py-2.5 text-left text-small text-ink-2 transition hover:border-brand hover:bg-brand-soft hover:text-brand"
+                className="flex items-center rounded-panel border border-rule bg-paper px-3.5 py-2.5 text-left text-small text-ink-2 transition hover:border-rule-strong hover:bg-canvas hover:text-ink"
               >
                 <span className="truncate">{ex}</span>
               </button>

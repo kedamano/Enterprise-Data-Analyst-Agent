@@ -106,7 +106,7 @@ export function SkillsView() {
   };
 
   return (
-    <div className="flex h-full min-h-0 flex-col bg-canvas">
+    <div className="flex h-full min-h-0 flex-col bg-paper">
       <div className="flex h-14 shrink-0 items-center gap-2.5 border-b border-rule bg-white px-6">
         <Sparkles className="h-5 w-5 text-brand" />
         <h1 className="text-heading font-semibold text-ink">技能</h1>
@@ -217,7 +217,7 @@ export function SkillsView() {
                       disabled={busyId === s.id}
                       className={`inline-flex items-center gap-1.5 rounded-control px-2.5 py-1.5 text-small font-medium transition disabled:opacity-50 ${
                         s.enabled
-                          ? "bg-verified-soft text-verified"
+                          ? "bg-canvas text-ink-2"
                           : "bg-canvas text-ink-3 hover:text-ink-2"
                       }`}
                       title={s.enabled ? "点击停用（不出现在对话勾选项）" : "点击启用"}
