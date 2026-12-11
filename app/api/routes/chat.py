@@ -1,6 +1,9 @@
 from __future__ import annotations
 
 import json
+import queue
+import threading
+import time
 
 from fastapi import APIRouter
 from fastapi.responses import StreamingResponse
@@ -205,62 +208,118 @@ def _step_view(r) -> dict | None:
 
 @router.post("/analyze/stream")
 def analyze_stream(req: AnalyzeRequest):
-    """Server-Sent-Events stream: one event per orchestration node."""
+    """Server-Sent-Events stream: one event per orchestration node.
+
+    KEEPALIVE/01：节点内 LLM 调用可能长时间（百秒级）不产出事件帧，期间若
+    SSE 连接完全静默，中间代理/浏览器会判「空闲」掐断连接——后端还在跑，前端
+    却已断流。这里用一个生产者线程驱动真实生成器，消费侧定期 yield SSE comment
+    保活帧（``: keepalive``）。comment 帧不是 ``data:`` 行，前端解析天然忽略，
+    既能探测连接存活，又不污染事件流。客户端断连时消费侧抛 GeneratorExit，
+    生产者通过 sentinel 收到停止信号并收尾。
+    """
+
+    # 生产者线程 → 队列 → 消费生成器。sentinel 表示真实流已结束。
+    _SENTINEL = object()
+    q: queue.Queue = queue.Queue()
+    stop_event = threading.Event()
+    # 保活间隔：小于常见代理空闲超时（Nginx 60s / Vite dev 5s 量级），留足余量。
+    keepalive_interval = 3.0
+
+    def produce():
+        try:
+            seen: set[str] = set()
+            sid = _session_id_for(req)
+            _record_owner(sid)
+            for snap in stream_analysis(sid, _effective_query(req), req.history,
+                                        force_full_rerun=req.force_full_rerun,
+                                        skill_ids=req.skill_ids,
+                                        expert_ids=req.expert_ids):
+                if stop_event.is_set():
+                    break
+                last = snap.tool_results[-1] if snap.tool_results else None
+                try:
+                    from ...core.agents.data_analyst.modes import status_milestones, workflow_progress
+                    seen |= status_milestones(snap.status, last)
+                    workflow = (snap.intent or {}).get("workflow", []) if snap.intent else []
+                    wprog = workflow_progress(workflow, seen)
+                except Exception:
+                    wprog = None
+                event = {
+                    "status": snap.status,
+                    "message": _status_message(snap.status),
+                    "objective": snap.context.objective,
+                    # ROUTE/02：初始阶段透出执行计划供 UI 可视化
+                    "intent": snap.intent if snap.status in ("INIT", "UNDERSTAND") else None,
+                    "mode": getattr(snap, "mode", None),
+                    # 精确 workflow 进度（语义步→milestone）
+                    "workflow_progress": wprog,
+                    "tool": (last.tool if last else None),
+                    "last_result_ok": (last.status == "SUCCESS") if last else None,
+                    # 逐步执行日志：EXECUTE 事件带该步明细
+                    "step": _step_view(last) if snap.status == "EXECUTE" else None,
+                    "report": snap.report if snap.status == "FINISH" else None,
+                    # D51：指标卡（只有 FINISH 帧带——中途帧带半成品，前端会当最终值渲染）
+                    "metrics": _metric_cards(snap) if snap.status == "FINISH" else None,
+                    # E1：FINISH 时附溯源覆盖率
+                    "trace_summary": _trace_summary(snap) if snap.status == "FINISH" else None,
+                    # E2：自定义写码产物摘要
+                    "custom_summary": _custom_summary(snap) if snap.status == "FINISH" else None,
+                    # E3/02：增量本轮信息（kind/stages/skips）
+                    "iteration": getattr(snap, "iteration", None) if snap.status == "FINISH" else None,
+                    # CLARIFY/01：需要用户回答的问题
+                    "clarification": (snap.metadata or {}).get("clarification")
+                    if snap.status == "CLARIFY" else None,
+                    # E4/04：质量门禁问题（REFLECT 起可见，FINISH 带全量）
+                    "quality_issues": ((snap.metadata or {}).get("gate_issues") or [])
+                    if snap.status in ("REFLECT", "REPLAN", "REPORT", "FINISH") else None,
+                    # DEGRADE/01：降级发生时即刻可见（不等最后），FINISH 带明细
+                    "degraded": bool((snap.metadata or {}).get("degraded")),
+                    "llm_fallbacks": ((snap.metadata or {}).get("llm_fallbacks") or [])
+                    if snap.status == "FINISH" else None,
+                    # P0-4：降级摘要（哪一级降了/为什么/影响什么）。
+                    # 不再只给"degraded: true"这种哑信号，也省去前端二次解析事件流。
+                    "degradation": _degradation_view(snap),
+                }
+                q.put(f"data: {json.dumps(event, ensure_ascii=False, default=str)}\n\n")
+        except Exception as exc:
+            # 真实生成器异常转交消费侧处理。GeneratorExit 不在此捕获——客户端断连
+            # 走 stop_event 分支，不需要向已关闭的连接回传错误帧。
+            if not stop_event.is_set():
+                q.put(exc)
+        finally:
+            q.put(_SENTINEL)
 
     def gen():
-        seen: set[str] = set()
-        sid = _session_id_for(req)
-        _record_owner(sid)
-        for snap in stream_analysis(sid, _effective_query(req), req.history,
-                                    force_full_rerun=req.force_full_rerun,
-                                    skill_ids=req.skill_ids,
-                                    expert_ids=req.expert_ids):
-            last = snap.tool_results[-1] if snap.tool_results else None
+        worker = threading.Thread(target=produce, name="sse-producer", daemon=True)
+        worker.start()
+        try:
+            while True:
+                try:
+                    item = q.get(timeout=keepalive_interval)
+                except queue.Empty:
+                    # 节点仍在跑但无新帧：吐保活 comment，防中间层判空闲掐断。
+                    yield ": keepalive\n\n"
+                    continue
+                if item is _SENTINEL:
+                    break
+                if isinstance(item, BaseException):
+                    raise item
+                yield item
+            yield "data: [DONE]\n\n"
+        finally:
+            # 消费侧退出（正常结束或客户端断连）时通知生产者停止推进，避免断连后
+            # 仍继续跑完剩余节点白烧 LLM token；生成器自身的 finally（checkpoint/
+            # trace 收尾）会在 produce 内随生成器关闭触发。
+            # 通知生产者停止推进：断连后不再继续跑剩余节点白烧 LLM token。
+            # 这里不能阻塞 join——消费侧跑在 anyio worker 线程，客户端已断开时
+            # 任何等待都会白占线程。checkpoint/trace 收尾由 stream_analysis 的
+            # inner.close()（其自身 finally）保证，与消费侧无关。
+            stop_event.set()
             try:
-                from ...core.agents.data_analyst.modes import status_milestones, workflow_progress
-                seen |= status_milestones(snap.status, last)
-                workflow = (snap.intent or {}).get("workflow", []) if snap.intent else []
-                wprog = workflow_progress(workflow, seen)
-            except Exception:
-                wprog = None
-            event = {
-                "status": snap.status,
-                "message": _status_message(snap.status),
-                "objective": snap.context.objective,
-                # ROUTE/02：初始阶段透出执行计划供 UI 可视化
-                "intent": snap.intent if snap.status in ("INIT", "UNDERSTAND") else None,
-                "mode": getattr(snap, "mode", None),
-                # 精确 workflow 进度（语义步→milestone）
-                "workflow_progress": wprog,
-                "tool": (last.tool if last else None),
-                "last_result_ok": (last.status == "SUCCESS") if last else None,
-                # 逐步执行日志：EXECUTE 事件带该步明细
-                "step": _step_view(last) if snap.status == "EXECUTE" else None,
-                "report": snap.report if snap.status == "FINISH" else None,
-                # D51：指标卡（只有 FINISH 帧带——中途帧带半成品，前端会当最终值渲染）
-                "metrics": _metric_cards(snap) if snap.status == "FINISH" else None,
-                # E1：FINISH 时附溯源覆盖率
-                "trace_summary": _trace_summary(snap) if snap.status == "FINISH" else None,
-                # E2：自定义写码产物摘要
-                "custom_summary": _custom_summary(snap) if snap.status == "FINISH" else None,
-                # E3/02：增量本轮信息（kind/stages/skips）
-                "iteration": getattr(snap, "iteration", None) if snap.status == "FINISH" else None,
-                # CLARIFY/01：需要用户回答的问题
-                "clarification": (snap.metadata or {}).get("clarification")
-                if snap.status == "CLARIFY" else None,
-                # E4/04：质量门禁问题（REFLECT 起可见，FINISH 带全量）
-                "quality_issues": ((snap.metadata or {}).get("gate_issues") or [])
-                if snap.status in ("REFLECT", "REPLAN", "REPORT", "FINISH") else None,
-                # DEGRADE/01：降级发生时即刻可见（不等最后），FINISH 带明细
-                "degraded": bool((snap.metadata or {}).get("degraded")),
-                "llm_fallbacks": ((snap.metadata or {}).get("llm_fallbacks") or [])
-                if snap.status == "FINISH" else None,
-                # P0-4：降级摘要（哪一级降了/为什么/影响什么）。
-                # 不再只给"degraded: true"这种哑信号，也省去前端二次解析事件流。
-                "degradation": _degradation_view(snap),
-            }
-            yield f"data: {json.dumps(event, ensure_ascii=False, default=str)}\n\n"
-        yield "data: [DONE]\n\n"
+                while True:
+                    q.get_nowait()
+            except queue.Empty:
+                pass
 
     return StreamingResponse(gen(), media_type="text/event-stream")
 

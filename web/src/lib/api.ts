@@ -121,6 +121,19 @@ export function iterationLabel(kind: string | null | undefined): string {
 
 export type StreamHandler = (ev: AgentEvent) => void;
 
+/**
+ * 流被中途掐断（后端仍在跑、但前端收不到帧了）时抛出。
+ *
+ * 与用户主动停止（AbortError）、后端真失败（ERROR/FAILED 帧）区分开：
+ * 连接中断不代表任务失败，UI 应引导「查看进度/重试」而非显示「已停止」。
+ */
+export class ConnectionLostError extends Error {
+  constructor(message = "连接中断") {
+    super(message);
+    this.name = "ConnectionLostError";
+  }
+}
+
 const STAGE_ORDER = [
   "INIT",
   "UNDERSTAND",
@@ -193,6 +206,9 @@ export async function streamAnalyze(
   const reader = res.body.getReader();
   const decoder = new TextDecoder();
   let buf = "";
+  // 追踪是否收到过终止态事件帧。流正常关闭（done=true）但从未收到终止态，
+  // 说明连接被中途掐断而非任务跑完——不能静默 return 让 UI 卡在「执行中」。
+  let sawTerminal = false;
   while (true) {
     const { value, done } = await reader.read();
     if (done) break;
@@ -201,15 +217,21 @@ export async function streamAnalyze(
     buf = parts.pop() ?? "";
     for (const part of parts) {
       const line = part.trim();
+      // SSE comment / 重连提示行（: keepalive 等）——心跳帧，解析天然忽略。
       if (!line.startsWith("data:")) continue;
       const payload = line.slice(5).trim();
       if (!payload || payload === "[DONE]") continue;
       try {
-        onEvent(JSON.parse(payload) as AgentEvent);
+        const ev = JSON.parse(payload) as AgentEvent;
+        if (isTerminal(ev.status)) sawTerminal = true;
+        onEvent(ev);
       } catch {
         /* 忽略无法解析的帧 */
       }
     }
+  }
+  if (!sawTerminal) {
+    throw new ConnectionLostError();
   }
 }
 

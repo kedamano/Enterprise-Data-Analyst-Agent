@@ -215,7 +215,12 @@ export function ChatMessage({ message, sessionId, onAnswer }: {
             此前过程在上、报告在下，用户要滚过整条流水才能看到答案。 */}
         {message.events && message.events.length > 0 && (
           <div className="mt-3 rounded-panel border border-rule bg-paper px-3 py-3">
-            <StageTimeline events={message.events} defaultExpanded={!isDone} />
+            <StageTimeline
+              events={message.events}
+              defaultExpanded={!isDone}
+              done={message.done}
+              hasError={Boolean(message.error)}
+            />
           </div>
         )}
       </div>

@@ -38,9 +38,15 @@ function fmtDuration(ms: number): string {
 export function StageTimeline({
   events,
   defaultExpanded,
+  done,
+  hasError,
 }: {
   events: AgentEvent[];
   defaultExpanded?: boolean;
+  /** 消息是否已终止（含连接中断/主动停止等非 FINISH 终止）。 */
+  done?: boolean;
+  /** 连接中断或主动停止：事件流没有终止态帧，需据此把时间线判为已停。 */
+  hasError?: boolean;
 }) {
   const [expanded, setExpanded] = useState(defaultExpanded ?? false);
   /** 展开某一行详情（扁平流里点一行看全文，不跳回嵌套卡片）。 */
@@ -59,7 +65,10 @@ export function StageTimeline({
   const finished = events.some((e) => e.status === "FINISH");
   // CLARIFY/01：澄清是终止态（等用户回答），既不是失败也不该显示成"仍在运行"
   const clarified = events.some((e) => e.status === "CLARIFY");
-  const running = !finished && !failed && !clarified && events.length > 0;
+  // 父级标记消息已终止（连接中断/主动停止）时，即使事件流停在 INIT 也不能显示「执行中」。
+  const stoppedExternally = Boolean(done && hasError && !finished && !failed && !clarified);
+  const running =
+    !finished && !failed && !clarified && !stoppedExternally && events.length > 0;
 
   // 折叠态
   if (!expanded) {
@@ -82,6 +91,8 @@ export function StageTimeline({
             <span className="text-danger">
               执行异常 · {successCount}/{execTools.length} 个工具成功
             </span>
+          ) : stoppedExternally ? (
+            <span className="text-danger">执行中断 · 连接已断开</span>
           ) : (
             <span>
               执行完成 · {execTools.length} 个工具

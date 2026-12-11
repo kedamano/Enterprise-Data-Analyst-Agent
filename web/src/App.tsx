@@ -17,7 +17,7 @@ import { Welcome } from "@/components/Welcome";
 import { Composer } from "@/components/Composer";
 import { ChatMessage } from "@/components/ChatMessage";
 import { useLocalStorage, uid } from "@/lib/storage";
-import { streamAnalyze, isTerminal, uploadAttachments, fetchHealth } from "@/lib/api";
+import { streamAnalyze, isTerminal, uploadAttachments, fetchHealth, ConnectionLostError } from "@/lib/api";
 import type { AgentEvent, HealthInfo } from "@/lib/api";
 import { AuthError } from "@/lib/api";
 import { AuthCentre } from "@/components/AuthCentre";
@@ -502,10 +502,14 @@ export default function App() {
         patchMessage(convId, botMsg.id, (m) => ({
           ...m,
           done: true,
-          error:
-            err instanceof DOMException && err.name === "AbortError"
-              ? "已停止"
-              : `连接失败：${(err as Error).message}`,
+          error: (() => {
+            if (err instanceof DOMException && err.name === "AbortError") return "已停止";
+            // 连接被中途掐断（后端可能仍在跑）：不是用户主动停止，也不是任务失败。
+            // 提示用户去会话历史/重试，而不是把这次误标成「已停止」。
+            if (err instanceof ConnectionLostError)
+              return "连接中断（后端可能仍在执行），可稍后在会话历史中查看结果或重新提问";
+            return `连接失败：${(err as Error).message}`;
+          })(),
         }));
       } finally {
         setStreaming(false);

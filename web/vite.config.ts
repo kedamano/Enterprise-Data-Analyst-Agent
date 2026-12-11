@@ -29,6 +29,22 @@ export default defineConfig({
       "/api": {
         target: "http://127.0.0.1:8000",
         changeOrigin: true,
+        // SSE 长连接：禁用代理超时 + 关闭响应缓冲，避免节点长时间静默时连接被掐。
+        // KEEPALIVE/01：后端已周期性吐 `: keepalive` comment 帧保活，这里再保证
+        // 代理层不缓冲 SSE 帧、不因空闲超时断流（生产 uvicorn 直连不受影响）。
+        timeout: 0,
+        configure: (proxy) => {
+          // http-proxy 对 text/event-stream 本就不缓冲，这里补响应头防止中间层
+          // 再做转换/缓冲。真正的空闲超时风险由上面的 timeout:0 + 后端 keepalive
+          // comment 帧共同消除。
+          proxy.on("proxyRes", (proxyRes) => {
+            // 关闭缓冲：让 SSE 帧即时透传到浏览器。
+            if (proxyRes.headers["content-type"]?.includes("text/event-stream")) {
+              proxyRes.headers["cache-control"] = "no-cache, no-transform";
+              proxyRes.headers["x-accel-buffering"] = "no";
+            }
+          });
+        },
       },
     },
   },
