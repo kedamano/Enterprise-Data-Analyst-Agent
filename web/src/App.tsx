@@ -590,7 +590,7 @@ export default function App() {
               <div className="flex min-w-0 items-center gap-2.5">
                 <div className="flex min-w-0 flex-col leading-tight">
                   <span className="truncate text-body font-semibold text-ink">
-                    {active?.title || "企业数据分析智能体"}
+                    {active?.title || "数据分析智能体"}
                   </span>
                   <span className="truncate text-micro text-ink-3">
                     自然语言驱动的数据分析

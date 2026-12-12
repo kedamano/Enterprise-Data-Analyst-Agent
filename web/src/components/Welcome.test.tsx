@@ -8,7 +8,7 @@ describe("Welcome", () => {
 
   it("渲染主标题与副标语", () => {
     render(<Welcome onPick={() => {}} />);
-    expect(screen.getByRole("heading", { level: 1, name: /企业数据分析智能体/ })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 1, name: /数据分析智能体/ })).toBeInTheDocument();
     expect(
       screen.getByText("描述一个业务问题，智能体会自行取数、计算并给出结论，每一步都留下可复核的依据。"),
     ).toBeInTheDocument();

@@ -59,7 +59,7 @@ export function Welcome({
         {/* 此处原有一个眉标「Enterprise Data Analyst Agent」，与下方主标题同义重复，已移除。
             类型标签只在能补充主标题没说的信息时才有存在意义。 */}
         <h1 className="text-balance text-display font-semibold leading-tight tracking-tight text-ink">
-          企业数据分析智能体
+          数据分析智能体
         </h1>
 
         <p className="mx-auto mt-3.5 max-w-2xl text-body leading-relaxed text-ink-3">
