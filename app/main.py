@@ -336,6 +336,7 @@ def _register_dist_file(route: str, filename: str, media_type: str) -> None:
 for _route, _filename, _mime in (
     ("/favicon.ico", "favicon.ico", "image/x-icon"),
     ("/favicon-32.png", "favicon-32.png", "image/png"),
+    ("/favicon-16.png", "favicon-16.png", "image/png"),
     ("/apple-touch-icon.png", "apple-touch-icon.png", "image/png"),
     ("/logo.png", "logo.png", "image/png"),
 ):
