@@ -34,21 +34,29 @@ export type RailView =
   | "analytics"
   | "providers";
 
-/** 应用 Logo：用品牌机器人图（与浏览器 favicon 同源，品牌形象统一）。 */
+/** 应用 Logo：内联单色标记（不依赖外部 logo.png，与单色化设计语言一致）。 */
 function Logo() {
   return (
     <div
-      aria-label="数据分析智能体"
+      aria-label="企业数据分析智能体"
       role="img"
-      className="grid h-9 w-9 select-none place-items-center overflow-hidden rounded-panel border border-rule bg-white"
+      className="grid h-9 w-9 select-none place-items-center rounded-panel border border-rule bg-white"
     >
-      {/* 品牌机器人 logo：与 public/logo.png 同源，浏览器 favicon 也是同一形象 */}
-      <img
-        src="/logo.png"
-        alt=""
-        className="h-full w-full object-cover"
-        draggable={false}
-      />
+      <svg
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="2"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        className="h-5 w-5 text-ink"
+        aria-hidden="true"
+      >
+        {/* 三根柱状条：数据分析的视觉记号 */}
+        <path d="M5 20V12" />
+        <path d="M12 20V5" />
+        <path d="M19 20V9" />
+      </svg>
     </div>
   );
 }
