@@ -73,6 +73,15 @@ from app.infrastructure.llm.router import (
     reset_llm,
 )
 
+# GATE-BLOCK/01 测试隔离：校准先验（ACCEPTANCE_GATE_BLOCK_CALIBRATED_FP_RATE）
+# 从真实 `.env` 读入（本地实测已写回 0.0），而多数测试假设"未校准 → None"基线。
+# 不能靠删除环境变量隔离：pydantic-settings 的 env_file=".env" 会在每次
+# get_settings.cache_clear() 后重新从文件读入。这里在 setup 时备份 `.env`，
+# 把该行临时清空，teardown 时按原始字节恢复（避免破坏用户真实配置）。
+_CALIB_ENV_KEY = "ACCEPTANCE_GATE_BLOCK_CALIBRATED_FP_RATE"
+_ENV_FILE = _PROJECT_ROOT / ".env"
+_CALIB_ENV_BACKUP: dict[str, bytes | None] = {}
+
 
 def pytest_collection_modifyitems(config, items):
     """AUTO-GUARD/01：按运行环境自动隔离危险用例，消除"忘带 -m 就烧钱"风险。
@@ -174,6 +183,27 @@ def _reset_state():
     reset_llm()
     # 顺序不能反：set_emv_override 内部 _resolve_emv() 会调 get_settings()。
     set_emv_override(None)
+
+    # GATE-BLOCK/01 隔离：备份 .env 并把校准先验行临时清空（每测试恢复）。
+    # 放在 get_settings.cache_clear() **之前**，这样重读时读到的是清空后的 .env。
+    try:
+        if _ENV_FILE.exists():
+            _raw = _ENV_FILE.read_bytes()
+            _CALIB_ENV_BACKUP["raw"] = _raw
+            _lines = _raw.decode("utf-8").splitlines(keepends=True)
+            _cleared = False
+            _out = []
+            for _line in _lines:
+                if _line.lstrip().startswith(_CALIB_ENV_KEY + "="):
+                    _out.append(f"{_CALIB_ENV_KEY}=\n")
+                    _cleared = True
+                else:
+                    _out.append(_line)
+            if _cleared:
+                _ENV_FILE.write_bytes("".join(_out).encode("utf-8"))
+    except Exception:
+        _CALIB_ENV_BACKUP.pop("raw", None)
+
     get_settings.cache_clear()
 
     # 跨测试缓存隔离：response_cache._MEM 与 semantic_cache (SQLite)。
@@ -226,6 +256,7 @@ def _reset_state():
                  for f in _dc.fields(_s_snapshot) if hasattr(_s_snapshot, f.name)}
     except Exception:
         _snap = None
+
     # 外层（本次 pytest 运行）的 mock 意图，以 setup 时的 Settings 为准。
     # 不能靠 teardown 时读 os.environ["MOCK_LLM"]：monkeypatch 的 env 恢复发生在
     # 本 fixture teardown 之前，测试里 setenv(false) 已被还原，读不到真实意图。
@@ -271,6 +302,14 @@ def _reset_state():
 
     for _k in _leaked_env_keys:
         _os.environ.pop(_k, None)
+
+    # GATE-BLOCK/01 隔离 teardown：把 .env 恢复到测试前的原始字节（含校准先验）。
+    # 放在 _os.environ 清理之后、下一次 cache_clear 之前，确保后续测试读到真实配置。
+    try:
+        if "raw" in _CALIB_ENV_BACKUP:
+            _ENV_FILE.write_bytes(_CALIB_ENV_BACKUP.pop("raw"))
+    except Exception:
+        _CALIB_ENV_BACKUP.pop("raw", None)
 
     try:
         from app.core.agents.data_analyst.response_cache import clear as _clear_resp

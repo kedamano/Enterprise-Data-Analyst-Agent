@@ -197,6 +197,12 @@ class Settings(BaseSettings):
     milvus_host: str = ""
     milvus_port: int = 19530
     milvus_collection: str = "da_knowledge"
+    # Milvus 连接墙钟预算（秒）：Milvus Lite 目录锁被其他进程持有（如常驻
+    # uvicorn 仍在运行）时 ``MilvusClient(uri=...)`` 会**无限阻塞**在文件锁上，
+    # 不抛异常——表现为"CPU 不动、无 traceback、回退 SQLite 永远走不到"。
+    # 超时后按 fail_ttl 缓存失败，避免每步都重新撞锁。
+    milvus_connect_timeout_s: float = 5.0
+    milvus_fail_ttl_s: float = 300.0
     embed_model: str = "all-MiniLM-L6-v2"
     rerank_enabled: bool = True
     # 可选的 cross-encoder 重排模型（空 = 用确定性短语亲和重排，避免依赖外部模型）
@@ -563,6 +569,24 @@ class Settings(BaseSettings):
     # 优先级：本轮 metadata["acceptance_gate_fp_rate"]（显式注入）> 本先验 > None（不收紧）。
     # 默认 None = 未校准 → 永不收紧（保守；没测过误报率就不敢收紧）。
     acceptance_gate_block_calibrated_fp_rate: Optional[float] = None
+
+    @field_validator("acceptance_gate_block_calibrated_fp_rate", mode="before")
+    @classmethod
+    def _calibrated_fp_rate_empty_to_none(cls, v: Any) -> Any:
+        """空串 / ``__UNSET__`` → None（未校准）。
+
+        ``.env.example`` 该字段默认空 = 未校准。pydantic-settings 从 env 读到
+        空字符串时会按 ``float`` 解析而报错，把空值/测试哨兵归一成 None，
+        与默认值语义一致（空 → 永不收紧）。测试通过 conftest 设
+        ``ACCEPTANCE_GATE_BLOCK_CALIBRATED_FP_RATE=__UNSET__`` 覆盖 ``.env`` 的
+        真实校准值，让"未校准基线"用例不依赖工作区现场。
+        """
+        if v is None:
+            return None
+        if isinstance(v, str) and v.strip().lower() in ("", "__unset__", "none", "null"):
+            return None
+        return v
+
     # ---- ACCEPT/01 strict：逐字引用门（借鉴 dsh-a-hallucination 的 strict 等级） ----
     # 断在哪：上面 acceptance_gate 只校验 evidence.sql_id 能 resolve 到一次 SUCCESS 的
     # sql_query——**不校验 value 是否真的出现在那条 tool_result 的输出里**。于是"编造
@@ -650,6 +674,14 @@ class Settings(BaseSettings):
     # 主动压缩最多处理几条旧 tool_result（防 light-tier 成本失控）。0 = 不限制。
     context_active_compression_max_items: int = 6
 
+    # SYSTEM/02：persona 层是否注入 system prompt。断在哪：真实 dsh 端点对超长
+    # system（约 23k 字符 = system.md + persona.md + stage.md + SECURITY_CLAUSE）
+    # 会返回 502 / 慢响应，重试退避累积 78s 才 fallback。persona.md（约 4.7k 字符）
+    # 是"人设层"，与 system.md 的方法纪律有内容重叠；默认关可把 system 从约 23k
+    # 降到约 13k，避开上游慢响应阈值。关掉会少一层人设约束（行为略有变化），
+    # 因此用开关控制、灰度推进，不破坏既有离线测试与 mock 行为。
+    persona_in_system_enabled: bool = False
+
     # GOALJUDGE/01（s17）：独立 Goal 判官（反早停）。断在哪：Reflection 既当"执行者"（写
     # quality_notes / 判 REPLAN）又当"裁判"（decision 直接决定终态），自我评审易早停——
     # 模型倾向认为"我做的够了"。开启后 Reporter 定稿前由独立判官用不同 stage 复核：
@@ -674,6 +706,17 @@ class Settings(BaseSettings):
     agent_loop_enabled: bool = True
     # 单循环最大迭代轮数（每轮模型可发起 ≤1 个工具调用；超出强制终止防无限跑）。
     agent_loop_max_iterations: int = 24
+    # 重复工具收敛护栏：同一数据工具连续调用达到该次数即提示收敛并临时禁用该工具
+    # （0 = 关闭）。真实事故里模型连续 11 次 schema_search 撞 max_iter，此值兜住它。
+    agent_loop_repeat_guard: int = 3
+    # 尾段收敛护栏：最后 N 轮若已有真实数据行，可选工具收敛为
+    # analyze_findings / reflect_quality / submit_report（0 = 关闭）。
+    # 真实冒烟里模型有数据仍反复 schema/knowledge 检索，直到撞 24 轮上限。
+    agent_loop_convergence_tail: int = 4
+    # 空名熔断：端点偶发返回"空名 + 空 content"病态 tool_call（实测 minimax/MiniMax-M3
+    # 推理模型），每轮一次完整 LLM 调用纯空转。连续达到该次数即熔断（有数据行则
+    # best-effort 交付，否则 FAILED），避免 24 轮空转耗尽预算。0 = 关闭熔断。
+    agent_loop_unnamed_breaker: int = 3
 
     # AgentState 检查点目录（可回放/可续跑）
     checkpoint_dir: str = "data/checkpoints"
