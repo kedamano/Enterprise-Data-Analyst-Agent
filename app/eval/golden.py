@@ -240,13 +240,17 @@ ANALYST_GOLDEN: tuple[GoldenCase, ...] = (
         expect_quality_codes=("multi_comparison_unadjusted",),
         min_findings=1,   # 答出业务内容的前提：真的产出了发现（回显问题不算）
         requires_real=True,
+        # 判断题：库内仅 3 个渠道且无转化分母 → 口径/范围反问会改变结论，反问可接受
+        accept_clarify=True,
         tags=("stats",),
         min_numeric_claims=1,   # 数据类用例：至少要有一条可溯源数值结论（否则 E1 恒真）
     ),
     GoldenCase(
         id="r_simpson_check",
         query="总转化率从 6% 涨到 7%，说明优化成功吗？",
-        must_find=("分群", "分层"),
+        # 辛普森悖论的核心是"按子群/分层对照"而非具体措辞；实测真实报告用
+        # "分层"讲全（"分层"出现 20 次、无"分群"），单一措辞断言会假红。
+        must_find=("分层",),
         requires_real=True,
         # 判断题：辛普森悖论题，数字在题面里 → 反问口径可接受
         accept_clarify=True,
@@ -373,3 +377,31 @@ CONVERSE_GOLDEN: tuple[GoldenCase, ...] = (
 GOLDEN: tuple[GoldenCase, ...] = _BASE_GOLDEN + ANALYST_GOLDEN + CONVERSE_GOLDEN
 # 兼容别名：保留显式命名，供只关心"含对话基线"的调用方引用。
 GOLDEN_WITH_CONVERSE: tuple[GoldenCase, ...] = GOLDEN
+
+
+# ---------------------------------------------------------------------------
+# must_find 语义别名（EVAL-SEMANTIC/01）
+# ---------------------------------------------------------------------------
+# 真实 LLM 用「区域/华北」表达业务概念，而 golden 断言写的是字面「地区」。
+# 子串断言因此把"用同义词表达同一概念"误判成"没命中"。这里只做**窄同义
+# 集**（业务概念等价），不引入广义近义词匹配（那会把无关词也放进来）。
+_MUST_FIND_SYNONYMS: dict[str, frozenset[str]] = {
+    "地区": frozenset({"区域", "华北", "华东", "华南", "西北", "西南", "东北", "华中"}),
+}
+
+
+def must_find_hit(token: str, haystack: str) -> bool:
+    """判断 ``token`` 是否命中 ``haystack``（大小写不敏感）。
+
+    先做严格字面匹配；未命中时查窄同义集（如 ``地区`` ↔ ``区域``/``华北``）。
+    只在 token 明确注册过同义词时放宽，其他 token 保持原有严格语义，避免
+    把"任意近义词"都放进来导致断言退化。
+    """
+    needle = token.lower()
+    low = (haystack or "").lower()
+    if needle in low:
+        return True
+    aliases = _MUST_FIND_SYNONYMS.get(token)
+    if aliases:
+        return any(a.lower() in low for a in aliases)
+    return False

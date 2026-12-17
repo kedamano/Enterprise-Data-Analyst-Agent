@@ -20,7 +20,7 @@ import re
 from dataclasses import dataclass
 
 from ..config import get_settings
-from .golden import GoldenCase
+from .golden import GoldenCase, must_find_hit
 
 
 @dataclass
@@ -147,7 +147,7 @@ def judge_offline_rubric(case: GoldenCase, report_text: str, findings_text: str)
 
     # 1) 关键片段覆盖（must_find）：每命中一个 +0.5/总数
     if case.must_find:
-        hits = sum(1 for t in case.must_find if t.lower() in low)
+        hits = sum(1 for t in case.must_find if must_find_hit(t, low))
         cov = hits / len(case.must_find)
         score += 0.5 * cov
         notes.append(f"must_find 覆盖 {hits}/{len(case.must_find)}")

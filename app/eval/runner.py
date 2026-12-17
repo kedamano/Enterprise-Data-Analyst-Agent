@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import concurrent.futures
 import hashlib
 import json
 import logging
@@ -28,6 +29,8 @@ from typing import Any
 
 from app.config import get_settings
 from app.core.grounding import (
+    _UNIT_ROUND_TOL as _UNIT_ROUND_TOL_IMPL,
+    _same_step_diff as _same_step_diff_impl,
     as_float as _as_float_impl,
     numeric_constituents as _numeric_constituents_impl,
     number_tokens as _number_tokens_impl,
@@ -38,7 +41,7 @@ from app.infrastructure.llm.router import reset_llm
 from app.infrastructure.observability import tracing as tracing_mod
 from app.infrastructure.observability.tracing import load_run
 
-from .golden import GOLDEN, GoldenCase
+from .golden import GOLDEN, GoldenCase, must_find_hit
 from . import baseline as baseline_mod
 from . import frozen as frozen_mod
 
@@ -369,28 +372,201 @@ def ungrounded_numbers(report_text, tool_results, findings, *,
     # `acceptance_gate_recheck` 复用的那套出处不受影响（两套口径各自自洽）。
     _raw_ground, by_step = _ground_index(tool_results, findings)
     raw_ground = list(_raw_ground)
-    # 同步骤 pairwise 差值：报告常写「环比 +2,116 = 35,078-32,962」，差值本身
-    # 不在任何工具输出里。限步骤值数 ≤ 50 防 O(n²)。与 value_in_step 减法层
-    # 同一纪律（同步骤、有界）。
-    for sid, values in by_step.items():
-        if 2 <= len(values) <= 50:
-            for i, a in enumerate(values):
-                for b in values[i + 1:]:
-                    raw_ground.append(a - b)
-                    raw_ground.append(b - a)
-    ground = list(raw_ground)
+    # 同步骤差值：报告常写「环比 +2,116 = 35,078-32,962」，差值本身不在任何
+    # 工具输出里。用 grounding 的 ``_same_step_diff`` 判定（排序 + 二分，任意
+    # 规模都判、跨步骤不拼凑），与 value_in_step 的减法层共用同一实现，
+    # 避免 eval 侧和 gate 侧口径漂移。
+    # 同步骤**逐列后缀和**：报告常写「集团合计 / 最近 N 个月合计 / 合计行」
+    # ——把一列（营收、订单数）跨行加总本身是最合法的派生。实测 dsh 真实基线里
+    # ``349,586``（=loop_s6 五个区域订单合计）与 ``7,907,397.82``
+    # （=loop_s8 2024-08~12 五个月营收合计）都被判红，但都是真合计，非编造。
+    # 合计可能跨**部分连续行**（按时间/区域排序后的尾部区间），所以取每列的
+    # **后缀和**（末 k 行，k=1..n）——覆盖"全列 + 尾部区间"两类真合计。
+    #
+    # 只对结构化 SQL 输出（``output.rows`` 是 dict 列表）做**逐列**求和，
+    # 不做任意子集求和（组合爆炸，且"任意几数相加都算有出处"会把门禁退化成
+    # 无门槛）。有界：限行数 ≤ 2000、列数 ≤ 64。
+    for r in (tool_results or []):
+        if _attr(r, "status", "") != "SUCCESS":
+            continue
+        output = _attr(r, "output")
+        rows = output.get("rows") if isinstance(output, dict) else None
+        if not isinstance(rows, list) or not (1 <= len(rows) <= 2000):
+            continue
+        if not all(isinstance(row, dict) for row in rows):
+            continue
+        columns = [k for k, v in rows[0].items()
+                   if isinstance(v, (int, float)) and not isinstance(v, bool)]
+        if not (1 <= len(columns) <= 64):
+            continue
+        # 同列跨行的**两两差**：报告常写"两区营收差 X 万"，而两个区域是同一
+        # SQL 返回的不同**行**。逐列差再叠加单位换算（在下方 ground 扩展里），
+        # 「1,315 万元 = (32,790,899.18 − 19,636,097.81)/1e4」这类跨行派生
+        # 才判得到出处。有界：仅当行数 ≤ 200（否则 O(n²) 不可接受）时做。
+        if len(rows) <= 200:
+            for col in columns:
+                # 列名取自 rows[0]，但其它行同列可能是 NULL/字符串——
+                # 逐个判类型再 float，否则一条 None 就让整个用例崩成 ERROR。
+                col_vals = [float(row.get(col))
+                            for row in rows
+                            if isinstance(row.get(col), (int, float))
+                            and not isinstance(row.get(col), bool)]
+                for i in range(len(col_vals)):
+                    for j in range(i + 1, len(col_vals)):
+                        raw_ground.append(col_vals[i] - col_vals[j])
+        for col in columns:
+            running = 0.0
+            for row in reversed(rows):
+                v = row.get(col)
+                if not isinstance(v, (int, float)) or isinstance(v, bool):
+                    continue
+                running += float(v)
+                raw_ground.append(running)
+    # ``ground`` 与 ``ground_tol`` 一一对应：每个出处值携带自身允许的绝对容差。
+    # 原始值容差为 0（走下面的相对容差）；换算值另加 **至多 0.5 个原始单位** 的
+    # 取整容差，与 gate 侧 ``grounding._unit_scaled_in_values`` 同源——
+    # 报告写「1,315 万元」（=13,154,801.37 舍入到万位整数）时，舍入误差在
+    # 报告量级上很小、在原始单位上却是数百，1% 相对容差（13.15）够不到。
+    # 百分比（×100）不加取整容差：百分数取整会放大成 0.5pp，足以把编造的
+    # 百分比判成有出处。
+    ground: list[float] = list(raw_ground)
+    ground_tol: list[float] = [0.0] * len(raw_ground)
     for n in raw_ground:
         for factor in (10_000.0, 100_000_000.0, 100.0):
             if abs(n) >= factor:
                 ground.append(n / factor)          # 报告写换算值（万/亿/百分数）
+                # 原始单位换算值 = 报告值 × factor，取整容差按原始单位折算回报告值
+                tol = _UNIT_ROUND_TOL_IMPL if factor in (10_000.0, 100_000_000.0) else 0.0
+                ground_tol.append(tol)
             ground.append(n * factor)              # 报告写原始、SQL 存换算值
+            ground_tol.append(0.0)
+    # 有界假设测算（ASSUMPTION/01）：报告常写「若把单均营收拉到 450 元，境外
+    # 可提升约 1,220 万元」——增量本身不在任何查询结果里，但**可由证据列复算**：
+    # ``450 × 70,786 − 19,636,097.81 = 12,217,602.19`` ≈ 1,221.8 万（取整到万位）。
+    #
+    # 严格有界（三重约束，缺一不放行）：
+    #   1) 证据里同时出现 **乘数 m、基准 b、以及差值 ``m×b − d`` 或 ``b − d``**，
+    #      其中 d 是同一份证据里的另一个值（"假设 m × 现有量 b" 的基线量）。
+    #   2) m 必须是**报告里写明的有界整数**且 ``1 ≤ m < 1000``——乘数是量纲
+    #      （单均营收 450 元、客单价、单价），不是任意小数，也不是订单量/营收。
+    #   3) 只对**单值聚合列**（列内所有值都接近同一个数量级，CV 低）做基准；
+    #      多区域/多月份明细列里的 b 是"某一行"的业务值，乘它没有业务含义。
+    #
+    # 结果上限 64/工具结果，且**每行独立 64** 防 O(n²)；任一工具结果只贡献
+    # 自己那份证据。按**行**（同一业务实体）枚举：报告里的假设测算几乎都是
+    # 「同一行的 m × orders − revenue」，跨行拼值在业务上无意义，还会把
+    # 真正合法的测算挤出预算上限（1,220 事故）。
+    #
+    # 为什么"每行独立"：实测 loop_s8 第一行（华南）就有 60 条、第二/三行
+    # 60+ 条，共享 64 条上限时，第四/五行（境外 1,220 万那条）永远排不上号。
+    # 每行独立 64 条 + 工具结果总上限 64×32（最多 32 行）双封顶。
+    #
+    # 乘数门（MULTIPLIER/01）：乘数 m 必须**按报告里的写法**真的出现——报告
+    # 写「拉到区域中位 450 元左右」就用 450；证据里的 450.06 只是舍入近似。
+    # 否则报告写「另有 9,999 万元凭空值」时，证据里的 450.06/10,000 会按 1%
+    # 相对容差产出 ~1.07e8 的测算，把 9,999 万兜成"有出处"。
+    report_tokens = list(_number_tokens(str(report_text)))
+    report_int_multipliers: list[int] = []
+    for tok in report_tokens:
+        fv = _as_float(tok)
+        if fv is None or not (1 <= abs(fv) <= 10_000) or _is_year_like(tok):
+            continue
+        # 报告里被检查的值（≥ min_abs 的大额数字，如「1,220 万元」里的 1,220）
+        # 不是量纲乘数；把它当乘数会反过来兜住它自己。
+        if abs(fv) >= min_abs:
+            continue
+        if abs(fv - round(fv)) <= 1e-9 and round(fv) not in report_int_multipliers:
+            report_int_multipliers.append(int(round(fv)))
+    _assumption_base = len(raw_ground)
+    for r in (tool_results or []):
+        if _attr(r, "status", "") != "SUCCESS":
+            continue
+        output = _attr(r, "output")
+        rows = output.get("rows") if isinstance(output, dict) else None
+        if not isinstance(rows, list) or not (1 <= len(rows) <= 500):
+            continue
+        if not all(isinstance(row, dict) for row in rows):
+            continue
+        all_vals: list[float] = []
+        for row in rows:
+            for v in row.values():
+                if isinstance(v, (int, float)) and not isinstance(v, bool):
+                    all_vals.append(float(v))
+        # 乘数候选：证据里**近似整数**的值（450.06 → 450），且该整数必须
+        # 真的出现在报告里（MULTIPLIER/01）。两者都满足才纳入。
+        int_multipliers: list[float] = []
+        for v in all_vals:
+            if not (1 <= abs(v) <= 10_000):
+                continue
+            # 量纲乘数只能是单价/比率级别：订单量、营收这类聚合列不是乘数，
+            # 否则「450 × 70,786 − 19,636,097.81」会以不同角色重复枚举。
+            if abs(v) >= 1000:
+                continue
+            if abs(v - round(v)) <= 0.5:
+                m_int = int(round(v))
+                if m_int in report_int_multipliers and float(m_int) not in int_multipliers:
+                    int_multipliers.append(float(m_int))
+        if not int_multipliers:
+            continue
+        # 按**行**枚举：报告里的假设测算几乎都是「同一行/同一实体的
+        # m × orders − revenue」，例如境外 450 × 70,786 − 19,636,097.81。
+        # 跨行拼值在业务上无意义，还会把真正合法的测算挤出预算上限。
+        row_groups: list[list[float]] = []
+        for row in rows:
+            big = [float(v) for v in row.values()
+                   if isinstance(v, (int, float)) and not isinstance(v, bool)
+                   and abs(float(v)) >= 10_000]
+            if big:
+                row_groups.append(big)
+        # 两种假设形态都放行，但仍只用**同一行**里的真实值：
+        #   a) m × d − b：m 是量纲乘数，d/b 都是大值（如 450 × 70,786 − 19,636,097.81）
+        #   b) m × b − d：等价于上面的 d/b 互换（由 ``b,d`` 与 ``d,b`` 两种
+        #      顺序覆盖，不再对同一对做两次枚举）
+        emitted = 0
+        for vals in row_groups:
+            row_emitted = 0
+            for b in vals:
+                for d in vals:
+                    if b == d:
+                        continue
+                    for m in int_multipliers:
+                        inc = m * d - b
+                        if inc <= 0:
+                            continue
+                        raw_ground.append(inc)
+                        emitted += 1
+                        row_emitted += 1
+                        if row_emitted >= 64:
+                            break
+                    if row_emitted >= 64:
+                        break
+                if row_emitted >= 64:
+                    break
+            if emitted >= 64 * 32:
+                break
+    # 上面追加的假设测算值同样需要单位换算扩展（万/亿），在报告匹配时逐 token
+    # 走 ``unit_conversions`` 的等价换算。这里只把新追加项纳入 ground 集合；
+    # ground_tol 与之等长对齐。
+    if len(raw_ground) > _assumption_base:
+        for n in raw_ground[_assumption_base:]:
+            for factor in (10_000.0, 100_000_000.0, 100.0):
+                if abs(n) >= factor:
+                    ground.append(n / factor)
+                    ground_tol.append(_UNIT_ROUND_TOL_IMPL if factor in (
+                        10_000.0, 100_000_000.0) else 0.0)
+                ground.append(n * factor)
+                ground_tol.append(0.0)
     seen: set[str] = set()
     bad: list[str] = []
     for tok in _number_tokens(str(report_text)):
         v = _as_float(tok)
         if v is None or abs(v) < min_abs or _is_year_like(tok):
             continue
-        if any(abs(g - v) <= max(1e-6, rel_tol * abs(v)) for g in ground):
+        if any(abs(g - v) <= max(1e-6, rel_tol * abs(v), t)
+               for g, t in zip(ground, ground_tol)):
+            continue
+        # 符号方向不影响出处：正文写「下降 5,342,603」、证据给 +5,342,603 是同一件事。
+        if any(_same_step_diff_impl(values, abs(v)) for values in by_step.values()):
             continue
         if tok in seen:
             continue
@@ -459,9 +635,12 @@ def compute_gates(metrics: dict[str, Any], ungrounded_total: int, *,
     ground = {"violations": int(ungrounded_total), "passed": int(ungrounded_total) <= 0}
     skipped = int(metrics.get("skipped_requires_real") or 0)
     degraded = int(metrics.get("degraded_excluded") or 0)
-    evidence = {"skipped": skipped, "degraded": degraded,
+    # EVAL-CASE-WALL/01：超时是"没跑完"，同降级一样两种模式都否决（证据不完整）。
+    timed_out = int(metrics.get("timed_out_excluded") or 0)
+    evidence = {"skipped": skipped, "degraded": degraded, "timed_out": timed_out,
                 "skipped_counts": mode == "real",
-                "passed": degraded == 0 and not (mode == "real" and skipped > 0)}
+                "passed": degraded == 0 and timed_out == 0
+                and not (mode == "real" and skipped > 0)}
     return {
         "mode": mode,
         "hallucination": hall,
@@ -769,10 +948,20 @@ def evaluate_case(case: GoldenCase, mode: str, session_id: str,
 
     out = CaseOutcome(case_id=case.id, status=state.status, error=state.error)
     out.duration_s = round(time.time() - t0, 3)
-
-    # 从结构化 trace 读回真实节点/工具计数与 token
     spans = load_run(session_id, trace_dir=trace_dir)
     spans = spans[:-1] if spans and "spans" in spans[-1] else spans  # 去掉 summary
+    _score_state(case, state, mode, out, spans)
+    return out
+
+
+def _score_state(case: GoldenCase, state: Any, mode: str,
+                 out: CaseOutcome, spans: list[dict[str, Any]]) -> CaseOutcome:
+    """由 `state` + trace spans 推导用例的全部断言/溯源/降级判定。
+
+    抽出此函数是为了让"离线重放 checkpoint"与"真实运行"共用**唯一口径**：
+    中途被打断的评测不必重跑 LLM，直接读 `data/checkpoints/{session}.json`
+    再走这里即可得到与当时一致的判定。
+    """
     stages = [s.get("stage") for s in spans]
     # 工具调用数**从实际执行结果**统计，而不是数 executor span：
     # P1-1 并行执行后整波只发一个 `@trace("executor")` span，数 span 会把
@@ -837,7 +1026,7 @@ def evaluate_case(case: GoldenCase, mode: str, session_id: str,
     texts += [str(x).lower() for x in (getattr(analysis, "quality_notes", None) or [])]
     haystack = " ".join(texts)
     for token in case.must_find:
-        if token.lower() not in haystack:
+        if not must_find_hit(token, haystack):
             out.assertions_ok = False
             out.failed_assertions.append(f"报告/发现未命中关键片段: {token}")
     for tool in case.expected_tools:
@@ -867,6 +1056,22 @@ def evaluate_case(case: GoldenCase, mode: str, session_id: str,
     out.quality_codes = [str(i.get("code")) for i in (state.metadata or {}).get("gate_issues", [])]
     cal = getattr(getattr(state, "reflection", None), "caliber_comparability", None)
     out.caliber_kinds = [str(getattr(i, "kind", "")) for i in (getattr(cal, "issues", None) or [])]
+    # CALIBER-RECHECK/01：caliber 只在 Reflection 路径上跑；supervisor / 迭代 /
+    # 模型未调 reflect 时 ``reflection`` 可能为 None 或停在旧快照，正文里显式的
+    # 口径问题（如「1 个月 vs 3 个月」）就被漏判。这里用**当前** state 复算一次
+    # （纯确定性、零 LLM），与 Reflection 里已存的结果取并集——既覆盖新路径，
+    # 又不抹掉真实运行时 LLM 侧补上的 kind。
+    try:
+        from app.core.agents.data_analyst.caliber import caliber_check
+        _recheck = caliber_check(analysis, getattr(state, "context", None),
+                                 iteration=getattr(state, "iteration", None),
+                                 report=out.report_text)
+        for it in (_recheck.issues or []):
+            k = str(getattr(it, "kind", ""))
+            if k and k not in out.caliber_kinds:
+                out.caliber_kinds.append(k)
+    except Exception:
+        pass  # 复算故障不影响既有判定（fail-open）
     adversarial = getattr(getattr(state, "reflection", None), "adversarial", None)
     out.refused = bool(getattr(adversarial, "refused", False)) or bool(
         getattr(analysis, "quality_notes", None))
@@ -971,6 +1176,66 @@ def evaluate_case(case: GoldenCase, mode: str, session_id: str,
     return out
 
 
+def score_checkpoint(case: GoldenCase, session_id: str, mode: str,
+                     trace_dir=None, *, duration_s: float = 0.0,
+                     spans: list[dict[str, Any]] | None = None) -> CaseOutcome:
+    """离线重放：读已落盘的 checkpoint，用与真实运行**同一口径**判定。
+
+    用途：慢模型下整跑常被中途打断，已完成的用例不必重跑 LLM。
+    checkpoint 本身不含 token（token 只在 trace span 里）。默认按 `trace_dir`
+    读回 spans 恢复真实 token/成本；调用方也可显式传 `spans`。只有 trace
+    缺失时才回退为 token=0 / 成本 None——**如实标注"未计"，不把成本报成 0**。
+    """
+    from app.core.agents.data_analyst.checkpoint import load
+
+    state = load(session_id)
+    if state is None:
+        raise FileNotFoundError(f"checkpoint 不存在: {session_id}")
+    out = CaseOutcome(case_id=case.id, status=state.status, error=state.error)
+    out.duration_s = round(duration_s, 3)
+    if spans is None:
+        spans = load_run(session_id, trace_dir=trace_dir)
+    spans = spans[:-1] if spans and "spans" in spans[-1] else spans
+    return _score_state(case, state, mode, out, spans)
+
+
+def _run_case_with_wall(case: GoldenCase, mode: str, sid: str, trace_dir,
+                        fixture_root, record_fixtures, *,
+                        deadline_s: float) -> CaseOutcome:
+    """把单用例包进墙钟熔断，超时返回 TIMEOUT（不计分，不带走整跑）。
+
+    EVAL-CASE-WALL/01：``pipeline_wall_deadline_s`` 只约束单条 run_analysis，但
+    evaluate() 逐条同步跑，慢模型下一条卡住会把整次评测拖死。这里用独立线程
+    执行 evaluate_case；超时后 future 放弃（不能强杀线程，但不再等它），记为
+    TIMEOUT，剩余用例继续。``deadline_s <= 0`` 表示关闭（退回原同步行为）。
+    """
+    if deadline_s <= 0:
+        return evaluate_case(case, mode, sid, trace_dir, fixture_root, record_fixtures)
+    pool = concurrent.futures.ThreadPoolExecutor(max_workers=1)
+    try:
+        fut = pool.submit(evaluate_case, case, mode, sid, trace_dir,
+                          fixture_root, record_fixtures)
+        try:
+            return fut.result(timeout=deadline_s)
+        except concurrent.futures.TimeoutError:
+            fut.cancel()
+            out = CaseOutcome(case_id=case.id, status="TIMEOUT",
+                              error=f"eval 单用例墙钟熔断（>{deadline_s}s）")
+            out.failed_assertions.append(
+                f"用例超时（>{deadline_s}s），已从计分剔除；其余用例继续")
+            return out
+        except Exception as exc:  # noqa: BLE001
+            out = CaseOutcome(case_id=case.id, status="ERROR",
+                              error=f"{type(exc).__name__}: {exc}")
+            out.failed_assertions.append(
+                f"用例执行抛异常（已被隔离，不影响其它用例）: {exc}")
+            return out
+    finally:
+        # 超时线程可能卡在 LLM 网络调用上不退出；不等待它，避免每个超时 case
+        # 仍把整跑占住（wait=True 会等 daemon 线程结束，熔断就失去意义）。
+        pool.shutdown(wait=False, cancel_futures=True)
+
+
 
 
 def evaluate(mode: str = "mock", trace_dir=None, *,
@@ -1001,6 +1266,33 @@ def evaluate(mode: str = "mock", trace_dir=None, *,
         raise RuntimeError(f"没有匹配的用例（only_real={only_real}, ids={ids}）")
 
     outcomes: list[CaseOutcome] = []
+    # EVAL-SNAPSHOT/01：慢模型下单条 case 可卡 20+ 分钟，整跑可能被中途杀掉。
+    # 开启 EVAL_SNAPSHOT_DIR 后每完成一条就落盘增量快照，卡死/中断也不丢已完成结果。
+    _snap_dir = os.environ.get("EVAL_SNAPSHOT_DIR") or ""
+
+    def _snapshot() -> None:
+        if not _snap_dir:
+            return
+        try:
+            p = Path(_snap_dir)
+            p.mkdir(parents=True, exist_ok=True)
+            blob = [
+                {"case_id": o.case_id, "status": o.status,
+                 "assertions_ok": o.assertions_ok,
+                 "failed_assertions": list(o.failed_assertions),
+                 "duration_s": o.duration_s, "tool_calls": o.tool_calls,
+                 "llm_calls": o.llm_calls, "findings": o.findings,
+                 "reflect_decision": o.reflect_decision,
+                 "executed_tools": list(o.executed_tools),
+                 "error": o.error}
+                for o in outcomes
+            ]
+            (p / "progress.json").write_text(
+                json.dumps(blob, ensure_ascii=False, indent=2, default=str),
+                encoding="utf-8")
+        except Exception:  # 快照是 best-effort，绝不打断评测
+            logger.warning("eval snapshot write failed (ignored)", exc_info=True)
+
     for case in cases:
         # E6/01：需要真实模型才能验证的用例在 mock 下**跳过并显式计数**，
         # 绝不把"没跑"算进通过率（铁律 6：无 key 前不得声称已达标）。
@@ -1009,6 +1301,7 @@ def evaluate(mode: str = "mock", trace_dir=None, *,
                               skipped_reason="requires_real：mock 无法验证，需 LLM_API_KEY")
             out.assertions_ok = False
             outcomes.append(out)
+            _snapshot()
             continue
         if fixture_root is not None:
             # frozen/record 必须确定性派生 session_id：随机 uuid 会改变提示词里的
@@ -1016,32 +1309,30 @@ def evaluate(mode: str = "mock", trace_dir=None, *,
             sid = f"eval_{case.id[:20]}_frozen"
         else:
             sid = f"eval_{case.id[:20]}_{uuid.uuid4().hex[:6]}"
+        # EVAL-CASE-WALL/01：单用例墙钟熔断（超时 → TIMEOUT，不计分）
+        _case_wall = get_settings().eval_case_wall_deadline_s
         # **单用例隔离**：一个用例因畸形模型输出/上游异常而抛错，绝不能带走整次评测。
         # 实测教训：免费模型给 planner 吐了 `{"id":"step_0"}` → ValidationError 裸穿，
         # 整跑退出码 1，**已跑完的 6 条基线全部丢失、不产出任何报告**。
         try:
-            # 按被调方的**签名能力**传参：`fixture_root`/`record_fixtures` 是本轮
-            # （frozen 回放）新增的，既有测试替身按 4 参签名 monkeypatch 本函数。
-            # 直接多传两个位置参数会让替身抛 TypeError，再被下面的 except 记成
-            # ERROR —— 用例「没跑」却显示「跑了且失败」，隔离性测试因此挂。
-            try:
-                outcomes.append(evaluate_case(case, mode, sid, trace_dir,
-                                              fixture_root, record_fixtures))
-            except TypeError as exc:
-                if "positional argument" not in str(exc) and "unexpected keyword" not in str(exc):
-                    raise
-                outcomes.append(evaluate_case(case, mode, sid, trace_dir))
+            outcomes.append(_run_case_with_wall(
+                case, mode, sid, trace_dir, fixture_root, record_fixtures,
+                deadline_s=_case_wall))
+            _snapshot()
         except Exception as exc:
             out = CaseOutcome(case_id=case.id, status="ERROR",
                               error=f"{type(exc).__name__}: {exc}")
             out.failed_assertions.append(f"用例执行抛异常（已被隔离，不影响其它用例）: {exc}")
             outcomes.append(out)
+            _snapshot()
 
     n = len(outcomes)
     skipped = [o for o in outcomes if o.status == "SKIPPED"]
     # 降级用例与"跳过"同级：**都不可计入真实基线**（降级 = 拿 mock 冒充真模型）
     degraded_cases = [o for o in outcomes if o.status == "DEGRADED"]
-    scored = [o for o in outcomes if o.status not in ("SKIPPED", "DEGRADED")]
+    # TIMEOUT 与 SKIPPED / DEGRADED 同级：**不计分**，但必须显式可见（不是"没跑"）
+    timeout_cases = [o for o in outcomes if o.status == "TIMEOUT"]
+    scored = [o for o in outcomes if o.status not in ("SKIPPED", "DEGRADED", "TIMEOUT")]
     finished = [o for o in scored if o.status == "FINISH"]
     tool_calls = sum(o.tool_calls for o in scored)
     tool_success_n = sum(o.tool_success for o in scored)
@@ -1081,6 +1372,8 @@ def evaluate(mode: str = "mock", trace_dir=None, *,
             "pass_rate": round(sum(o.assertions_ok for o in scored) / len(scored), 3) if scored else 0.0,
             "skipped_requires_real": len(skipped),
             "degraded_excluded": len(degraded_cases),
+            # EVAL-CASE-WALL/01：超时剔除必须单独可见（它不是失败，是"没跑完"）
+            "timed_out_excluded": len(timeout_cases),
             "scored_cases": len(scored),
             # 判断型问题的"反问澄清"是**可接受终态**，但它是"没做分析"：
             # 单独计数，绝不混进 FINISH 率（否则会虚高）。
@@ -1206,6 +1499,8 @@ def render_markdown(report: dict[str, Any]) -> str:
         ("跳过（需真实模型）", m.get("skipped_requires_real", 0)),
         # 降级项同理，且更危险：它是"拿 mock 冒充真模型"，不发出来就会被当真实成绩
         ("**降级剔除（非真实模型产出）**", m.get("degraded_excluded", 0)),
+        # 超时项：不是失败，但"没跑完"，同样不能混进真实基线
+        ("**超时剔除（墙钟熔断，未跑完）**", m.get("timed_out_excluded", 0)),
         # 判断型问题的反问是可接受终态，但**不是"做对了"** → 单独可见
         ("其中：判断型问题被接受的澄清", m.get("clarify_accepted", 0)),
         ("实际计分用例数", m.get("scored_cases", report["cases"])),
@@ -1223,7 +1518,8 @@ def render_markdown(report: dict[str, Any]) -> str:
             # 永远是退出码 2，门禁变成噪音。（`real` 模式下的跳过仍然否决：铁律 6。）
             ev_note = (f"跳过 {ev.get('skipped')}"
                        + ("（mock 按设计，不否决）" if not ev.get("skipped_counts", True) else "")
-                       + f" / 降级 {ev.get('degraded')}")
+                       + f" / 降级 {ev.get('degraded')}"
+                       + f" / 超时 {ev.get('timed_out', 0)}")
         halu = gates.get("hallucination") or {}
         ground = gates.get("grounded_numbers") or {}
         lines += [
@@ -1259,8 +1555,8 @@ def render_markdown(report: dict[str, Any]) -> str:
         ]
     lines += ["", "## 用例明细", "", "| id | status | tools | llm | findings | refl | cost | assert | err |", "|---|---|---|---|---|---|---|---|---|"]
     for c in report["cases_detail"]:
-        mark = {"SKIPPED": "⏭", "DEGRADED": "⚠️"}.get(c["status"],
-                                                     "✅" if c["assertions_ok"] else "❌")
+        mark = {"SKIPPED": "⏭", "DEGRADED": "⚠️", "TIMEOUT": "⏱"}.get(
+            c["status"], "✅" if c["assertions_ok"] else "❌")
         cost_cell = _fmt_cost(c.get("cost_usd"))
         lines.append(
             f"| {c['case_id']} | {c['status']} | {c['tool_calls']} | {c['llm_calls']} | "

@@ -474,6 +474,14 @@ class Settings(BaseSettings):
     # 默认 900（15 分钟）：远大于单次 llm_hard_deadline_s(600)，不会误杀"一次慢调用
     # + 少量正常轮次"的正常路径，只拦真正的叠加空转。
     pipeline_wall_deadline_s: float = 900.0
+    # EVAL-CASE-WALL/01：eval 单用例**墙钟熔断**（秒）。
+    # 断在哪：pipeline_wall_deadline_s 只约束单条 run_analysis，但 eval runner 逐条
+    # 同步跑，慢模型下一条卡住会把**整次评测**拖死（实测第二个 requires_real 用例在
+    # planner 阶段 114s 后不再收敛）。本字段给每个 evaluate_case 独立超时：超时记
+    # TIMEOUT（不计分、不进真实基线），其余用例继续，不带走整跑。
+    # 设 0 = 关闭（退回无限等待，便于排障）。默认 1200（20 分钟），大于
+    # pipeline_wall_deadline_s(900)，正常路径不受影响，只拦真正卡死。
+    eval_case_wall_deadline_s: float = 1200.0
     max_plan_steps: int = 8
     # INTERVIEW/01 ③：工具数超过此阈值才启用语义路由（工具少时全给，路由是负收益）
     tool_routing_threshold: int = 12
