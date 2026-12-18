@@ -4,7 +4,9 @@
 
 **DA Console · 企业数据分析智能体**
 
-一个面向企业级数据分析场景的 Agent harness。把业务问题转换成可追踪、可验证、可交付的数据分析结果，覆盖模型驱动单循环、工具注册表、Hook、数值溯源、验收门禁、MCP、Skills、知识库和可视化报告。
+一个面向企业级数据分析场景的 Agent harness：把业务问题转换成可追踪、可验证、可交付的数据分析结果。
+
+**模型驱动下一步 · 工具证据可溯源 · 口径校验 · 质量门禁 · 可视化交付**
 
 [![Python](https://img.shields.io/badge/Python-3.13%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/)
 [![FastAPI](https://img.shields.io/badge/FastAPI-0.110%2B-009688?logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com/)
@@ -12,9 +14,20 @@
 [![TypeScript](https://img.shields.io/badge/TypeScript-5%2B-3178C6?logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
 [![Vite](https://img.shields.io/badge/Vite-6%2B-646CFF?logo=vite&logoColor=white)](https://vite.dev/)
 [![Tests](https://img.shields.io/badge/pytest-offline%20green-brightgreen)](#测试与评测)
+[![Eval](https://img.shields.io/badge/real_eval-passing-brightgreen)](#真实-llm-评测)
 [![License](https://img.shields.io/badge/License-Internal-lightgrey)](#)
 
 </div>
+
+## 界面预览
+
+<p align="center">
+  <img src="docs/images/ui-home.png" alt="DA Console 首页" width="860" />
+</p>
+
+<p align="center">
+  <img src="docs/images/ui-report.png" alt="DA Console 报告与执行过程" width="860" />
+</p>
 
 > **为什么值得看**：它不是一个“接个大模型让它写 SQL”的 demo。它的核心设计是：
 > **模型驱动下一步，但每一份结论都必须经过工具证据、数值溯源、口径校验、质量门禁和可交付报告。**
@@ -24,6 +37,8 @@
 ## 目录
 
 - [为什么做这个项目](#为什么做这个项目)
+- [界面预览](#界面预览)
+- [功能矩阵](#功能矩阵)
 - [核心能力](#核心能力)
 - [架构](#架构)
 - [快速开始](#快速开始)
@@ -68,6 +83,25 @@
 3. **让输出可交付**：报告、图表、SQL、数据、证据可以一起导出。
 4. **让系统可治理**：权限、审计、脱敏、预算、降级、可观测性都在系统里。
 5. **让能力可扩展**：工具注册表、Hook、MCP、Skills、子 Agent 都是扩展点。
+
+## 功能矩阵
+
+| 能力 | 说明 | 状态 |
+|---|---|---|
+| 模型驱动单循环 | 模型自主选择下一步工具，非固定流水线 | 已落地 |
+| 声明式工具注册表 | `TOOL_REGISTRY` 加工具只改一处 | 已落地 |
+| Hook 系统 | 审计、脱敏、大输出裁剪等横切能力可插拔 | 已落地 |
+| 独立 Goal Judge | 降低“证据不足却 PASS”的早停风险 | 已落地 |
+| 子 Agent 委托 | 独立上下文、盲评、专家复核 | 已落地 |
+| 数值溯源 | 直接匹配、单位换算、同步骤派生三层验证 | 已落地 |
+| 验收门禁 | 披露 / BLOCK，按误报率校准 | 已落地 |
+| 口径管理 | 统一业务口径，阻止口径错配 | 已落地 |
+| SQL / Python 安全 | 只读、单语句、AST 防护、沙箱 | 已落地 |
+| 权限 / 审计 / 脱敏 | 用户、租户、数据权限、HITL、DLP | 已落地 |
+| MCP / Skills | 外部工具与能力包接入 | 已落地 |
+| 知识库 / 文件库 | 混合检索、目录树、上传预览 | 已落地 |
+| 可视化报告 | 结构化 `chart_spec` + ECharts / Recharts | 已落地 |
+| 真实 LLM 评测 | 场景矩阵、冻结快照、校准用例 | 进行中 |
 
 ---
 
@@ -184,6 +218,27 @@ app/infrastructure/        LLM / vectorstore / cache / db / observability
 - `AGENT_LOOP_ENABLED=false`：回退到固定流水线，保持兼容
 - 新能力默认关闭，灰度推进，不破坏既有离线行为
 
+## 界面与报告预览
+
+前端基于 React 19 + TypeScript + Vite，提供：
+
+- 主聊天界面、执行过程动态流、步骤状态
+- 文件库树状结构、文件预览、搜索定位
+- 技能库、MCP、数据源、设置面板
+- 结构化报告：卡片、表格、图表联动、导出
+- 现代简约 UI、图标按钮、可访问性与动效降级
+
+可查看已有截图：
+
+- `docs/images/ui-home.png`
+- `docs/images/ui-report.png`
+- `docs/images/ui-findings.png`
+- `docs/images/ui-run-timeline.png`
+- `docs/images/ui-knowledge.png`
+- `docs/images/ui-skills.png`
+- `docs/images/ui-skill-picker.png`
+- `docs/images/ui-mcp.png`
+
 ---
 
 ## 快速开始
@@ -250,15 +305,24 @@ python tests/run_demo.py
 
 ## 真实 LLM 评测
 
-最近一组真实 LLM 评测（`q_category_orders`，qoder/auto）：
+最近一组完整真实 LLM 评测（`qoder/auto`，26 场景合并）：
 
 | 指标 | 结果 |
 |---|---:|
-| FINISH 率 | 1.0 |
-| 断言通过率 | 1.0 |
-| 平均耗时 | 677.805s |
-| 溯源覆盖率 | 1.0（50/50） |
-| 疑似幻觉率 | 0.0 |
+| FINISH 率 | 0.923 |
+| 断言通过率 | 0.808 |
+| 工具成功率 | 0.963 |
+| 溯源覆盖率 | 0.959 |
+| 已溯源 claim | 932 / 972 |
+| 疑似幻觉率 | 0.0412 |
+| 平均耗时 | 68.128s |
+
+关键单例：
+
+| 场景 | FINISH | 断言 | 平均耗时 | 结果 |
+|---|---:|---:|---:|---|
+| `q_revenue_diag` | 1.0 | 1.0 | 775.254s | 严格门禁 PASS |
+| `q_category_orders` | 1.0 | 1.0 | 677.805s | 溯源覆盖率 1.0 |
 
 更完整的真实评测：
 
@@ -266,6 +330,7 @@ python tests/run_demo.py
 - `docs/progress/eval-dsh-qoder-auto-analyst-all26-merged.md`
 - `docs/progress/eval-dsh-qoder-auto-analyst-r7.md`
 - `docs/progress/eval-dsh-qoder-auto-analyst-all26-merged.json`
+- `docs/progress/eval-final-q-revenue-diag.json`
 
 ---
 
@@ -422,6 +487,16 @@ data/                               # 运行期数据
 - 验收门禁
 - 报告证据导出
 
+### 文档索引
+
+- `docs/AGI借鉴-claude-code-harness.md`
+- `docs/AGI借鉴-dsh插件生态.md`
+- `docs/优化方案-基于Anthropic七模式.md`
+- `docs/开发计划_企业化.md`
+- `docs/对标企业级Gap.md`
+- `docs/diagrams/agent-flow.svg`
+- `docs/diagrams/user-flow.svg`
+
 ---
 
 ## Roadmap
@@ -466,6 +541,19 @@ data/                               # 运行期数据
 - Python 沙箱是分析执行边界，不替代业务级权限校验
 - 图片分析依赖单独的视觉模型配置
 - 多副本容量、长时稳定性仍需生产验证
+
+---
+
+## 贡献与许可
+
+本项目为内部企业级 Agent 项目，欢迎提交 issue 与 PR，但需遵循：
+
+- 每个能力独立开关，默认关闭，灰度推进
+- 先补测试钉契约，再改实现
+- 领域护栏是核心竞争力，不做替代式重构
+- 通用 harness 是地基，领域护栏挂在其上
+
+许可证：内部使用，暂不开放商业分发。
 
 ---
 

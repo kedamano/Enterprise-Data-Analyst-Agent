@@ -1,5 +1,15 @@
 import { useEffect, useState } from "react";
-import { Cpu, Palette, ShieldCheck, Trash2, Zap } from "@/components/icons";
+import {
+  BarChart3,
+  Cpu,
+  Database,
+  FileCode,
+  GitBranch,
+  Palette,
+  ShieldCheck,
+  Trash2,
+  Zap,
+} from "@/components/icons";
 import {
   Badge,
   Button,
@@ -255,18 +265,38 @@ export function ExperiencePanel({ onClearAll }: { onClearAll: () => void }) {
         {[
           {
             icon: Cpu,
-            title: "六阶段编排",
-            desc: "意图理解 → 计划 → 取数 → 分析 → 质检 → 报告",
+            title: "模型驱动单循环",
+            desc: "由模型决定下一步，不依赖固定流水线",
           },
           {
-            icon: Zap,
-            title: "真实工具调用",
-            desc: "SQL 查询、图表生成、混合检索，全部可溯源",
+            icon: GitBranch,
+            title: "声明式工具注册表 + Hook",
+            desc: "工具扩展与横切能力可插拔",
+          },
+          {
+            icon: Database,
+            title: "企业级质量护栏",
+            desc: "数值溯源、验收门禁、口径管理",
+          },
+          {
+            icon: FileCode,
+            title: "MCP / Skills / 知识库",
+            desc: "外部工具、能力包与知识检索接入",
+          },
+          {
+            icon: BarChart3,
+            title: "结构化可视化报告",
+            desc: "图表规格、表格、卡片与导出联动",
           },
           {
             icon: ShieldCheck,
-            title: "权限内建",
-            desc: "角色、表/列级访问与行级过滤在服务端强制",
+            title: "权限 / 审计 / 脱敏 / HITL",
+            desc: "服务端强制，fail-closed 安全边界",
+          },
+          {
+            icon: Zap,
+            title: "真实 LLM 评测",
+            desc: "场景矩阵、冻结快照、校准用例",
           },
         ].map(({ icon: Icon, title, desc }) => (
           <Row
@@ -281,7 +311,7 @@ export function ExperiencePanel({ onClearAll }: { onClearAll: () => void }) {
           />
         ))}
         <p className="flex items-center gap-1.5 pt-3.5 text-micro text-ink-3">
-          <Palette className="h-4 w-4" /> Enterprise Data Analyst Agent · 本地开发版本
+          <Palette className="h-4 w-4" /> Enterprise Data Analyst Agent · DA Console · 本地开发版本
         </p>
       </Section>
     </div>
