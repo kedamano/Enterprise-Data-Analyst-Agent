@@ -1,10 +1,14 @@
+<p align="center">
+  <img src="web/public/logo.png" alt="Enterprise Data Analyst Agent" width="220" />
+</p>
+
 <div align="center">
 
 # Enterprise Data Analyst Agent
 
 **DA Console · 企业数据分析智能体**
 
-一个面向企业级数据分析场景的 Agent harness：把业务问题转换成可追踪、可验证、可交付的数据分析结果。
+一个面向企业级数据分析场景的 Agent harness：把业务问题转换成**可追踪、可验证、可交付**的数据分析结果。
 
 **模型驱动下一步 · 工具证据可溯源 · 口径校验 · 质量门禁 · 可视化交付**
 
@@ -13,57 +17,27 @@
 [![React](https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=white)](https://react.dev/)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5%2B-3178C6?logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
 [![Vite](https://img.shields.io/badge/Vite-6%2B-646CFF?logo=vite&logoColor=white)](https://vite.dev/)
-[![Tests](https://img.shields.io/badge/pytest-offline%20green-brightgreen)](#测试与评测)
-[![Eval](https://img.shields.io/badge/real_eval-passing-brightgreen)](#真实-llm-评测)
-[![License](https://img.shields.io/badge/License-Internal-lightgrey)](#)
+[![Tests](https://img.shields.io/badge/offline_tests-100%2B-green)](#测试与评测)
+[![Eval](https://img.shields.io/badge/real_llm_eval-converged-brightgreen)](#真实-llm-评测)
 
 </div>
 
-## 界面预览
-
-<p align="center">
-  <img src="docs/images/ui-home.png" alt="DA Console 首页" width="860" />
-</p>
-
-<p align="center">
-  <img src="docs/images/ui-report.png" alt="DA Console 报告与执行过程" width="860" />
-</p>
-
-> **为什么值得看**：它不是一个“接个大模型让它写 SQL”的 demo。它的核心设计是：
-> **模型驱动下一步，但每一份结论都必须经过工具证据、数值溯源、口径校验、质量门禁和可交付报告。**
+> **一句话定位**：它不是一个"接个大模型让它写 SQL"的 demo。它的核心设计是：
+> **模型决定下一步，但每一份结论都必须经过工具证据、数值溯源、口径校验、质量门禁和可交付报告。**
 
 ---
 
-## 目录
+## 为什么值得看
 
-- [为什么做这个项目](#为什么做这个项目)
-- [界面预览](#界面预览)
-- [功能矩阵](#功能矩阵)
-- [核心能力](#核心能力)
-- [架构](#架构)
-- [快速开始](#快速开始)
-- [真实 LLM 评测](#真实-llm-评测)
-- [API 与 Harness 端点](#api-与-harness-端点)
-- [配置开关](#配置开关)
-- [测试与评测](#测试与评测)
-- [目录结构](#目录结构)
-- [对标与借鉴](#对标与借鉴)
-- [Roadmap](#roadmap)
-- [已知边界](#已知边界)
-
----
-
-## 为什么做这个项目
-
-传统企业数据分析工具通常把“取数”“分析”“出报告”拆成三个独立环节，结果经常是：
+传统企业数据分析工具通常把"取数""分析""出报告"拆成三个独立环节，结果经常是：
 
 - SQL 写出来了，但没人知道数字从哪来；
 - 报告很漂亮，但结论没有证据；
 - 口径不统一，同一指标两个部门算出来不一样；
-- 模型输出不可控，容易“看起来对，实际上编造”；
+- 模型输出不可控，容易"看起来对，实际上编造"；
 - 权限、审计、脱敏、成本、可观测性没有进入设计。
 
-本项目把这些问题当成第一类问题处理。它不是一个简单的 Chat UI，而是一套面向数据分析师的 Agent harness：
+本项目把这些问题当成**第一类问题**处理。它不是简单的 Chat UI，而是一套面向数据分析师的 Agent harness：
 
 ```text
 业务问题
@@ -76,7 +50,7 @@
   → 结构化报告 + 可视化 + 证据导出
 ```
 
-设计目标是：
+**五个设计目标：**
 
 1. **让模型自主行动**：由模型决定下一步调用什么工具，而不是把流程写死。
 2. **让每个结论可追踪**：所有数值沿 `claim -> sql_id -> SQL -> 行样本` 回查。
@@ -84,24 +58,43 @@
 4. **让系统可治理**：权限、审计、脱敏、预算、降级、可观测性都在系统里。
 5. **让能力可扩展**：工具注册表、Hook、MCP、Skills、子 Agent 都是扩展点。
 
+---
+
+## 界面预览
+
+<p align="center">
+  <img src="docs/images/ui-home.png" alt="DA Console 首页" width="860" />
+</p>
+
+<p align="center">
+  <img src="docs/images/ui-report.png" alt="DA Console 报告与执行过程" width="860" />
+</p>
+
+<p align="center">
+  <img src="docs/images/ui-run-timeline.png" alt="执行过程时间线" width="860" />
+</p>
+
+---
+
 ## 功能矩阵
 
 | 能力 | 说明 | 状态 |
 |---|---|---|
-| 模型驱动单循环 | 模型自主选择下一步工具，非固定流水线 | 已落地 |
-| 声明式工具注册表 | `TOOL_REGISTRY` 加工具只改一处 | 已落地 |
-| Hook 系统 | 审计、脱敏、大输出裁剪等横切能力可插拔 | 已落地 |
-| 独立 Goal Judge | 降低“证据不足却 PASS”的早停风险 | 已落地 |
-| 子 Agent 委托 | 独立上下文、盲评、专家复核 | 已落地 |
-| 数值溯源 | 直接匹配、单位换算、同步骤派生三层验证 | 已落地 |
-| 验收门禁 | 披露 / BLOCK，按误报率校准 | 已落地 |
-| 口径管理 | 统一业务口径，阻止口径错配 | 已落地 |
-| SQL / Python 安全 | 只读、单语句、AST 防护、沙箱 | 已落地 |
-| 权限 / 审计 / 脱敏 | 用户、租户、数据权限、HITL、DLP | 已落地 |
-| MCP / Skills | 外部工具与能力包接入 | 已落地 |
-| 知识库 / 文件库 | 混合检索、目录树、上传预览 | 已落地 |
-| 可视化报告 | 结构化 `chart_spec` + ECharts / Recharts | 已落地 |
-| 真实 LLM 评测 | 场景矩阵、冻结快照、校准用例 | 进行中 |
+| 模型驱动单循环 | 模型自主选择下一步工具，非固定流水线 | ✅ 已落地 |
+| 声明式工具注册表 | `TOOL_REGISTRY` 加工具只改一处 | ✅ 已落地 |
+| Hook 系统 | 审计、脱敏、大输出裁剪等横切能力可插拔 | ✅ 已落地 |
+| 独立 Goal Judge | 降低"证据不足却 PASS"的早停风险 | ✅ 已落地 |
+| 子 Agent 委托 | 独立上下文、盲评、专家复核 | ✅ 已落地 |
+| 数值溯源 | 直接匹配、单位换算、同步骤派生三层验证 | ✅ 已落地 |
+| 验收门禁 | 披露 / BLOCK，按误报率校准 | ✅ 已落地 |
+| 口径管理 | 统一业务口径，阻止口径错配 | ✅ 已落地 |
+| SQL / Python 安全 | 只读、单语句、AST 防护、沙箱 | ✅ 已落地 |
+| 权限 / 审计 / 脱敏 | 用户、租户、数据权限、HITL、DLP | ✅ 已落地 |
+| MCP / Skills | 外部工具与能力包接入 | ✅ 已落地 |
+| 知识库 / 文件库 | 混合检索、目录树、上传预览 | ✅ 已落地 |
+| 可视化报告 | 结构化 `chart_spec` + ECharts / Recharts | ✅ 已落地 |
+| DeepAnalyze 借鉴工具 | `data_prep` / `parse_semi_structured` / PDF 导出 | ✅ 已落地 |
+| 真实 LLM 评测 | 场景矩阵、冻结快照、校准用例 | ✅ 进行中 |
 
 ---
 
@@ -168,6 +161,7 @@ while not finished:
 - `GET /api/v1/analyze/report/viz` 返回结构化可视化数据
 - 前端支持 ECharts / Recharts 交互式渲染
 - 支持导出 zip：报告 + SQL + 数据 + 溯源 + manifest
+- 支持导出 PDF（`format=pdf`，weasyprint / xhtml2pdf 双后端）
 
 ---
 
@@ -201,7 +195,8 @@ app/core/tools/
   ├── sql_tool.py          只读 SQL
   ├── python_tool.py       Python 沙箱
   ├── viz_tool.py          可视化
-  └── ...
+  ├── data_prep_tool.py    数据预处理（DeepAnalyze 借鉴）
+  └── parse_structured_tool.py  半结构化解析（DeepAnalyze 借鉴）
         │
         ▼
 app/core/grounding.py      数值溯源
@@ -217,27 +212,6 @@ app/infrastructure/        LLM / vectorstore / cache / db / observability
 - `AGENT_LOOP_ENABLED=true`：进入模型驱动单循环，由模型决定下一步工具
 - `AGENT_LOOP_ENABLED=false`：回退到固定流水线，保持兼容
 - 新能力默认关闭，灰度推进，不破坏既有离线行为
-
-## 界面与报告预览
-
-前端基于 React 19 + TypeScript + Vite，提供：
-
-- 主聊天界面、执行过程动态流、步骤状态
-- 文件库树状结构、文件预览、搜索定位
-- 技能库、MCP、数据源、设置面板
-- 结构化报告：卡片、表格、图表联动、导出
-- 现代简约 UI、图标按钮、可访问性与动效降级
-
-可查看已有截图：
-
-- `docs/images/ui-home.png`
-- `docs/images/ui-report.png`
-- `docs/images/ui-findings.png`
-- `docs/images/ui-run-timeline.png`
-- `docs/images/ui-knowledge.png`
-- `docs/images/ui-skills.png`
-- `docs/images/ui-skill-picker.png`
-- `docs/images/ui-mcp.png`
 
 ---
 
@@ -377,6 +351,9 @@ python tests/run_demo.py
 | `HANDOFF_COMPRESSION_ENABLED` | `false` | handoff 压缩 |
 | `CONTEXT_ACTIVE_COMPRESSION_ENABLED` | `false` | LLM 主动上下文压缩 |
 | `AUTO_REPORT_CHARTS_ENABLED` | `true` | Reporter 自动配图 |
+| `DATAPREP_ENABLED` | `false` | DeepAnalyze 数据预处理 |
+| `PARSESTRUCT_ENABLED` | `false` | DeepAnalyze 半结构化解析 |
+| `PDF_EXPORT_ENABLED` | `false` | PDF 导出 |
 
 ---
 
@@ -462,7 +439,7 @@ data/                               # 运行期数据
 
 ## 对标与借鉴
 
-本项目借鉴了 Claude Code 风格的 harness 设计，但不照搬任何闭源源码：
+本项目借鉴了 Claude Code 风格的 harness 设计，并参考 DeepAnalyze 的自主数据科学能力，但不照搬任何闭源源码：
 
 | 对标能力 | 本项目落地 |
 |---|---|
@@ -476,10 +453,13 @@ data/                               # 运行期数据
 | MCP | `app/core/integrations/mcp_client/` |
 | Skills | `app/core/skills/store.py` |
 | Permission | 用户、租户、数据权限、HITL、审计 |
+| Data prep (DeepAnalyze) | `app/core/tools/data_prep_tool.py` |
+| Semi-structured parse (DeepAnalyze) | `app/core/tools/parse_structured_tool.py` |
+| PDF export (DeepAnalyze) | `/analyze/export?format=pdf` |
 
 ### 不模仿的部分
 
-不为了“像某个工具”而拆掉本项目更有价值的领域护栏：
+不为了"像某个工具"而拆掉本项目更有价值的领域护栏：
 
 - 数值溯源
 - 口径注册表
@@ -520,6 +500,7 @@ data/                               # 运行期数据
 - [x] PII 脱敏策略扩展
 - [x] 模型路由视觉 fallback
 - [x] LLM 主动上下文压缩
+- [x] DeepAnalyze 借鉴工具接入（data_prep / parse_semi_structured / PDF）
 
 ### 进行中
 

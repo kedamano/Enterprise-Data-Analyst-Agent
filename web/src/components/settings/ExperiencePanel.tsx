@@ -289,6 +289,16 @@ export function ExperiencePanel({ onClearAll }: { onClearAll: () => void }) {
             desc: "图表规格、表格、卡片与导出联动",
           },
           {
+            icon: Database,
+            title: "DeepAnalyze 自主数据科学",
+            desc: "data_prep / parse_semi_structured 数据预处理",
+          },
+          {
+            icon: FileCode,
+            title: "PDF / 多格式导出",
+            desc: "报告导出 PDF、ZIP、结构化 JSON",
+          },
+          {
             icon: ShieldCheck,
             title: "权限 / 审计 / 脱敏 / HITL",
             desc: "服务端强制，fail-closed 安全边界",
@@ -311,7 +321,7 @@ export function ExperiencePanel({ onClearAll }: { onClearAll: () => void }) {
           />
         ))}
         <p className="flex items-center gap-1.5 pt-3.5 text-micro text-ink-3">
-          <Palette className="h-4 w-4" /> Enterprise Data Analyst Agent · DA Console · 本地开发版本
+          <Palette className="h-4 w-4" /> Enterprise Data Analyst Agent · DA Console · 参考 DeepAnalyze / Claude Code harness 设计
         </p>
       </Section>
     </div>
