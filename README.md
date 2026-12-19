@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="web/public/logo.png" alt="Enterprise Data Analyst Agent" width="220" />
+  <img src="web/public/logo.svg" alt="Enterprise Data Analyst Agent" width="220" />
 </p>
 
 <div align="center">
