@@ -20,9 +20,6 @@ from __future__ import annotations
 import logging
 from typing import Any, Callable, Optional
 
-from ..tools import specs as _specs
-from ..tools.specs import TOOL_SPECS, ToolPermission, ToolSpec
-
 logger = logging.getLogger("da.harness.tool_registry")
 
 
@@ -31,6 +28,8 @@ class ToolRegistrationError(RuntimeError):
 
 
 def _coerce_spec(spec: "ToolSpec | dict[str, Any]") -> ToolSpec:
+    from ..tools.specs import ToolSpec
+
     if isinstance(spec, ToolSpec):
         return spec
     if isinstance(spec, dict):
@@ -69,6 +68,9 @@ def register_tool(
     _name = tool_spec.name
     if not _name:
         raise ToolRegistrationError("工具 spec.name 不能为空")
+    # 延迟 import：specs 可能还在半初始化（见模块 docstring 的环约束）
+    from ..tools.specs import TOOL_SPECS
+
     if _name in TOOL_SPECS:
         raise ToolRegistrationError(f"工具 {_name} 已注册（spec 冲突），拒绝覆盖")
 
@@ -77,6 +79,7 @@ def register_tool(
 
         TOOL_SPECS[name] = tool_spec
         if not plannable:
+            from ..tools import specs as _specs
             # 直接扩展权威 frozenset（模块级 global 重绑）。routing / executor 都在调用期
             # 读 specs.NOT_PLANNABLE_TOOLS，重绑后立即生效，杜绝两套真值漂移。
             _specs.NOT_PLANNABLE_TOOLS = _specs.NOT_PLANNABLE_TOOLS | {name}
@@ -107,6 +110,7 @@ def _bind_handler(name: str, handler: Callable[..., Any]) -> None:
 
 def plannable_exclusions() -> frozenset[str]:
     """全部不可规划工具名（读权威 frozenset，含运行期追加）。"""
+    from ..tools import specs as _specs
     return _specs.NOT_PLANNABLE_TOOLS
 
 
@@ -118,12 +122,36 @@ def sync_bindings_into(registry: dict[str, Any]) -> int:
     由 ``tool_registry_extensions_enabled`` 门禁：默认关时扩展注册（``@register_tool``）
     只声明、不进入可执行 REGISTRY，现网行为 100% 不变；开启后才把扩展 handler 接入运行期。
     内置工具不受此开关影响（它们本就在 REGISTRY 里，不靠本层合并）。
+
+    细粒度门控（DATAPREP/01、PARSESTRUCT/01）：扩展工具还有自己的开关。
+    只有「全局扩展开 AND 该工具自身开关开」才合入 REGISTRY，避免配置有、能力没接。
     """
     from ...config import get_settings
-    if not getattr(get_settings(), "tool_registry_extensions_enabled", False):
+
+    # 自愈：若 _BINDINGS 为空，说明领域层 tools/__init__.py 尚未执行 register()
+    # （例如测试直接 import harness）。延迟触发扩展注册，保证两个入口都可用。
+    if not _BINDINGS:
+        try:
+            from ..tools import data_prep_tool, parse_structured_tool
+
+            data_prep_tool.register()
+            parse_structured_tool.register()
+        except Exception:
+            pass  # 注册失败绝不破坏已有 REGISTRY；由后续显式调用兜底
+
+    settings = get_settings()
+    if not getattr(settings, "tool_registry_extensions_enabled", False):
         return 0
+
     n = 0
     for name, fn in _BINDINGS.items():
+        # 扩展工具按名读自己的细粒度开关；未知扩展默认开（保持既有行为）。
+        _own_switch = {
+            "data_prep": getattr(settings, "data_prep_enabled", False),
+            "parse_semi_structured": getattr(settings, "parse_semi_structured_enabled", False),
+        }.get(name, True)
+        if not _own_switch:
+            continue
         if name not in registry:
             registry[name] = fn
             n += 1
@@ -132,6 +160,8 @@ def sync_bindings_into(registry: dict[str, Any]) -> int:
 
 def list_tools() -> list[dict[str, Any]]:
     """列出全部已注册工具（name/description/permission/plannable）。"""
+    from ..tools.specs import TOOL_SPECS, ToolPermission
+
     excl = plannable_exclusions()
     return [
         {
@@ -142,3 +172,17 @@ def list_tools() -> list[dict[str, Any]]:
         }
         for s in TOOL_SPECS.values()
     ]
+
+
+def __getattr__(name: str) -> Any:
+    """PEP 562 惰性导出：保持旧 import 路径兼容且不触发循环 import。
+
+    本模块已改为内部延迟 import ``tools.specs``（打破 harness ↔ tools 循环依赖），
+    但仍有历史调用点从本模块直接取 ``TOOL_SPECS`` / ``ToolPermission`` / ``ToolSpec``。
+    这里惰性转发，避免 ``from ...core.harness.tool_registry import TOOL_SPECS`` 抛
+    ``ImportError``。
+    """
+    if name in ("TOOL_SPECS", "ToolPermission", "ToolSpec"):
+        from ..tools import specs as _s
+        return getattr(_s, name)
+    raise AttributeError(name)

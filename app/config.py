@@ -674,6 +674,18 @@ class Settings(BaseSettings):
     # handler 合并进运行期。内置工具不受此开关影响（本就在 REGISTRY，不靠本层合并）。
     tool_registry_extensions_enabled: bool = False
 
+    # DATAPREP/01（DeepAnalyze 数据准备借鉴）：声明式 data_prep 工具。
+    # 默认关：只在 tool_registry_extensions_enabled=True 且本开关开启时接入运行期。
+    data_prep_enabled: bool = False
+
+    # PARSESTRUCT/01（DeepAnalyze 多源数据借鉴）：parse_semi_structured 工具。
+    # 默认关：只在 tool_registry_extensions_enabled=True 且本开关开启时接入运行期。
+    parse_semi_structured_enabled: bool = False
+
+    # PDFEXPORT/01：PDF 报告导出端点（可选依赖 weasyprint / xhtml2pdf）。
+    # 默认关：不开启时 /analyze/export?format=pdf 返回 501，提示安装依赖。
+    pdf_export_enabled: bool = False
+
     # CTX-ACT/01（s08）：LLM 主动上下文压缩。断在哪：_compress_context 是纯截断式（regex
     # 抓数字 + 首尾保留），压缩质量差、丢语义。开启后对被压缩的旧 tool_result 先走一次
     # light-tier LLM 摘要（关键指标+口径+下一步），失败回退截断。仅在

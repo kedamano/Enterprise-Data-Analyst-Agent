@@ -28,7 +28,16 @@ from app.core.tools.specs import TOOL_SPECS, ToolPermission, ToolSpec
 # 1. Declarative coverage — spec §22 required fields
 # --------------------------------------------------------------------------- #
 def test_every_registered_tool_has_a_spec():
-    assert set(REGISTRY) == set(TOOL_SPECS), "REGISTRY 与 TOOL_SPECS 必须一一对应"
+    # REGISTRY 可能含 MCP 动态扩展工具（mcp__*，无静态 spec）以及被门控关闭的
+    # 扩展工具（spec 已声明但未进 REGISTRY）。因此只要求：REGISTRY 里每个非 MCP
+    # 工具都声明了 spec（无孤儿实现），且 TOOL_SPECS 覆盖全部内置工具。
+    orphan = set(REGISTRY) - set(TOOL_SPECS)
+    assert not orphan, f"REGISTRY 存在无 spec 的工具: {orphan}"
+    # 扩展工具（DATAPREP/01、PARSESTRUCT/01）默认关闭时 spec 在但 REGISTRY 无实现，
+    # 这是预期状态，不做全等断言。
+    missing_spec = set(TOOL_SPECS) - set(REGISTRY)
+    allowed_unbound = {"data_prep", "parse_semi_structured"}
+    assert missing_spec <= allowed_unbound, f"TOOL_SPECS 存在未绑定工具: {missing_spec - allowed_unbound}"
 
 
 def test_all_seven_tools_declared():
@@ -39,6 +48,10 @@ def test_all_seven_tools_declared():
         "image_analyze",  # P2-2：多模态图片视觉解析
         # FILETOOL/01：Claude Code 式通用文件工具（沙箱内 read/write/edit/grep）
         "file_read", "file_write", "file_edit", "file_grep",
+        # DATAPREP/01：DeepAnalyze 借鉴——数据预处理（补缺失/去重/类型修复）
+        "data_prep",
+        # PARSESTRUCT/01：DeepAnalyze 借鉴——半结构化数据解析（JSON/XML/日志）
+        "parse_semi_structured",
     }
     assert expected == set(TOOL_SPECS)
 

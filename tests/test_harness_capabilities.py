@@ -237,6 +237,24 @@ class TestToolRegistry:
         assert sync_bindings_into(scratch) == 0
         sp.TOOL_SPECS.pop("__test_ext__", None)
 
+    def test_fine_grained_tool_switch(self, monkeypatch):
+        """DATAPREP/01：全局扩展开，但 data_prep_enabled 关 → 不注册；开 → 注册。"""
+        from app.core.harness.tool_registry import sync_bindings_into
+
+        s = get_settings()
+        monkeypatch.setattr(s, "tool_registry_extensions_enabled", True, raising=False)
+
+        # 自身开关关 → 跳过
+        monkeypatch.setattr(s, "data_prep_enabled", False, raising=False)
+        scratch = {}
+        assert sync_bindings_into(scratch) == 0
+        assert "data_prep" not in scratch
+
+        # 自身开关开 → 注册
+        monkeypatch.setattr(s, "data_prep_enabled", True, raising=False)
+        assert sync_bindings_into(scratch) == 1
+        assert "data_prep" in scratch
+
 
 # --------------------------------------------------------------------------- #
 # CTX-ACT/01（s08）

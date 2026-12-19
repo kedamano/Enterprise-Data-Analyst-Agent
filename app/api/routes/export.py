@@ -321,7 +321,7 @@ def analyze_export_manifest(session_id: str,
 
 @router.get("/analyze/export/{session_id}")
 def analyze_export(session_id: str,
-                   format: str = Query("zip", pattern="^(zip|sql|report|csv)$"),
+                   format: str = Query("zip", pattern="^(zip|sql|report|csv|pdf)$"),
                    masked: str = Query("", pattern="^(|0|1)$")):
     """导出本次分析的交付物。
 
@@ -330,8 +330,17 @@ def analyze_export(session_id: str,
     ``0``=原始值（走 D45 HITL 两步授权）；缺省按策略是否激活决定
     （策略未激活时缺省=0，保持既有行为一字不变）。
     """
+    import time as _time
+    _export_started = _time.time()
     # AUTH/01：越权读别人的会话 → 403
     principal = _principal_check(session_id)
+
+    # PDFEXPORT/01：PDF 导出是可选能力，默认关。未开启时即使请求 format=pdf 也返回 501。
+    if format == "pdf":
+        from ...config import get_settings
+        if not getattr(get_settings(), "pdf_export_enabled", False):
+            raise HTTPException(status_code=501,
+                                detail="PDF 导出未启用（PDF_EXPORT_ENABLED=true）")
 
     # D49：脱敏版是安全默认；只有**原始值**导出才需要审批
     want_masked = _want_masked(masked)
@@ -377,13 +386,122 @@ def analyze_export(session_id: str,
     if token:
         headers["X-Dlp-Watermark"] = token
 
+    if format == "pdf":
+        return _pdf_response(state, headers)
+
     zip_bytes = _zip_bytes(items)
     _bytes = len(zip_bytes)
     res = Response(zip_bytes, media_type="application/zip", headers=headers)
     # 上报导出耗时与大小
     try:
         from ...infrastructure.observability.metrics import observe_export
-        observe_export(_t.time() - _t0, _bytes, _ok)
+        observe_export(time.time() - _export_started, _bytes, True)
     except Exception:
         pass
     return res
+
+
+def _pdf_response(state, headers: dict[str, str]):
+    """把 Markdown 报告渲染成 PDF（可选依赖，缺省降级为纯文本 PDF 不可用时返回 501）。
+
+    PDF 是"交付形态"不是核心能力，因此做成可选依赖：优先 weasyprint，其次
+    xhtml2pdf；两者都不可用时返回 501，让调用方知道要装哪个包，绝不静默返回空。
+    """
+    markdown_text = state.report or "（本次运行没有产出报告）"
+    try:
+        import weasyprint  # type: ignore
+    except Exception:
+        try:
+            import xhtml2pdf.pisa as _pisa  # type: ignore
+        except Exception:
+            raise HTTPException(
+                status_code=501,
+                detail="PDF 导出需要可选依赖：pip install weasyprint 或 xhtml2pdf",
+            )
+        else:
+            # xhtml2pdf 直接吃 HTML；Markdown 无 HTML 转换器时退化为 <pre>
+            html = "<pre>" + _html_escape(markdown_text) + "</pre>"
+            buf = io.BytesIO()
+            ok = _pisa.CreatePDF(src=html, dest=buf)
+            if not ok.err:
+                return Response(buf.getvalue(),
+                                media_type="application/pdf",
+                                headers={**headers,
+                                         "Content-Disposition":
+                                             'attachment; filename="analysis-report.pdf"'})
+    else:
+        # weasyprint 可以吃 Markdown 生成的简单 HTML
+        html = _markdown_to_html(markdown_text)
+        from weasyprint import HTML
+        pdf_bytes = HTML(string=html).write_pdf()
+        return Response(pdf_bytes,
+                        media_type="application/pdf",
+                        headers={**headers,
+                                 "Content-Disposition":
+                                     'attachment; filename="analysis-report.pdf"'})
+    raise HTTPException(status_code=501,
+                        detail="PDF 渲染失败，请安装 weasyprint 或 xhtml2pdf")
+
+
+def _html_escape(text: str) -> str:
+    import html
+    return html.escape(text)
+
+
+def _markdown_to_html(md: str) -> str:
+    """极简 Markdown → HTML：标题、表格、列表、加粗、代码块、段落。
+
+    不为引入整棵 markdown 渲染依赖（PDF 是可选能力）；足够让 weasyprint 出
+    一份可读的正式报告即可，复杂格式退化但不丢正文。
+    """
+    import html
+    lines = md.splitlines()
+    out: list[str] = ["<html><head><meta charset='utf-8'></head><body>"]
+    in_code = False
+    in_table = False
+    for raw in lines:
+        line = raw.rstrip()
+        if line.strip().startswith("```"):
+            if in_code:
+                out.append("</code></pre>")
+                in_code = False
+            else:
+                out.append("<pre><code>")
+                in_code = True
+            continue
+        if in_code:
+            out.append(html.escape(line))
+            continue
+        if line.strip() == "":
+            if in_table:
+                out.append("</table>")
+                in_table = False
+            out.append("<p>&nbsp;</p>")
+            continue
+        if line.startswith("|") and line.endswith("|"):
+            cells = [c.strip() for c in line.strip("|").split("|")]
+            if not in_table:
+                out.append("<table border='1' cellpadding='4' style='border-collapse:collapse'>")
+                in_table = True
+            else:
+                out.append("</tr>")
+            out.append("<tr>" + "".join(f"<td>{html.escape(c)}</td>" for c in cells) + "</tr>")
+            continue
+        if line.startswith("#"):
+            level = min(6, len(line) - len(line.lstrip("#")))
+            title = html.escape(line.lstrip("#").strip())
+            out.append(f"<h{level}>{title}</h{level}>")
+            continue
+        if line.startswith(("- ", "* ")):
+            out.append(f"<li>{html.escape(line[2:])}</li>")
+            continue
+        if line.startswith(("1.", "2.", "3.", "4.", "5.", "6.", "7.", "8.", "9.")):
+            out.append(f"<li>{html.escape(line.split('.', 1)[1].strip())}</li>")
+            continue
+        out.append(f"<p>{html.escape(line)}</p>")
+    if in_code:
+        out.append("</code></pre>")
+    if in_table:
+        out.append("</table>")
+    out.append("</body></html>")
+    return "\n".join(out)

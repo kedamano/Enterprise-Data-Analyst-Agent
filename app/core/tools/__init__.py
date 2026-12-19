@@ -21,11 +21,12 @@ from ...config import get_settings
 from ...infrastructure.observability.metrics import record_tool_call
 from .errors import ErrorClass, classify_error
 from .specs import AUDIT_LOG, TOOL_SPECS, RateLimiter, ToolPermission, ToolSpec
-from ..harness.tool_registry import sync_bindings_into
 from . import (
+    data_prep_tool,
     file_tool,
     freeform,
     knowledge_tool,
+    parse_structured_tool,
     profile_tool,
     python_tool,
     report_tool,
@@ -53,6 +54,11 @@ REGISTRY: dict[str, Any] = {
 
 # TOOLREG/01：把声明式注册表（@register_tool）追加的 handler 合并进权威 REGISTRY。
 # 幂等；已有名字不覆盖。默认无追加项时为 no-op，现有行为不变。
+# 顺序约束：必须先 register() 填充 _BINDINGS，再 sync_bindings_into(REGISTRY) 按门控合并。
+# register() 内部延迟 import harness，避免「harness.tool_registry → tools 包 → 本模块」环。
+data_prep_tool.register()
+parse_structured_tool.register()
+from ..harness.tool_registry import sync_bindings_into  # noqa: E402（延迟到 REGISTRY 定义后）
 sync_bindings_into(REGISTRY)
 
 # Tools that need a writable scratch dir for artifact hand-off.
