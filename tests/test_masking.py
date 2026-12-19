@@ -177,3 +177,28 @@ def test_masking_failure_fails_closed(monkeypatch):
     assert masked["rows"] == [], "出错必须丢掉行样本，而不是放行原始数据"
     assert "masking_error" in masked
     assert cols == []
+
+
+def test_custom_masking_strategy(monkeypatch):
+    import app.core.security.masking as masking
+
+    masking.clear_masking_strategies()
+
+    def applies(value, column):
+        return column == "employee_no"
+
+    def mask(value, column):
+        return "EMP-****"
+
+    masking.register_masking_strategy(
+        masking.MaskingStrategy(
+            name="employee_no",
+            applies=applies,
+            mask=mask,
+        )
+    )
+    try:
+        assert masking.mask_value_with_strategies("EMP-12345", "employee_no") == "EMP-****"
+        assert masking.mask_value_with_strategies("13812345678", "phone") == "138****5678"
+    finally:
+        masking.clear_masking_strategies()

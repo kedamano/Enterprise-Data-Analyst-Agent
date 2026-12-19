@@ -471,6 +471,24 @@ def summarize_subtask(state: AgentState, subtask: SubTask) -> SubTaskSummary:
     )
 
 
+def _trim_output(output: Any, max_rows: int) -> Any:
+    """截断工具输出里 ``rows`` 的长度，只留前 max_rows 行。
+
+    非 dict / 非 SQL 输出原样返回；``rows`` 为空或超长时截到 max_rows。
+    这是 SUPERVISOR-EVIDENCE/01 落盘的防膨胀措施——主 state 用原始 rows
+    判溯源，checkpoint 只需要保留能复算报告数字的最小行集。
+    """
+    if not isinstance(output, dict):
+        return output
+    trimmed = dict(output)
+    rows = trimmed.get("rows")
+    if isinstance(rows, list) and len(rows) > max_rows:
+        trimmed["rows"] = rows[:max_rows]
+        trimmed["_rows_truncated"] = True
+        trimmed["_rows_original"] = len(rows)
+    return trimmed
+
+
 def _render_metric(metric: dict[str, Any]) -> str:
     """把 analysis.metrics 里的一个指标 dict 渲染成一行可读文本。"""
     name = metric.get("metric") or metric.get("name") or metric.get("指标") or "(指标)"
@@ -513,6 +531,32 @@ def _merge_reports(
             "error": sub_state.error if sub_state else None,
             "full_report": (sub_state.report or "") if sub_state else "",
             "contract": subtask.to_contract(),
+            # SUPERVISOR-EVIDENCE/01：子 state 的 findings 与工具结果是子报告
+            # 正文里所有数字的**唯一出处**。早期只存 ``full_report``，导致主
+            # state 的 ``tool_results`` 为空、eval 把子报告里真查出来的
+            # ``6,937`` / ``2,585,238.81`` 等判为幻觉（r_anomaly 实测）。
+            # 有界：子 state 最多存 200 条工具结果；每条 output 里的 rows 截到
+            # 500 行——避免 checkpoint 因某个子任务返回 10 万行而膨胀到 GB 级。
+            "findings": [
+                {"finding": str(getattr(f, "finding", "")),
+                 "confidence": float(getattr(f, "confidence", 0.0) or 0.0),
+                 "evidence": [
+                     {"sql_id": str(getattr(e, "sql_id", "")),
+                      "value": getattr(e, "value", None),
+                      "note": str(getattr(e, "note", "") or "")}
+                     for e in (getattr(f, "evidence", None) or [])
+                 ]}
+                for f in (getattr(getattr(sub_state, "analysis", None), "findings", None) or [])
+            ] if sub_state is not None else [],
+            "tool_results": [
+                {
+                    "step_id": str(getattr(tr, "step_id", "")),
+                    "tool": str(getattr(tr, "tool", "")),
+                    "status": str(getattr(tr, "status", "")),
+                    "output": _trim_output(getattr(tr, "output", None), 500),
+                }
+                for tr in ((getattr(sub_state, "tool_results", None) or [])[:200])
+            ] if sub_state is not None else [],
         }
         if sub_state is None:
             sections.append(f"## {subtask.title}: [子任务 {subtask.sub_id} 未执行]")

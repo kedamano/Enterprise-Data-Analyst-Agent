@@ -13,6 +13,7 @@ try:  # matplotlib is optional at import time; degrade gracefully
     matplotlib.use("Agg")
     import matplotlib.font_manager as _fm
     import matplotlib.pyplot as plt
+    from matplotlib.ticker import FuncFormatter
     _HAVE_MPL = True
 except Exception:  # pragma: no cover
     _HAVE_MPL = False
@@ -110,20 +111,28 @@ def run(params: dict[str, Any], workdir: str | None = None,
     y = params.get("y")
     chart_type = (params.get("chart_type") or "bar").lower()
     title = params.get("title", "chart")
+    # 轴/图例展示名：自动配图用 label/value 通用键传数据，但读者看到应是业务中文名
+    # （"销售额"而非 "value"）。缺省时回退到数据键本身。
+    axis_labels = params.get("axis_labels") or {}
+    x_label = str(axis_labels.get("x") or x or "")
+    y_label = str(axis_labels.get("y") or y or "")
 
     try:
         xs = [r.get(x) for r in data]
         ys = [r.get(y) for r in data]
         fig, ax = plt.subplots(figsize=(8, 4.5))
         if chart_type == "line":
-            ax.plot(xs, ys, marker="o")
+            ax.plot(xs, ys, marker="o", label=y_label or None)
         elif chart_type == "pie":
             ax.pie(ys, labels=xs, autopct="%1.1f%%")
         else:
-            ax.bar([str(v) for v in xs], ys)
+            ax.bar([str(v) for v in xs], ys, label=y_label or None)
         ax.set_title(title)
-        ax.set_xlabel(x or "")
-        ax.set_ylabel(y or "")
+        ax.set_xlabel(x_label)
+        ax.set_ylabel(y_label)
+        _format_large_y_axis(ax, ys)
+        if chart_type in ("line", "bar") and y_label:
+            ax.legend()
         fig.tight_layout()
         wd = Path(workdir or tempfile.mkdtemp(prefix="da_viz_"))
         wd.mkdir(parents=True, exist_ok=True)
@@ -161,29 +170,48 @@ def run(params: dict[str, Any], workdir: str | None = None,
         xs_v = [r.get(x_key) if isinstance(r, dict) else r for r in data]
         ys_v = [r.get(y_key) if isinstance(r, dict) else r for r in data]
         spec["echarts_option"] = _build_echarts_option(chart_type, title, xs_v, ys_v,
-                                                       x_key, y_key)
+                                                       x_key, y_key,
+                                                       x_label=x_label, y_label=y_label)
         spec["recharts"] = {"type": chart_type, "data": data,
-                            "xKey": x_key, "yKeys": [y_key]}
+                            "xKey": x_key, "yKeys": [y_key],
+                            "xLabel": x_label, "yLabel": y_label}
     except Exception:  # 预编译失败不阻塞主链路，前端仍可用 type/x/y/data 兜底
         pass
     return {"ok": True, "image_path": str(out_path), "chart_type": chart_type,
             "points": len(data), "chart_spec": spec}
 
 
+def _format_large_y_axis(ax: Any, ys: list[Any]) -> None:
+    """百万量级数值默认走科学计数法(1e6)，业务读者难读；改千分位显示。"""
+    try:
+        finite = [float(v) for v in ys if isinstance(v, (int, float)) and not isinstance(v, bool)]
+    except (TypeError, ValueError):
+        return
+    if not finite or max(abs(v) for v in finite) < 1e5:
+        return
+    try:
+        ax.yaxis.set_major_formatter(FuncFormatter(lambda v, _pos: f"{v:,.0f}"))
+    except Exception:  # pragma: no cover - 格式化失败不影响出图
+        return
+
+
 def _build_echarts_option(chart_type: str, title: str, xs: list[Any], ys: list[Any],
-                          x_key: str, y_key: str) -> dict[str, Any]:
+                          x_key: str, y_key: str,
+                          x_label: str = "", y_label: str = "") -> dict[str, Any]:
     """把 {type,xs,ys} 编成 ECharts option。pie 用 name/value 对，其余用 category 轴。"""
+    x_name = x_label or x_key
+    y_name = y_label or y_key
     base: dict[str, Any] = {
         "title": {"text": title},
         "tooltip": {"trigger": "item" if chart_type == "pie" else "axis"},
     }
     if chart_type == "pie":
         pairs = [{"name": str(a), "value": b} for a, b in zip(xs, ys)]
-        base["series"] = [{"type": "pie", "name": title or y_key, "data": pairs}]
+        base["series"] = [{"type": "pie", "name": title or y_name, "data": pairs}]
         return base
-    base["xAxis"] = {"type": "category", "name": x_key, "data": [str(a) for a in xs]}
-    base["yAxis"] = {"type": "value", "name": y_key}
+    base["xAxis"] = {"type": "category", "name": x_name, "data": [str(a) for a in xs]}
+    base["yAxis"] = {"type": "value", "name": y_name}
     base["legend"] = {}
     series_type = "line" if chart_type == "line" else "bar"
-    base["series"] = [{"type": series_type, "name": y_key, "data": list(ys)}]
+    base["series"] = [{"type": series_type, "name": y_name, "data": list(ys)}]
     return base

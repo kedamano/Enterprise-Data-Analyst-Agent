@@ -7,6 +7,7 @@
 """
 from __future__ import annotations
 
+import bisect
 import json
 import re
 from typing import Any
@@ -39,6 +40,152 @@ _PERIOD_RE = re.compile(
 # 万 → ×10000；亿 → ×100000000；百分比 → ×100（比率→百分数）。
 # 只列常见倍率，不穷举——避免退化成"任意乘除都算有出处"。
 _UNIT_FACTORS = (10_000.0, 100_000_000.0, 100.0)
+
+# 单位换算的取整容差：报告写「1,315 万元」而原始 SQL 是 13,154,801.37 时，
+# 换算后 1315.48 与 1315 的 1% 相对容差（13.15）够用；但「1,220 万元」
+# （来自 19,636,097.81 ÷ 450 × 71 之类派生）这类写法常只保留到万位整数，
+# 差额换算后的小数部分（0.4~0.6）在**小数位取整**上仍是合法呈现。
+# 只允许**至多 0.5 个原始单位（万/亿）的取整误差**，不做任意放宽：
+# 编造的数（差几个百分点）仍然判不出处。
+_UNIT_ROUND_TOL = 0.5
+
+# 同步骤减法派生只对"中等规模"步骤做 pairwise（O(n²)），保持有界。
+# 真实基线 q_region_top 的 loop_s8 有 75 个数值 token，原上限 50 把它整段
+# 跳过，于是 16171021.74 - 10828418.42 被误判"无出处"。上限放宽到 200，
+# 最坏 200²=4 万次比较仍可接受；更大的表不做，避免慢查询。
+def _same_step_diff(values: list[float], v: float) -> bool:
+    """同步骤减法判定：步骤值里是否存在 ``a`` 使 ``a - v`` 也在步骤值里。
+
+    复杂度 **O(n log n)**（排序一次 + 每个 a 二分），替代 O(n²) 两两配对，
+    所以不再需要"步骤值太多就整个跳过"的上限——真实 SQL 返回几百上千个
+    数值时，同一步内的合法派生（环比差额、上下半年差额）照样判有出处。
+    跨步骤拼凑仍判无出处：只在本步骤的 values 内部找 b。
+    """
+    if len(values) < 2:
+        return False
+    tol = max(1e-6, 0.01 * abs(v))
+    ordered = sorted(values)
+    for a in values:
+        b = a - v
+        if abs(b) < 1e-9:
+            continue
+        i = bisect.bisect_left(ordered, b - tol)
+        if i < len(ordered) and abs(ordered[i] - b) <= tol:
+            return True
+    return False
+
+
+def _same_step_sum(values: list[float], v: float) -> bool:
+    """同步骤加法判定：步骤值里是否存在 ``a, b`` 使 ``a + b = v``。
+
+    与 :func:`_same_step_diff` 对称，覆盖"合计/后缀和"派生（真实基线 q_category_orders：
+    ``88,266 + 84,084 = 172,350``、``36,166,892.24 + 36,351,402.91 = 72,518,295.15``）。
+    复杂度同样 **O(n log n)**（排序一次 + 每个 a 二分），任意规模不丢判定。
+    只认**同一步骤**——跨步骤加法可拼凑任意数，不放大。
+    """
+    if len(values) < 2:
+        return False
+    tol = max(1e-6, 0.01 * abs(v))
+    ordered = sorted(values)
+    for a in values:
+        b = v - a
+        if abs(b) < 1e-9:
+            continue
+        i = bisect.bisect_left(ordered, b - tol)
+        if i < len(ordered) and abs(ordered[i] - b) <= tol:
+            return True
+    return False
+
+
+def _same_step_ratio(values: list[float], v: float) -> bool:
+    """同步骤比例派生判定：``v = a / b * 100``（a, b ∈ 同一步骤输出）。
+
+    真实基线 q_category_orders 的合法占比：``187 / 780 × 100 = 23.97``、
+    ``36,127,986.66 / 144,857,578.40 × 100 = 24.94``。分子/分母都在同一步骤
+    （分母可能是该列跨行合计，由 :func:`step_value_index` 的后缀和补充），
+    只有百分数本身是 Analyst 的除法结论。
+
+    有界约束（缺一不放行，防退化成"任意除法都算有出处"）：
+
+    - ``0 < |v| < 1000``：只认**百分数量级**；倍率（如 1,154.8 万 = ×10000）
+      是单位换算，走 :func:`_unit_scaled_in_values`，不在这里放大。
+    - ``v`` 至多两位小数：真实占比都是百分数保留 1~2 位（``23.97``），
+      任意四位小数（``1.2345``）可被密网格巧合导出，不放行。
+    - ``a, b > 0`` 且 ``b > a * 1.01``：分子分母为正、分母更大且占比 < 99%。
+    - 容差 **绝对 0.005**：真实占比保留 1~2 位小数（``23.97``），
+      半位即够。不基于 v 或 b 的相对容差——否则密网格（``i×7.13``）
+      能在 1% 内凑出任意百分数（``71.3/206.77×100=34.48≈34.3``）。
+    - **分母必须是步骤值的前 3 大**：占比的分母几乎总是该列合计/基准
+      （``780``、``144857578.40``），是步骤里的最大值或次大值。密网格
+      巧合（``206.77`` 不是前 3 大）被排除——否则任意两值相除都能凑出
+      某百分比。
+
+    复杂度 **O(n log n)**（排序一次 + 每个 a 二分），任意规模有界。
+    跨步骤比例不认：``a`` 在本步骤、``b`` 在别的步骤无法拼凑验证。
+    """
+    if not (0 < abs(v) < 1000):
+        return False
+    if abs(v - round(v, 2)) > 1e-9:
+        return False
+    if len(values) < 2:
+        return False
+    ordered = sorted(values)
+    top = ordered[-3:]
+    for a in values:
+        if a <= 0:
+            continue
+        # 目标分母：b ≈ a × 100 / v。只找 ordered 里最接近 target_b 的值，
+        # 再回验 ``a / b × 100`` 与 v 的**绝对差**（基于 v 的容差）。
+        target_b = a * 100.0 / v
+        if target_b <= 0 or not (target_b > a * 1.01):
+            continue
+        i = bisect.bisect_left(ordered, target_b)
+        for b in (ordered[i - 1:i + 2] if 0 < i < len(ordered)
+                  else ordered[max(0, i - 1):min(len(ordered), i + 2)]):
+            if b <= 0 or b <= a * 1.01:
+                continue
+            if b not in top:
+                continue
+            ratio = a / b * 100.0
+            if abs(ratio - v) <= 5e-3:
+                return True
+    return False
+
+
+def _unit_scaled_in_values(v: float, values: list[float]) -> bool:
+    """``v`` 是否等于某个步骤值的单位换算呈现（允许至多 0.5 个单位取整误差）。
+
+    百分比（×100）不做取整容差——百分数常带 1~2 位小数，取整误差会放大成
+    0.5pp，足以把编造的百分比判成有出处。
+
+    同时支持**反方向**（``v ÷ factor``）：报告写 ``23.97``，步骤存 ``0.2397``
+    （= 23.97 ÷ 100）。只对 ×100 做反方向，避免任意除退化。
+
+    正向换算加**量级门槛**：报告写「X 万」时 X 至少是百万级（``X >= 100``），
+    写「X 亿」时 X 至少是亿级（``X >= 1``）。否则极小报告值（``1.2345``）乘
+    大倍率后落在大数网格附近，1% 容差会把它兜成"有出处"——编造小数借
+    ×10000 换算命中相近后缀和（真实回归：``1.2345 × 10000 = 12345`` 命中
+    ``12342.03`` 后缀和）。牺牲「1.2 万」这类罕见写法，换取编造值不放行。
+    """
+    for factor in _UNIT_FACTORS:
+        if factor in (10_000.0, 100_000_000.0):
+            # 量级门槛：报告值本身须是「万/亿」合理量级（见函数说明）。
+            if abs(v) < (100.0 if factor == 10_000.0 else 1.0):
+                continue
+        # 正向：报告值 × 倍率 = 原始步骤值（如 1154.8 万 × 10000 = 11548000）
+        scaled = v * factor
+        tol = max(1e-6, 0.01 * abs(v)) * factor
+        if factor in (10_000.0, 100_000_000.0):
+            tol = max(tol, _UNIT_ROUND_TOL * factor)
+        if any(abs(t - scaled) <= tol for t in values):
+            return True
+        # 反方向：报告值 ÷ 倍率 = 原始步骤值（如 23.97 ÷ 100 = 0.2397）
+        if factor == 100.0:
+            unscaled = v / factor
+            tol = max(1e-6, 0.01 * abs(unscaled))
+            if any(abs(t - unscaled) <= tol for t in values):
+                return True
+    return False
 
 
 def unit_conversions(value: float) -> list[float]:
@@ -139,32 +286,72 @@ def step_value_index(tool_results: list[Any]) -> dict[str, list[float]]:
 
     只认 ``status == SUCCESS``（失败结果的 output 不是证据——否则一条报错查询
     会成为编造数字的挡箭牌）。返回 ``{step_id: [数值...]}``。
+
+    除输出本身的数值外，**结构化 SQL 输出**（``output.rows`` 是 dict 列表）
+    额外补充每列**跨行后缀和**（末 k 行合计）。真实基线 q_category_orders：
+    ``144,857,578.40 = 72,518,295.15 + 36,127,986.66 + 36,211,296.59`` 是合法
+    合计，但不在任何单行输出里——不补则同步骤比例/加法判不到它。
+    有界：行数 ≤ 2000、列数 ≤ 64，只做后缀和（不做任意子集和，防组合爆炸）。
     """
     by_step: dict[str, list[float]] = {}
     for r in (tool_results or []):
         if getattr(r, "status", "") != "SUCCESS":
             continue
-        blob = json.dumps(getattr(r, "output", None) or {}, ensure_ascii=False, default=str)
+        output = getattr(r, "output", None) or {}
+        blob = json.dumps(output, ensure_ascii=False, default=str)
         nums = [v for v in (as_float(t) for t in number_tokens(blob)) if v is not None]
         sid = str(getattr(r, "step_id", "") or "")
         if sid:
             by_step.setdefault(sid, []).extend(nums)
+            by_step[sid].extend(_row_suffix_totals(output))
     return by_step
+
+
+def _row_suffix_totals(output: Any) -> list[float]:
+    """结构化 SQL 输出的每列跨行后缀和（有界，见 :func:`step_value_index`）。"""
+    if not isinstance(output, dict):
+        return []
+    rows = output.get("rows")
+    if not isinstance(rows, list) or not (1 <= len(rows) <= 2000):
+        return []
+    if not all(isinstance(row, dict) for row in rows):
+        return []
+    columns = [k for k, v in rows[0].items()
+               if isinstance(v, (int, float)) and not isinstance(v, bool)]
+    if not (1 <= len(columns) <= 64):
+        return []
+    out: list[float] = []
+    for col in columns:
+        running = 0.0
+        for row in reversed(rows):
+            v = row.get(col)
+            if not isinstance(v, (int, float)) or isinstance(v, bool):
+                continue
+            running += float(v)
+            out.append(running)
+    return out
 
 
 def value_in_step(value: Any, sql_id: str, by_step: dict[str, list[float]]) -> bool:
     """strict 数值出处判定：value 是否出现在它声称的 sql_id 输出里。
 
-    三层匹配，逐层放宽——gate 可以据此收紧，但不会无边界地放宽：
+    五层匹配，逐层放宽——gate 可以据此收紧，但不会无边界地放宽：
 
     1. **直接匹配**：``max(1e-6, 1% * |v|)`` 容差，吸收四舍五入差异。
     2. **单位换算**：``v × 常见倍率`` 出现在步骤值里 → 有出处。
        典型：SQL 返回 ``11548000``，报告写 ``1,154.8 万``（× 10000）。
     3. **同步骤减法**：``v = a - b``（a, b ∈ 同一步骤输出）→ 有出处。
        典型：SQL 返回 ``35078`` 和 ``32962``，结论写 ``环比 +2116``。
+    4. **同步骤加法**：``v = a + b``（a, b ∈ 同一步骤输出）→ 有出处。
+       典型：``88,266 + 84,084 = 172,350``（合计/后缀和）。
+    5. **同步骤比例**：``v = a / b × 100``（a, b ∈ 同一步骤输出）→ 有出处。
+       典型：``187 / 780 × 100 = 23.97``（产品占比）。
+    6. **任意成功步骤兜底**：值在**任一其它成功步骤**直接存在/单位换算命中，
+       算"有出处但引用错步骤"（合法引用错误），不放行任意加减。
 
-    纪律：减法限定**同一步骤**（跨步骤算术可拼凑任意数）且步骤值数
-    ``≤ 50``（防大表 O(n²)）；单位换算限定 3 个常见倍率。编造数字
+    纪律：加减法限定**同一步骤**（跨步骤算术可拼凑任意数）；用排序 + 二分做有界
+    查找，任意规模都不丢判定；单位换算限定 3 个常见倍率；兜底只放行直接/换算。
+    编造数字
     （随机值、跨步骤拼凑）仍然判不出处。
     """
     v = as_float(str(value if value is not None else ""))
@@ -180,23 +367,28 @@ def value_in_step(value: Any, sql_id: str, by_step: dict[str, list[float]]) -> b
         return True
 
     # 2. 单位换算：报告用万/亿/百分比，原始 SQL 是全量数
-    for factor in _UNIT_FACTORS:
-        scaled = v * factor
-        if any(abs(t - scaled) <= max(1e-6, 0.01 * abs(scaled)) for t in values):
-            return True
+    if _unit_scaled_in_values(v, values):
+        return True
 
-    # 3. 同步骤减法：v = a - b → b = a - v，检查 b 是否也在步骤值里
+    # 3. 同步骤减法：v = a - b → b = a - v，检查 b 是否也在步骤值里。
     #    容差由 **目标派生值 v 的精度**决定（0.01×|v|），不基于 |b|——否则
     #    b≈a 都是大数时容差会吞掉 v 本身（1%×大数 ≫ v）。
-    #    限定步骤值数 ≤ 50：真实 SQL 返回超过 50 行时不做 pairwise，防 O(n²)
-    v_tol = max(1e-6, 0.01 * abs(v))
-    if 2 <= len(values) <= 50:
-        for a in values:
-            b = a - v
-            if abs(b) < 1e-9:
-                continue
-            if any(abs(t - b) <= v_tol for t in values):
-                return True
+    #    有界查找（排序 + 二分）：不再因步骤值多而整步跳过减法判定。
+    if _same_step_diff(values, v):
+        return True
+
+    # 4. 同步骤加法：v = a + b → b = v - a，检查 b 是否也在步骤值里。
+    if _same_step_sum(values, v):
+        return True
+
+    # 5. 同步骤比例：v = a / b × 100（有界，防任意除法）。
+    if _same_step_ratio(values, v):
+        return True
+
+    # 6. 任意成功步骤兜底：值在其它成功步骤里直接存在/单位换算命中。
+    #    这是最宽的一层，只放行"真值已在别处"，不放行任意加减。
+    if _value_in_any_other_step(v, sid, by_step):
+        return True
 
     return False
 
@@ -205,9 +397,11 @@ def value_match_kind(value: Any, sql_id: str,
                      by_step: dict[str, list[float]]) -> str | None:
     """诊断辅助：返回 value 的出处匹配方式，供审计日志使用。
 
-    返回 ``"direct"`` / ``"unit_conversion"`` / ``"same_step_diff"`` 或
-    ``None``（无出处）。gate 的 ``unresolved[].reason`` 可以用它区分
-    "真编造"和"识别到派生"——让收紧阈值时有更细粒度的误报分析依据。
+    返回 ``"direct"`` / ``"unit_conversion"`` / ``"same_step_diff"`` /
+    ``"same_step_sum"`` / ``"same_step_ratio"`` / ``"any_successful_step"``
+    或 ``None``（无出处）。
+    gate 的 ``unresolved[].reason`` 可以用它区分"真编造"和"识别到派生"——
+    让收紧阈值时有更细粒度的误报分析依据。
     """
     v = as_float(str(value if value is not None else ""))
     if v is None:
@@ -219,16 +413,35 @@ def value_match_kind(value: Any, sql_id: str,
 
     if any(abs(t - v) <= max(1e-6, 0.01 * abs(v)) for t in values):
         return "direct"
-    for factor in _UNIT_FACTORS:
-        scaled = v * factor
-        if any(abs(t - scaled) <= max(1e-6, 0.01 * abs(scaled)) for t in values):
-            return "unit_conversion"
-    v_tol = max(1e-6, 0.01 * abs(v))
-    if 2 <= len(values) <= 50:
-        for a in values:
-            b = a - v
-            if abs(b) < 1e-9:
-                continue
-            if any(abs(t - b) <= v_tol for t in values):
-                return "same_step_diff"
+    if _unit_scaled_in_values(v, values):
+        return "unit_conversion"
+    if _same_step_diff(values, v):
+        return "same_step_diff"
+    if _same_step_sum(values, v):
+        return "same_step_sum"
+    if _same_step_ratio(values, v):
+        return "same_step_ratio"
+    if _value_in_any_other_step(v, sid, by_step):
+        return "any_successful_step"
     return None
+
+
+def _value_in_any_other_step(v: float, sid: str,
+                             by_step: dict[str, list[float]]) -> bool:
+    """值是否在**除 sid 外**的任一成功步骤里直接存在/单位换算命中。
+
+    q_category_orders 真实基线：``691.33`` 挂 loop_s5，实际在 loop_s8/loop_s12。
+    这是模型引用错步骤（非编造），按"任一成功步骤存在即算有源"放行。
+    只放行直接匹配 + 单位换算，**不放行加减法**——否则任意成功步骤有任意两数
+    就能拼出编造值。兜底只用于 strict 层的误报校准，不改变 traced 语义。
+    """
+    for other_sid, other_values in by_step.items():
+        if other_sid == sid:
+            continue
+        if any(abs(t - v) <= max(1e-6, 0.01 * abs(v)) for t in other_values):
+            return True
+        if _unit_scaled_in_values(v, other_values):
+            return True
+    return False
+
+

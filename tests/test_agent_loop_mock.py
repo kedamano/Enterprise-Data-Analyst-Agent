@@ -84,6 +84,44 @@ class TestOrchestrationTools:
 
 
 class TestMockDrivenLoop:
+    def test_mock_analyst_reads_evidence_digest_payload(self):
+        """证据 payload 改名 evidence_digest 后，Mock analyst 仍须看到真实证据。
+
+        断在哪：Reflection/Analyst 的 payload 从全量 tool_results 改成压缩摘要
+        （evidence_digest），Mock analyst 只认 ``tool_results`` 键，于是永远回报
+        「未获取到事实数据」→ Mock reflection 判 REPLAN → 单循环空转到迭代耗尽。
+        """
+        import json
+
+        from app.infrastructure.llm.router import MockLLM
+
+        payload = {
+            "evidence_digest": [
+                {"step_id": "step_3", "tool": "sql_query", "status": "SUCCESS",
+                 "row_count": 2, "columns": ["region", "revenue"],
+                 "sample": [{"region": "华东", "revenue": 1200},
+                            {"region": "华南", "revenue": 900}]},
+                {"step_id": "step_4", "tool": "sql_query", "status": "FAILED",
+                 "error": "column not found"},
+            ],
+        }
+        out = MockLLM()._stage_analyst(json.dumps(payload))
+        assert out["findings"], "摘要里有 SUCCESS 步骤时应产出 findings"
+        assert "未获取到" not in out["findings"][0]["finding"]
+
+    def test_mock_analyst_ignores_failed_digest_steps(self):
+        """摘要里只有失败步骤 → 仍应如实回报无事实数据（不伪造证据）。"""
+        import json
+
+        from app.infrastructure.llm.router import MockLLM
+
+        payload = {"evidence_digest": [
+            {"step_id": "step_1", "tool": "sql_query", "status": "FAILED",
+             "error": "syntax error"},
+        ]}
+        out = MockLLM()._stage_analyst(json.dumps(payload))
+        assert "未获取到" in out["findings"][0]["finding"]
+
     def test_mock_drives_single_loop_end_to_end(self, monkeypatch, state):
         """MockLLM 单循环脚本驱动完整 while 路径：plan→execute→analyze→reflect→submit。"""
         _enable(monkeypatch, agent_loop_enabled=True, mock_llm=True,
@@ -114,6 +152,39 @@ class TestMockDrivenLoop:
         assert "agent_loop" in out.metadata, "graph 应走单循环路径"
         assert out.metadata["agent_loop"]["ended"] == FINISH_TOOL
         assert out.report, "应有非空报告"
+
+    def test_replan_round_resets_stale_reflection(self, monkeypatch, state):
+        """REPLAN 被退回并重新规划后，过期的 REPLAN 结论不得拦住交付。
+
+        断在哪：交付前门禁读到 REPLAN → 退回循环 → Mock 脚本再次 make_plan；
+        若不重置反思轨迹，交付门禁每轮都读到同一份旧 REPLAN，循环直到迭代耗尽。
+        语义对齐旧流水线 replan：重规划 = 新一轮，反思待重新评估。
+        """
+        _enable(monkeypatch, agent_loop_enabled=True, mock_llm=True,
+                agent_loop_max_iterations=12)
+
+        from app.core.agents.data_analyst.agent_loop import (
+            _delivery_reflection_gate, _run_orchestration,
+        )
+        from app.core.agents.data_analyst.state import ReflectionDecision
+
+        _run_orchestration("make_plan", state)
+        _run_orchestration("execute_plan", state)
+        _run_orchestration("analyze_findings", state)
+        assert state.analysis is not None
+        _run_orchestration("reflect_quality", state)
+        assert state.reflection is not None
+        # 模拟一次 REPLAN 后回到循环：replan 额度仍有剩余
+        state.reflection.decision = ReflectionDecision.REPLAN
+        state.replan_count = 0
+        state.max_replans = 2
+        state.metadata["agent_loop_orch_calls"] = [
+            "make_plan", "execute_plan", "analyze_findings", "reflect_quality"]
+        _run_orchestration("make_plan", state)
+        assert state.reflection is None, "重新规划后应清掉过期反思结论"
+        assert "reflect_quality" not in (state.metadata.get("agent_loop_orch_calls") or [])
+        # 新的反思（看到证据）应能放行交付，而不是读到旧 REPLAN
+        assert _delivery_reflection_gate(state) == "proceed"
 
 
 class TestLoopDisabledStillFalls:

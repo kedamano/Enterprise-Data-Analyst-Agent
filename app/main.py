@@ -37,6 +37,7 @@ from .api.routes import (
     mcp_servers,
     providers,
     security,
+    semantic,
     skills,
     ui,
 )
@@ -203,6 +204,7 @@ app.include_router(knowledge.router, prefix=settings.api_prefix)
 app.include_router(files.router, prefix=settings.api_prefix)
 app.include_router(export.router, prefix=settings.api_prefix)
 app.include_router(caliber.router, prefix=settings.api_prefix)
+app.include_router(semantic.router, prefix=settings.api_prefix)
 app.include_router(mcp.router, prefix=settings.api_prefix)
 app.include_router(mcp_servers.router, prefix=settings.api_prefix)
 app.include_router(skills.router, prefix=settings.api_prefix)

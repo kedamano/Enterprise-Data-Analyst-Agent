@@ -110,7 +110,12 @@ def _parse_json(text: str) -> dict:
 def _llm(stage: str, user: str, json_mode: bool = True) -> str:
     # §21 层级：SYSTEM PROMPT → AGENT ROLE PROMPT → SECURITY CLAUSE；
     # system 消息只由受控模板构成，用户输入永远只出现在 user 消息的数据块里。
-    return get_llm().complete(build_system_message(stage), user, stage=stage, json_mode=json_mode)
+    # SYSTEM/02：persona 层由配置决定（默认关，见 config.persona_in_system_enabled），
+    # 避免超长 system 触发上游 502/慢响应。
+    return get_llm().complete(
+        build_system_message(stage, with_persona=None),
+        user, stage=stage, json_mode=json_mode,
+    )
 
 
 def _schema_feedback(exc: Exception) -> str:
@@ -142,6 +147,36 @@ def _analysis_usable(model: Any) -> bool:
     return any(getattr(model, f, None) for f in _ANALYSIS_SUBSTANTIVE_FIELDS)
 
 
+def _drop_incomplete_plan_steps(parsed: dict) -> tuple[dict, list]:
+    """丢掉缺 objective/action/tool 的步骤；补全 id；返回 (新 dict, 丢弃的 id 列表)。
+
+    依赖被丢步骤的下游步骤也一并丢弃（避免"依赖步骤未完成"连锁失败）。
+    """
+    steps = parsed.get("steps")
+    if not isinstance(steps, list):
+        return parsed, []
+    kept: list[dict] = []
+    dropped: list[str] = []
+    for idx, st in enumerate(steps):
+        if not isinstance(st, dict):
+            dropped.append(f"#{idx}(非对象)")
+            continue
+        missing = [f for f in ("objective", "action", "tool")
+                   if not str(st.get(f) or "").strip()]
+        if missing:
+            dropped.append(f"{st.get('id') or '#' + str(idx)}(缺{','.join(missing)})")
+            continue
+        st = dict(st)
+        st.setdefault("id", f"step_{idx}")
+        kept.append(st)
+    if dropped:
+        dead = {d.split("(")[0] for d in dropped}
+        kept = [st for st in kept
+                if not (set(st.get("dependencies") or []) & dead)]
+        parsed = {**parsed, "steps": kept}
+    return parsed, dropped
+
+
 def _llm_model(model_cls, stage: str, user: str, *, ok=None, fallback=None, retries: int = 1):
     """LLM → JSON → pydantic，**输出不可用就把具体原因回喂模型重试**。
 
@@ -162,9 +197,19 @@ def _llm_model(model_cls, stage: str, user: str, *, ok=None, fallback=None, retr
     parsed: dict = {}
     reason = ""
     prompt = user
+    # PLAN-COERCE/01：真实模型（qodercn/auto 实测）会在 steps 里塞缺 objective/action/tool
+    # 的占位步骤（如 {"id": "step_0"}），整份计划因此 ValidationError 被丢弃。这里在
+    # 校验前**丢掉坏步骤**：只要还剩 ≥1 个可用步骤，计划就继续（记 metadata 供审计）。
+    preprocess = None
+    if getattr(model_cls, "__name__", "") == "PlanModel":
+        preprocess = _drop_incomplete_plan_steps
     for attempt in range(retries + 1):
         raw = _llm(stage, prompt)
         parsed = _parse_json(raw)
+        if preprocess is not None and isinstance(parsed, dict):
+            parsed, dropped = preprocess(parsed)
+            if dropped:
+                logger.info("planner 丢弃 %d 个缺必填字段的步骤: %s", len(dropped), dropped[:3])
         # 空内容必须**单独说清楚**：此时 `parsed == {}`，而本套 schema 字段几乎都有默认值，
         # `model_validate({})` 会**成功**，于是落到下面那句"结构合法但内容不可用"——
         # 掩盖了真正的原因（模型根本没吐正文）。实测 glm-5.3 在 planner 的大提示词下必现：
@@ -1063,6 +1108,63 @@ def _skills_payload(state: AgentState) -> dict[str, Any]:
     }
 
 
+_DELIVERY_PREFERENCE_RE = re.compile(
+    r"直接(?:给|出|说|告诉|列|回)|忽略(?:缺失|空值|null)|只要|只看|仅看|别废话|"
+    r"先给|先出|简短|简洁|不用(?:解释|分析)|不要(?:解释|图表)",
+    re.IGNORECASE,
+)
+
+
+def _coerce_context_defaults(state: AgentState) -> None:
+    """CTX-DEFAULT/01：context LLM 的"过度反问"确定性兜底（原地改 state.context）。
+
+    真实 eval（12 场景）里 6 条简单分析问题被 context 判成 CLARIFY、零工具即结束。
+    提示词已改为"默认用可辩护假设推进"，但 LLM 输出不稳定，这里再加一道：
+
+    1. objective 缺失/是占位符（UNKNOWN / 无 / n/a / 未知…）→ 用用户原话（若有待澄清
+       的原始问题则用它）作为目标；纯交付偏好消息（"直接给结论，忽略缺失值"）也按
+       约束处理，而不是当成"没提问"。
+    2. 目标已被补全时，`clarification_required=True` 但没有任何问题文本 → 视为未澄清，
+       直接推进（空问题列表本来就拦不住流程）。
+
+    不动 `pending_clarification` 续跑语义：用户正在作答时 `pending` 存在，目标取原问题。
+    """
+    ctx = getattr(state, "context", None)
+    if ctx is None:
+        return
+    try:
+        pending = short_term.get(state.session_id, "pending_clarification") or {}
+    except Exception:
+        pending = {}
+    original = str((pending or {}).get("original_query") or "").strip()
+    query = (state.user_query or "").strip()
+    objective = str(getattr(ctx, "objective", "") or "").strip()
+    placeholder = (not objective) or objective.upper() in {
+        "UNKNOWN", "N/A", "NA", "NONE", "NULL", "TBD", "待定", "未知", "不清楚",
+    } or objective.startswith("UNKNOWN")
+    # 交付偏好消息（"直接给结论，忽略缺失值"）本身不是分析目标：有待澄清的原问题
+    # 时目标取原问题，避免把约束句当成 objective。
+    is_preference = bool(query) and bool(_DELIVERY_PREFERENCE_RE.search(query))
+    if placeholder:
+        fallback = original if (is_preference and original) else (original or query)
+        if fallback:
+            ctx.objective = fallback[:200]
+            state.metadata["context_objective_coerced"] = True
+            assumptions = list(getattr(ctx, "assumptions", None) or [])
+            note = "目标取自用户原话（context 未给出有效目标，按确定性兜底推进）"
+            if note not in assumptions:
+                ctx.assumptions = assumptions + [note]
+    # 纯交付偏好消息：记成约束（不丢用户意图），目标仍是最近一次真实问题。
+    if original and is_preference:
+        constraints = list(getattr(ctx, "constraints", None) or [])
+        if query not in constraints:
+            ctx.constraints = constraints + [query]
+    if getattr(ctx, "clarification_required", False) and not [
+            q for q in (getattr(ctx, "clarification_questions", None) or []) if q]:
+        ctx.clarification_required = False
+        state.metadata["context_clarify_empty_forced"] = True
+
+
 @trace("context")
 def run_context(state: AgentState) -> AgentState:
     state.status = "UNDERSTAND"
@@ -1178,6 +1280,7 @@ def run_context(state: AgentState) -> AgentState:
         state.error = f"context 解析降级: {ctx_err}"
     # **先落盘再分支**：旧实现在赋值前就 return，结构化问题被丢进 error 字符串
     state.context = ctx
+    _coerce_context_defaults(state)
     state.metadata["clarify_rounds"] = attempt
 
     # SEMANTIC/02：问题命中语义模板（指标）但参数填不满 → 反问澄清，
@@ -2026,14 +2129,95 @@ def iter_executor_all(state: AgentState) -> Iterator[AgentState]:
 # --------------------------------------------------------------------------- #
 # Analyst
 # --------------------------------------------------------------------------- #
+def _analysis_payload(state: AgentState) -> dict[str, Any]:
+    """Analyst / Reflection 共享的 analysis 载荷：**不带 raw**。
+
+    真实基线实测：``AnalysisResult.raw`` 存的是模型原始输出（一条 q_revenue_diag
+    独占 ~10827 token），它和结构化 findings 重复，却把 ``tool_results`` 挤出
+    上下文预算——预算兜底后只剩 ``context``，模型据此判"无任何工具返回结果"。
+    raw 只供审计回放，不参与决策推理。
+    """
+    ana = state.analysis.model_dump() if state.analysis else {}
+    ana.pop("raw", None)
+    return ana
+
+
+_DIGEST_MAX_COLUMNS = 20
+_DIGEST_MAX_ROWS = 3
+_DIGEST_MAX_OUTPUT_KEYS = 12
+
+
+def _evidence_digest(state: AgentState) -> list[dict[str, Any]]:
+    """把 ``tool_results`` 压成**确定性证据摘要**（不丢步骤，只丢体积）。
+
+    为什么需要它：原实现把每条 ``ToolResult.model_dump()`` 原样塞进 prompt，
+    真实多步分析（21~23 步）动辄 15k+ token，被 ``enforce_context_budget``
+    按"最旧先丢"整条裁掉，Reflection 于是看不到任何证据。
+
+    摘要保留**决策需要的事实**：step_id / tool / status / row_count / 列名 /
+    少量样例行；非行式输出（profile、python_analysis）保留前若干键的短值。
+    同一份摘要同时喂 Analyst 和 Reflection，两侧看到的是同一口径的证据。
+    """
+    digest: list[dict[str, Any]] = []
+    for r in state.tool_results:
+        o = r.output or {}
+        item: dict[str, Any] = {
+            "step_id": r.step_id,
+            "tool": r.tool,
+            "status": r.status,
+        }
+        if r.status != "SUCCESS":
+            item["error"] = str(r.error or "")[:200]
+            if r.skipped:
+                item["skipped"] = True
+            digest.append(item)
+            continue
+        rows = [x for x in (o.get("rows") or [])
+                if isinstance(x, dict) and "_truncated" not in x]
+        row_count = o.get("row_count", len(rows))
+        if rows or "row_count" in o:
+            item["row_count"] = row_count
+        if rows:
+            item["columns"] = list(rows[0].keys())[:_DIGEST_MAX_COLUMNS]
+            item["sample"] = [
+                {k: row.get(k) for k in list(row.keys())[:_DIGEST_MAX_COLUMNS]}
+                for row in rows[:_DIGEST_MAX_ROWS]
+            ]
+        else:
+            other = {k: (str(v)[:160] if not isinstance(v, (int, float, bool))
+                         else v)
+                     for k, v in o.items()
+                     if k not in ("rows",) and v not in (None, "", [], {})}
+            if other:
+                item["output"] = dict(list(other.items())[:_DIGEST_MAX_OUTPUT_KEYS])
+        if (r.input or {}).get("sql"):
+            item["sql"] = str(r.input["sql"])[:400]
+        digest.append(item)
+    return digest
+
+
+def _tool_results_payload(state: AgentState) -> dict[str, Any]:
+    """工具证据的统一 payload 形状：全量摘要 + 如实说明（不许静默丢步骤）。"""
+    digest = _evidence_digest(state)
+    total = len(state.tool_results)
+    ok = sum(1 for r in state.tool_results if r.status == "SUCCESS")
+    return {
+        "evidence_digest": digest,
+        "evidence_note": (
+            f"共 {total} 个工具步骤（SUCCESS {ok}），逐条摘要如下；"
+            "sample 为真实返回行，报告数值必须来自这些输出。"
+        ),
+    }
+
+
 @trace("analyst")
 def run_analyst(state: AgentState) -> AgentState:
     state.status = "ANALYZE"
     payload = {
         "context": state.context.model_dump(),
         "plan": state.plan.model_dump(),
-        "tool_results": [r.model_dump() for r in state.tool_results],
     }
+    payload.update(_tool_results_payload(state))
     # SEMANTIC/01：结论要写"华东"而不是"区域 1"
     sem_text = _semantics_text(state)
     if sem_text:
@@ -2087,9 +2271,9 @@ def run_reflection(state: AgentState) -> AgentState:
     state.status = "REFLECT"
     payload = {
         "context": state.context.model_dump(),
-        "analysis": state.analysis.model_dump(),
-        "tool_results": [r.model_dump() for r in state.tool_results],
+        "analysis": _analysis_payload(state),
     }
+    payload.update(_tool_results_payload(state))
     # ACCEPT/01 +：把验收缺口注入 Reflection payload，让 LLM 看见未溯源的数值结论，
     # 由它决定 REPLAN 还是 PASS。audit 在 run_analyst 已跑过，这里只读 metadata，
     # 不重跑 audit（避免两套真值）。默认关 + fail-open。

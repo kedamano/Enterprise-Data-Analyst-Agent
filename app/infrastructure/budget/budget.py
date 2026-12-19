@@ -28,6 +28,46 @@ BudgetLevel = Literal["OK", "WARN", "EXCEEDED"]
 
 
 @dataclass
+class BudgetAlert:
+    """A normalized budget alert for ledger / frontend observability."""
+
+    scope: str
+    key: str
+    level: BudgetLevel
+    used: int
+    limit: int
+    ratio: float
+    message: str
+
+
+def budget_alert_from_decision(decision: BudgetDecision, key: str = "") -> BudgetAlert:
+    """Convert a BudgetDecision into an alert without touching the DB."""
+    return BudgetAlert(
+        scope=decision.reason,
+        key=key or decision.reason,
+        level=decision.level,
+        used=decision.current,
+        limit=decision.limit,
+        ratio=decision.ratio,
+        message=f"{decision.reason} usage {decision.current}/{decision.limit} ({decision.ratio:.1%})",
+    )
+
+
+def aggregate_budget_alerts(
+    decisions: list[BudgetDecision],
+    *,
+    keys: list[str] | None = None,
+) -> list[BudgetAlert]:
+    """Aggregate decisions into a stable alert list, non-OK first."""
+    alerts = [
+        budget_alert_from_decision(d, (keys or [])[i] if keys and i < len(keys) else "")
+        for i, d in enumerate(decisions)
+    ]
+    severity = {"EXCEEDED": 0, "WARN": 1, "OK": 2}
+    return sorted(alerts, key=lambda a: (severity.get(a.level, 3), a.scope, a.key))
+
+
+@dataclass
 class BudgetDecision:
     ok: bool
     level: BudgetLevel

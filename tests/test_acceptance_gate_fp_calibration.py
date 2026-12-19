@@ -27,104 +27,16 @@ from app.core.agents.data_analyst.acceptance_gate import (
     disclosure_note,
     gate_block_decision,
 )
-from app.core.agents.data_analyst.state import Evidence, Finding, ToolResult
 from app.eval.runner import acceptance_gate_recheck
-
-
-def _step(step_id: str, tool: str, rows: list[dict], status: str = "SUCCESS"):
-    return ToolResult(
-        step_id=step_id, tool=tool, status=status,
-        input={"sql": "SELECT 营收 FROM t"} if tool == "sql_query" else {},
-        output={"rows": rows, "row_count": len(rows)},
-    )
-
-
-def _finding(text: str, value, sql_id: str | None) -> Finding:
-    return Finding(finding=text, evidence=[Evidence(value=value, sql_id=sql_id)])
-
-
-# --- 对抗快照批次：每条 = (结果集, findings)，可重放、零 key ---
-
-def _snapshot_true_positive():
-    """TP：编造数字 + sql_id 悬空 → gate 判 failed 正确，复核也无出处。"""
-    results = [_step("step_3", "sql_query", [{"区域": "华东", "营收": 100}])]
-    findings = [_finding("编造的大数", 999999, "step_missing")]
-    return results, findings
-
-
-def _snapshot_true_negative():
-    """TN：数字真的在 SUCCESS sql_query 输出里 → gate pass 正确。"""
-    results = [_step("step_3", "sql_query", [{"营收": 1245000}])]
-    findings = [_finding("华东营收", 1245000, "step_3")]
-    return results, findings
-
-
-def _snapshot_false_positive():
-    """FP：sql_id 指向 SUCCESS 非 SQL 工具（dataset_profile）、value 在其输出里
-    → gate 判 failed（tool 口径），复核判有出处（任意工具口径）→ 真误报。"""
-    results = [
-        _step("step_1", "schema_search", []),
-        _step("step_2", "dataset_profile", [{"营收": 1245000}]),
-        _step("step_3", "sql_query", [{"区域": "华东", "营收": 100}]),
-    ]
-    findings = [_finding("营收 124.5 万", 1245000, "step_2")]
-    return results, findings
-
-
-def _snapshot_false_negative():
-    """FN：编造数字 + 写有效 sql_id（step_3 输出里没这个数）→ gate 判 pass
-    （resolve_sql_source 存在即过），复核抓出查无出处 → 漏报。"""
-    results = [_step("step_3", "sql_query", [{"区域": "华东"}, {"区域": "华南"}])]
-    findings = [_finding("华东营收", 1245000, "step_3")]
-    return results, findings
-
-
-def _classify(results, findings, any_tool: bool = False,
-              strict: bool = False) -> dict:
-    """对一条快照跑 gate + 复核，归入 TP/TN/FP/FN 四态。
-
-    ``any_tool`` / ``strict`` 透传给 gate，用于验证两条修复对误报/漏报的实际影响。
-    """
-    audit = audit_findings(findings, results, strict=strict, any_tool=any_tool)
-    re = acceptance_gate_recheck(audit, results, findings)
-    gate_failed = re["gate_failed"] > 0
-    if gate_failed:
-        label = "FP" if re["false_positive"] else "TP"
-    else:
-        label = "FN" if re["false_negative"] else "TN"
-    return {"label": label, "audit": audit, "recheck": re}
-
-
-def _calibrate(batch: list[tuple[str, tuple]]) -> dict:
-    """对快照批次算误报率/漏报率（零 key、可重放）。"""
-    rows: list[dict] = []
-    counts = {"TP": 0, "TN": 0, "FP": 0, "FN": 0}
-    for name, (results, findings) in batch:
-        out = _classify(results, findings)
-        counts[out["label"]] += 1
-        rows.append({"name": name, **out})
-    gate_triggered = counts["TP"] + counts["FP"]  # gate 判 failed 的总数 = 分母
-    fp_rate = (round(counts["FP"] / gate_triggered, 3)
-               if gate_triggered else None)
-    gate_passed = counts["TN"] + counts["FN"]  # gate 判 pass 的总数 = 漏报分母
-    fn_rate = (round(counts["FN"] / gate_passed, 3) if gate_passed else None)
-    return {
-        "rows": rows,
-        "counts": counts,
-        "gate_triggered": gate_triggered,
-        "gate_passed": gate_passed,
-        "false_positive_rate": fp_rate,
-        "false_negative_rate": fn_rate,
-    }
-
-
-def _adversarial_batch() -> list[tuple[str, tuple]]:
-    return [
-        ("true_positive_fabricated_dangling_id", _snapshot_true_positive()),
-        ("true_negative_grounded_sql", _snapshot_true_negative()),
-        ("false_positive_non_sql_tool_source", _snapshot_false_positive()),
-        ("false_negative_valid_id_value_absent", _snapshot_false_negative()),
-    ]
+from app.eval.calibration import (
+    adversarial_batch as _adversarial_batch,
+    calibrate as _calibrate,
+    classify as _classify,
+    snapshot_false_negative as _snapshot_false_negative,
+    snapshot_false_positive as _snapshot_false_positive,
+    snapshot_true_negative as _snapshot_true_negative,
+    snapshot_true_positive as _snapshot_true_positive,
+)
 
 
 # --- 单条四态 ---

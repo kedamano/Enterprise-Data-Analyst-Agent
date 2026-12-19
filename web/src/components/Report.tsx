@@ -1,7 +1,68 @@
 import { FeedbackWidget } from "./FeedbackWidget";
 import { Markdown, type ChartSpecMap } from "./Markdown";
 import { useEffect, useState } from "react";
-import { fetchReportViz, type ReportVizResponse } from "@/lib/api";
+import {
+  fetchReportViz,
+  type ChartSpec,
+  type ReportVizChart,
+  type ReportVizResponse,
+} from "@/lib/api";
+
+/**
+ * 剥离报告里**所有** `## 图表` 区段（从图表标题到下一个同级/更高级标题）。
+ *
+ * 旧 checkpoint 常带**两组**图表标题，且 alt 是英文字段名
+ * （`![total_rev（按region_name）](...)`）——业务读者看不懂，还会和内嵌图重复。
+ * 渲染前统一剥掉，交由下方按结构化 spec 重建一个中文图段。
+ */
+function stripChartSections(md: string): string {
+  const out: string[] = [];
+  let skipping = false;
+  let skipLevel = 0;
+  for (const line of md.split("\n")) {
+    const m = /^\s*(#{1,6})\s+/.exec(line);
+    if (skipping) {
+      if (m && m[1].length <= skipLevel) skipping = false;
+      else continue;
+    }
+    if (/^\s*#{1,6}\s*图表\s*$/.test(line)) {
+      skipping = true;
+      skipLevel = (/^\s*(#+)/.exec(line)?.[1] ?? "#").length;
+      continue;
+    }
+    out.push(line);
+  }
+  return out.join("\n").replace(/\n{3,}/g, "\n\n").trimEnd();
+}
+
+/** 数据键不是业务词——轴名/标题里的 label/value 一律视为缺失。 */
+const RAW_KEY = /^(label|value|x|y|data|category|name|series)$/i;
+
+function chartDisplayTitle(c: ReportVizChart): string {
+  const spec = c.chart_spec as ChartSpec | undefined;
+  const dx = spec?.display?.x?.trim();
+  const dy = spec?.display?.y?.trim();
+  if (dy && dx) return `${dy}（按${dx}）`;
+  if (dy) return dy;
+  const t = (c.title ?? "").trim();
+  if (t && !RAW_KEY.test(t)) return t;
+  return "分析图表";
+}
+
+/**
+ * 用后端结构化图表重建**一个**中文 `## 图表` 段。没有 spec 时沿用报告自带的
+ * 图引用（已被 stripChartSections 剥掉的旧段不再还原），避免空段。
+ */
+function buildChartSection(charts: ReportVizChart[]): string {
+  const lines: string[] = [];
+  for (const c of charts) {
+    if (!c.url) continue;
+    const alt = chartDisplayTitle(c).replace(/[[\]]/g, "");
+    lines.push(`![${alt}](${c.url})`);
+    lines.push("");
+  }
+  return lines.length ? `\n## 图表\n\n${lines.join("\n")}` : "";
+}
 
 /**
  * 报告归一化：
@@ -249,9 +310,16 @@ export function Report({ raw, sessionId }: { raw: string; sessionId?: string }) 
     );
   }
 
+  // 旧报告常带两组英文字段名图表段；有结构化 spec 时按中文展示名重建一个，
+  // 没有 spec 时只去重（保留报告自带的合法图引用）。
+  const vizCharts = viz?.charts ?? [];
+  const hasSpec = vizCharts.some((c) => c.chart_spec);
+  const stripped = stripChartSections(content);
+  const body = hasSpec ? stripped + buildChartSection(vizCharts) : stripped;
+
   return (
     <>
-      <Markdown chartSpecs={chartSpecs}>{normalizeMarkdownTables(content)}</Markdown>
+      <Markdown chartSpecs={chartSpecs}>{normalizeMarkdownTables(body)}</Markdown>
       {sessionId ? <FeedbackWidget sessionId={sessionId} /> : null}
     </>
   );

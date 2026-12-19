@@ -56,3 +56,46 @@ def test_cross_step_diff_still_flagged():
     # 1,900,000 = 5,000,000-3,100,000，但两数分属 s1/s2 不同步骤 → 不算出处
     bad = ungrounded_numbers("营收 1,900,000 元", tools, [], min_abs=1000.0)
     assert "1,900,000" in bad
+
+
+def _monthly_tools() -> list:
+    """复现 loop_s8：12 个月营收行（按月升序）。"""
+    rows = [{"ym": f"2024-{m:02d}", "revenue": float((m + 1) * 1_000_000)}
+            for m in range(1, 13)]
+    return [NS(step_id="loop_s8", tool="sql_query", status="SUCCESS",
+               output={"rows": rows})]
+
+
+def test_trailing_sum_grounded():
+    """最近 N 个月合计 = 逐列后缀和 → 合法派生应有出处。"""
+    # 末 5 个月：revenue(8..12) = (9+10+11+12+13)*1e6 = 55,000,000
+    bad = ungrounded_numbers("近五个月合计 55,000,000 元", _monthly_tools(),
+                             [], min_abs=1000.0)
+    assert "55,000,000" not in bad
+
+
+def test_full_column_total_grounded():
+    """集团/全列合计（k=n 后缀和）应有出处。"""
+    # 全年合计 = sum((m+1)*1e6, m=1..12) = (2+3+...+13)*1e6 = 90,000,000
+    bad = ungrounded_numbers("全年合计 90,000,000 元", _monthly_tools(),
+                             [], min_abs=1000.0)
+    assert "90,000,000" not in bad
+
+
+def test_fabricated_sum_still_flagged():
+    """真编造值必须判红——后缀和不能变成无门槛。"""
+    bad = ungrounded_numbers("营收 123,456,789 元", _monthly_tools(),
+                             [], min_abs=1000.0)
+    assert "123,456,789" in bad
+
+
+def test_mid_span_sum_still_flagged():
+    """非尾部的中间区间和（如 3~7 月）判红——后缀和只认尾部连续区间。
+
+    这是**有意的**取舍：报表"最近 N 个月"几乎都是尾部区间（数据按时间
+    升序），中间任意区间若也放行就等于任意子集求和（组合爆炸 + 无门槛）。
+    """
+    # 3~7 月 = (4+5+6+7+8)*1e6 = 30,000,000，不是任何后缀和
+    bad = ungrounded_numbers("3-7 月合计 30,000,000 元", _monthly_tools(),
+                             [], min_abs=1000.0)
+    assert "30,000,000" in bad

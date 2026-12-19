@@ -89,6 +89,30 @@ def test_lint_thousands_separator(env):
     assert result["rate"] == 1.0
 
 
+def test_lint_sign_normalized_for_percentage(env):
+    """真实基线：证据是 -33.04，报告写 33.0% 的降幅——符号不应造成假红。"""
+    rep = "营收环比下降 33.0%，渠道占比变化 7.7%。"
+    rows = [{"yoy": -33.04}, {"share_delta": -7.72}]
+    result = lint_report(rep, [_sql_step("s1", rows)])
+    assert result["rate"] == 1.0
+
+
+def test_lint_sign_normalized_for_amount(env):
+    """真实基线：证据是 -4937060，报告写降额 4,937,060——符号归一。"""
+    rep = "本月减少 4,937,060 元。"
+    rows = [{"delta": -4937060.0}]
+    result = lint_report(rep, [_sql_step("s1", rows)])
+    assert result["rate"] == 1.0
+
+
+def test_lint_unrelated_number_still_missed(env):
+    """符号归一只放宽正负号，数值本身仍须对得上——真幻觉继续判红。"""
+    rep = "营收环比下降 33.0%。"
+    rows = [{"yoy": -12.5}]
+    result = lint_report(rep, [_sql_step("s1", rows)])
+    assert result["rate"] == 0.0
+
+
 def test_lint_ignores_code_and_years(env):
     """代码块 / 年份 / 列表序号不参与 lint，避免误判。"""
     rep = """## 2024 年分析

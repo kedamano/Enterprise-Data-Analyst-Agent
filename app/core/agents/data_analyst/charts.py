@@ -38,6 +38,58 @@ _MEDIA_TYPES = {
 #: 文件名白名单：字母数字、下划线、**中日韩汉字**（viz 的 title 常为中文）、点、连字符
 _NAME_RE = re.compile(r"^[A-Za-z0-9_一-鿿.\-]+$")
 
+#: 图表区段标题。报告正文若自带同名标题（旧模型输出）与嵌入段同名，
+#: 正文里会出现两个"图表"。
+CHARTS_HEADING = "图表"
+
+#: 英文数据键 → 业务中文。旧产物（无 display spec）的标题里常残留这些字段名，
+#: 业务读者看不懂。**按整词匹配、长键在前**（``total_rev`` 必须先于 ``rev``）。
+_FIELD_ZH: tuple[tuple[str, str], ...] = (
+    ("total_revenue", "销售额"),
+    ("total_rev", "销售额"),
+    ("revenue", "销售额"),
+    ("sales", "销售额"),
+    ("turnover", "销售额"),
+    ("gmv", "销售额"),
+    ("amount", "金额"),
+    ("profit", "利润"),
+    ("cost", "成本"),
+    ("price", "价格"),
+    ("region_name", "区域"),
+    ("region", "区域"),
+    ("province", "省份"),
+    ("city", "城市"),
+    ("category", "品类"),
+    ("channel", "渠道"),
+    ("product_name", "产品"),
+    ("product", "产品"),
+    ("customer_count", "客户数"),
+    ("customer", "客户数"),
+    ("order_total", "订单量"),
+    ("orders", "订单量"),
+    ("order", "订单量"),
+    ("quantity", "数量"),
+    ("qty", "数量"),
+    ("count", "数量"),
+    ("label", "分类"),
+    ("value", "数值"),
+    # 时间类缩写（旧产物标题里常见 sale_ym / order_dt 之类）
+    ("yearmonth", "年月"),
+    ("year_month", "年月"),
+    ("yyyymmdd", "日期"),
+    ("yyyymm", "年月"),
+    ("datetime", "日期"),
+    ("timestamp", "时间"),
+    ("ym", "年月"),
+    ("dt", "日期"),
+    ("ts", "时间"),
+    ("mon", "月份"),
+    ("mth", "月份"),
+    ("yr", "年份"),
+    ("wk", "周"),
+    ("qtr", "季度"),
+)
+
 
 def is_safe_chart_name(name: str) -> bool:
     """文件名是否在白名单内（第一层；第二层是 :func:`resolve_chart_file` 的目录校验）。
@@ -138,9 +190,49 @@ def _alt_text(title: str) -> str:
     return str(title or "").replace("[", "(").replace("]", ")")
 
 
+def _chart_display_title(chart: dict[str, Any]) -> str:
+    """图片替代文本：标题优先，其次结构化 spec 的 display 业务名，最后文件名。
+
+    旧产物只存了文件路径和英文列名派生的标题（``total_rev（按region_name）``），
+    报告正文读起来像字段清单。有 spec 时用中文展示名兜底，没有 spec 时把
+    标题里的英文数据键还原成中文（``value``/``label``/``total_rev``/``region_name``
+    等一律不再露出）。
+    """
+    title = str(chart.get("title") or "").strip()
+    spec = chart.get("chart_spec")
+    display = spec.get("display") if isinstance(spec, dict) else None
+    if isinstance(display, dict):
+        dx = str(display.get("x") or "").strip()
+        dy = str(display.get("y") or "").strip()
+        if dy and dx:
+            return f"{dy}（按{dx}）"
+        if dy:
+            return dy
+    return localize_field_names(title) or str(chart.get("name") or "")
+
+
+def localize_field_names(text: str) -> str:
+    """把文本里残留的英文数据键翻成中文业务词（业务读者看不懂字段名）。
+
+    只处理**已知**的数据键（``value``/``label``/``total_rev``/``region_name``…），
+    按整词匹配、长键优先（``total_rev`` 先于 ``rev``），避免把 ``revenue`` 误切成
+    ``销售额enue``。未知词原样保留——不臆造业务名。
+    """
+    out = str(text or "")
+    if not out:
+        return out
+    # 长键在前：子串替换时 total_rev 必须先于 rev/rev 命中
+    for token, zh in _FIELD_ZH:
+        out = re.sub(rf"(?<![A-Za-z0-9]){token}(?![A-Za-z0-9])", zh, out,
+                     flags=re.IGNORECASE)
+    return out
+
 def embed_charts(report: str, charts: list[dict[str, Any]], session_id: str = "",
                  *, url_mode: str = "live") -> str:
     """报告末尾追加 ``## 图表``；无图则**原样返回**（绝不留一个空标题）。
+
+    正文里若已存在同名 ``## 图表`` 区段（旧报告自带一个），先整体剥离再追加，
+    否则读者会看到两个标题、两组图。
 
     ``url_mode`` 控制图引用形态：
     - ``"live"``（默认）—— 绝对 URL ``{CHART_URL_PREFIX}/{session_id}/{name}``：
@@ -150,21 +242,48 @@ def embed_charts(report: str, charts: list[dict[str, Any]], session_id: str = ""
     """
     if not charts:
         return report or ""
+    report = strip_charts_section(report or "")
     if url_mode == "export":
         prefix = CHART_URL_EXPORT_PREFIX
     else:
         prefix = f"{CHART_URL_PREFIX}/{session_id}"
-    lines = ["", "## 图表", ""]
+    lines = ["", f"## {CHARTS_HEADING}", ""]
     for c in charts:
         url = f"{prefix}/{c['name']}"
-        lines.append(f"![{_alt_text(c.get('title') or c['name'])}]({url})")
+        lines.append(f"![{_alt_text(_chart_display_title(c))}]({url})")
         lines.append("")
     return (report or "").rstrip() + "\n" + "\n".join(lines)
 
 
+def _is_section_heading(line: str, heading: str) -> bool:
+    """该行是否是指定标题的 Markdown 标题（``## 图表`` / ``# 图表`` 均认）。"""
+    return re.fullmatch(rf"\s*#{{1,6}}\s*{re.escape(heading)}\s*", line) is not None
+
+
 def strip_charts_section(report: str) -> str:
-    """剥离末尾 ``## 图表`` 区段（如有），便于以另一 URL 模式重嵌。"""
+    """剥离报告里**所有** ``## 图表`` 区段，便于以另一 URL 模式重嵌。
+
+    旧缺陷只认最后一个区段（``rfind``）：报告若自带一个图表标题、嵌入逻辑又追加
+    一个，导出时只剥掉尾部，正文里仍残留一个空标题和一组绝对 URL 图。区段范围 =
+    从图表标题起，到下一个同级或更高级标题（或文末）为止；标题行本身也算区段
+    起始（不要求前置空行），旧格式 ``...正文\n## 图表`` 同样能剥掉。
+    """
     text = (report or "").rstrip()
-    marker = "\n## 图表"
-    idx = text.rfind(marker)
-    return text[:idx].rstrip() if idx > 0 else text
+    if not text:
+        return text
+    out: list[str] = []
+    skipping = False
+    skip_level = 0
+    for line in text.split("\n"):
+        m = re.match(r"^\s*(#{1,6})\s+", line)
+        if skipping:
+            if m and len(m.group(1)) <= skip_level:
+                skipping = False
+            else:
+                continue
+        if _is_section_heading(line, CHARTS_HEADING):
+            skipping = True
+            skip_level = len(line.lstrip().split(" ", 1)[0])
+            continue
+        out.append(line)
+    return "\n".join(out).rstrip()

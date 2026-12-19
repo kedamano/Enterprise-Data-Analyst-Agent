@@ -336,6 +336,31 @@ jobs:
           MOCK_LLM: "true"
         run: python -m pytest tests/test_eval_gate_seeds.py -q
 
+      # GATE-BLOCK/01 + ACCEPT-03：离线校准门。四态对抗快照重放，零 LLM key。
+      # 断言 accept_fix_both 组合 FP/FN 均归零——这是"gate 敢收紧到 BLOCK"
+      # 的量化证据。若校准回归（修复被破坏），CI 在非 quarantine 门里红灯。
+      - name: 门禁误报率校准（四态快照，FP/FN 必须归零）
+        env:
+          MOCK_LLM: "true"
+          AUTH_ENABLED: "false"
+          REDIS_URL: ""
+          POSTGRES_DSN: ""
+          MILVUS_HOST: ""
+        run: |
+          python -m app.eval.switch_matrix --mode frozen --suite calibration \
+            --out docs/progress/switch_matrix_calibration_ci
+          python - <<'PY'
+          import json
+          p = "docs/progress/switch_matrix_calibration_ci/switch_matrix.json"
+          data = json.load(open(p, encoding="utf-8"))
+          rows = {r["combo"]: r for r in data["rows"]}
+          fixed = rows.get("accept_fix_both")
+          assert fixed and fixed.get("ok"), f"accept_fix_both 缺失或失败: {fixed}"
+          assert fixed.get("accept_false_positive") == 0, f"FP 未归零: {fixed}"
+          assert fixed.get("accept_false_negative") == 0, f"FN 未归零: {fixed}"
+          print("calibration gate OK: accept_fix_both FP=0 FN=0")
+          PY
+
       - name: baseline 字节级可复现（同配置两次跑必须一致）
         env:
           MOCK_LLM: "true"

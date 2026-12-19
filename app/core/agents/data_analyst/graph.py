@@ -330,11 +330,14 @@ def _finish_agent_loop(state: AgentState) -> AgentState:
     全部 fail-open：任何一步故障都不影响模型报告交付。
     """
     # ① 数字来源引用块（每条数值 evidence → [src: step_id]）
-    try:
-        from .sources import append_citations
-        state.report = append_citations(state.report or "", state.analysis, state.tool_results)
-    except Exception:
-        pass
+    # best-effort 交付路径已由 run_reporter 追加过来源块（append_citations 非幂等），
+    # 此处跳过避免"数字来源"重复两遍。
+    if not state.metadata.get("agent_loop_best_effort_report"):
+        try:
+            from .sources import append_citations
+            state.report = append_citations(state.report or "", state.analysis, state.tool_results)
+        except Exception:
+            pass
     # ② 图表内嵌（有图才追加；无图不留空标题）
     try:
         from .charts import collect_charts, embed_charts
@@ -428,6 +431,13 @@ def _drive_sync(state: AgentState) -> AgentState:
         # CLARIFY/01：澄清是一次对话回合的终点——等用户回答，不进 planner
         return _attach_llm_fallbacks(state)
     _resolve_route(state)
+    # E3/02：增量查询（"基于上一结果"）必须在单循环之前短路，否则 mode=full
+    # 时 run_agent_loop 会抢占 _try_iteration 分支，导致迭代语义（增量执行、
+    # 基线数据集演化、口径漂移检测）被模型自主循环吞掉。与 _stream_analysis_inner
+    # 的既有顺序（先 _try_iteration 再单循环）保持一致。
+    _it = _try_iteration(state)
+    if _it is not None:
+        return _it
     # AGENTLOOP/01：模型驱动的单循环执行器（可选，默认关）。开启且非 mock 时由模型
     # 每步自主决定调哪个工具，循环到模型 submit_report 交付。关闭 / mock / 故障一律
     # 返回 None → 走下方固定流水线（零影响）。轻模式（sql_only/quick_answer）不抢，
@@ -443,9 +453,6 @@ def _drive_sync(state: AgentState) -> AgentState:
                 return _finish_agent_loop(_loop)
         except Exception as exc:  # noqa: BLE001 — fail-open：回落固定流水线
             state.metadata["agent_loop_error"] = str(exc)[:300]
-    _it = _try_iteration(state)
-    if _it is not None:
-        return _it
 
     from ....core.memory.compression import ContextCompressor, ContextOverflow, _compress_context
 
@@ -483,7 +490,26 @@ def _drive_sync(state: AgentState) -> AgentState:
         if safety == 1 and _should_supervisor_proxy(state):
             try:
                 from ....core.agents.data_analyst.supervisor import run_supervisor
-                return run_supervisor(state)
+                state = run_supervisor(state)
+                # SUPERVISOR-FOLD/01：supervisor 子报告结论回填主 state，
+                # 否则 analysis.findings 恒为 0、Reflection/验收门禁无发现可审。
+                try:
+                    from .agent_loop import _merge_supervisor_findings
+                    _merge_supervisor_findings(state)
+                except Exception as _fold_exc:  # noqa: BLE001 — 回填故障放行
+                    logger.warning("supervisor 结论回填异常（fail-open）: %s", _fold_exc)
+                # SUPERVISOR-GATE/01：supervisor 路径此前直接 return，绕过
+                # Reflection / 口径 / 验收门禁，r_anomaly 实测 reflection=None、
+                # caliber 不跑。回填后已有 findings，这里补跑一次交付前复核，
+                # 让 supervisor 交付与单循环共用同一套护栏。复核故障或 REPLAN
+                # 都不阻断 supervisor 产出（fail-open），只把判定写进 metadata。
+                try:
+                    from .agent_loop import _delivery_reflection_gate
+                    _delivery_reflection_gate(state)
+                except Exception as _gate_exc:  # noqa: BLE001 — 复核故障放行
+                    logger.warning("supervisor 交付前复核异常（fail-open）: %s", _gate_exc)
+                    state.metadata["supervisor_delivery_gate_error"] = str(_gate_exc)[:300]
+                return state
             except Exception as exc:
                 logger.warning("Supervisor 失败，回落单线程流水线: %s", exc)
                 state.metadata["supervisor_fallback_reason"] = str(exc)

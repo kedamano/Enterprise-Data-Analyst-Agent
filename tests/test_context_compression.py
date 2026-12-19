@@ -220,3 +220,15 @@ def test_compress_via_llm_mvp_fallback():
     result = ContextCompressor.compress_via_llm(raw, query="test")
     assert len(result) <= 500
     assert "[已压缩]" in result
+
+
+def test_active_compression_threshold_pure_helper():
+    from app.core.memory.active_compression import (
+        active_compression_should_run,
+        summary_placeholder,
+    )
+
+    assert active_compression_should_run(context_chars=800, max_chars=1000, threshold=0.8)
+    assert not active_compression_should_run(context_chars=799, max_chars=1000, threshold=0.8)
+    assert not active_compression_should_run(context_chars=100, max_chars=0, threshold=0.8)
+    assert summary_placeholder() == "[llm_compact][pending]"

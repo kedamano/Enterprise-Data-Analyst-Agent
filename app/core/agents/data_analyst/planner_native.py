@@ -89,7 +89,7 @@ def try_native_plan(state, task_context: dict[str, Any]) -> Optional[PlanModel]:
         llm = get_llm()
         if not hasattr(llm, "complete_with_tools"):
             return None
-        system = build_system_message("planner")
+        system = build_system_message("planner", with_persona=None)
         user = build_user_message(
             state.user_query,
             task_context,

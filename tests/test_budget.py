@@ -148,3 +148,31 @@ def test_record_dedup_by_session(mgr, tmp_db):
 
     # Should be 1 row (merged), not 2
     assert row_count == 1, f"Expected 1 merged row, got {row_count}"
+
+
+def test_budget_alert_helpers():
+    from app.infrastructure.budget import aggregate_budget_alerts, budget_alert_from_decision
+
+    warn = BudgetDecision(
+        ok=True,
+        level="WARN",
+        current=800,
+        limit=1000,
+        ratio=0.8,
+        reason="user_daily",
+    )
+    exceeded = BudgetDecision(
+        ok=False,
+        level="EXCEEDED",
+        current=1200,
+        limit=1000,
+        ratio=1.2,
+        reason="tenant_monthly",
+    )
+    alert = budget_alert_from_decision(warn, key="alice")
+    assert alert.scope == "user_daily"
+    assert alert.key == "alice"
+    alerts = aggregate_budget_alerts([warn, exceeded], keys=["alice", "acme"])
+    assert alerts[0].level == "EXCEEDED"
+    assert alerts[0].key == "acme"
+    assert alerts[1].level == "WARN"

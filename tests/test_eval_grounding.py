@@ -52,6 +52,21 @@ def test_catches_fabricated_number():
     assert "1,245,000" in bad or "1245000" in "".join(bad), f"应抓到编造的营收数字，实际 {bad}"
 
 
+def test_ground_index_tolerates_none_in_column():
+    # 真实基线回归：列名取自 rows[0]，但后续行同列是 NULL → float(None) 崩整例。
+    # 真实 q_region_top 跑出 TypeError(float ... 'NoneType')，整条用例被隔离成
+    # ERROR（0 findings）。出处索引必须跳过非数值，而不是抛异常。
+    rows = [
+        {"region_name": "华东", "total": 812340},
+        {"region_name": "华南", "total": None},
+        {"region_name": "华北", "total": "n/a"},
+        {"region_name": "华中", "total": 120000},
+    ]
+    bad = ungrounded_numbers("华东营收 812,340，华中 120,000", [_sql_result(rows)], [])
+    assert "812,340" not in "".join(bad)
+    assert "120,000" not in "".join(bad)
+
+
 def test_ignores_small_structural_numbers():
     """阈值下限：年份/百分比/排名/计数是报告的结构件，不是结论——不能误伤。"""
     report = "2024 年 Q3，TOP 10 渠道中 3 个渠道转化率下降 18.5%，样本 42 天。"

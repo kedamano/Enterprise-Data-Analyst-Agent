@@ -39,6 +39,12 @@ Stage = str  # "context" | "planner" | "executor" | "analyst" | "reflection" | "
 # 触发即快速失败→降级或上抛，而不是 tenacity 退避重试数轮。
 _NON_RETRYABLE_HTTP = {400, 401, 402, 403, 404, 413, 422}
 
+# 502/504：上游网关处理能力不足（实测 dsh 端点对约 23k 超长 system 返回 502）。
+# 重试 5 次 + 指数退避会累积 78s 才 fallback，用户体验是"卡死"。但 502 也可能是
+# 瞬时上游抖动，**保留单次重试**（而非 0 次），避免误伤瞬态。达到阈值后按
+# ``_retryable_gateway`` 判定为快速失败。
+_GATEWAY_ONCE_RETRY = {502, 504}
+
 # 429/503 是**上游共享池限流**，短退避几乎必失败：必须尊重 Retry-After 并给足间隔。
 _PROVIDER_ROUTING_HOSTS = ("openrouter.ai",)
 
@@ -96,6 +102,18 @@ def _non_retryable(exc: BaseException) -> bool:
     return isinstance(status, int) and status in _NON_RETRYABLE_HTTP
 
 
+def _retryable_gateway(exc: BaseException, attempt: int) -> bool:
+    """网关类错误（502/504）只重试一次，之后快速失败。
+
+    ``attempt`` 从 1 起（tenacity 的 retry_state.attempt_number）。返回 True 表示
+    本次失败值得再试一次；返回 False 表示已试过、交给快速失败路径。
+    """
+    status = getattr(exc, "status_code", None)
+    if not (isinstance(status, int) and status in _GATEWAY_ONCE_RETRY):
+        return True
+    return attempt == 1
+
+
 def _is_rate_limited(exc: BaseException) -> bool:
     """429 / 503：免费共享池限流，值得更耐心的退避重试。"""
     status = getattr(exc, "status_code", None)
@@ -138,6 +156,118 @@ def _config_error(exc: BaseException) -> bool:
       静默降级成 Mock（2026-09-12 真实评测实测：7 条用例里 6 条因此退化）。
     """
     return getattr(exc, "status_code", None) in (400, 404, 422)
+
+
+def _infer_tool_name_from_args(tools: list[dict[str, Any]], args: dict[str, Any]) -> str:
+    """按参数结构反推工具名（兜底：端点把 ``function.name`` 吞成空串时用）。
+
+    打分口径：参数键与该工具 schema ``properties`` 的交集大小为主，
+    ``required`` 全部命中额外加权；同分取**声明顺序靠前**的那个（稳定、可预测）。
+    一个键都对不上则返回空串——宁可让上层显式报“未知工具”，
+    也不瞎猜一个无关工具去执行。
+    """
+    if not args or not isinstance(tools, list):
+        return ""
+    keys = set(args.keys())
+    best_name, best_score = "", 0
+    for spec in tools:
+        fn = (spec or {}).get("function") or {}
+        name = fn.get("name") or ""
+        if not name:
+            continue
+        params = fn.get("parameters") or {}
+        props = set((params.get("properties") or {}).keys())
+        required = set(params.get("required") or [])
+        score = len(keys & props)
+        if required and required <= keys:
+            score += len(required)
+        if score > best_score:
+            best_name, best_score = name, score
+    return best_name
+
+
+# 端点吞掉 ``function.name`` 且参数为 ``{}`` 时（编排工具参数本就为空，无结构可推），
+# 只剩模型 content 里自述的意图可依据。按工具名/描述 + 中文意图关键词打分，
+# 每个工具配一组"意图短语"——宁可判不出（返回空串）也不误派到写操作。
+_INTENT_KEYWORDS: dict[str, tuple[str, ...]] = {
+    "make_plan": ("分析计划", "生成计划", "制定计划", "重规划", "重新规划", "分析步骤",
+                  "规划分析", "先规划", "规划下一步",
+                  "make a plan", "create a plan", "generate a plan", "replan",
+                  "an analysis plan", "a plan for the analysis",
+                  "planning the analysis", "plan the analysis",
+                  "generate the plan", "create the plan", "draft a plan",
+                  "creating an analysis plan", "create an analysis plan",
+                  "making a plan", "make a plan to", "start by creating",
+                  "start by making a plan", "structured analysis plan"),
+    "execute_plan": ("执行计划", "运行计划", "执行数据步骤", "执行步骤", "开始执行",
+                     "execute the plan", "run the plan", "execute plan",
+                     "executing the analysis plan", "execute the analysis plan",
+                     "run the analysis plan", "running the analysis plan",
+                     "now run", "let's run", "lets run"),
+    "analyze_findings": ("归纳发现", "分析结果", "总结发现", "整理发现", "归纳结论",
+                         "巩固证据", "整理证据",
+                         "analyze findings", "summarize findings", "synthesize",
+                         "draw conclusions", "summarize the results",
+                         "consolidate the collected evidence", "consolidate evidence",
+                         "collected evidence into", "evidence into structured findings"),
+    "reflect_quality": ("质量复核", "质量检查", "反思", "复核结果", "review the quality",
+                        "reflect", "quality check", "validate findings"),
+    "submit_report": ("交付报告", "生成报告", "最终报告", "提交报告", "写出报告",
+                      "submit report", "final report", "write the report",
+                      "produce the report", "present the report"),
+    "schema_search": ("搜索表结构", "查找表", "发现表", "schema search", "find tables",
+                      "discover tables", "look up the schema", "explore the schema",
+                      "exploring what data", "explore what data", "what data is available",
+                      "available data", "look at the data available", "check what data",
+                      "list tables", "inspect the schema",
+                      # 真实 dsh/minimax 原句改写："I'll start by understanding what data is available"
+                      "understanding what data", "understand what data",
+                      "what data we have", "what data is there",
+                      "reviewing what data", "review what data is available",
+                      "start by reviewing what data", "data available for this analysis"),
+    "knowledge_search": ("检索知识", "查询口径", "知识库", "search knowledge",
+                         "look up knowledge", "business definitions"),
+    "dataset_profile": ("数据画像", "表画像", "profile the data", "profile dataset",
+                        "data profile", "profile the table", "inspect the data",
+                        "data quality", "check the data"),
+    "sql_query": ("查询数据", "执行sql", "run sql", "execute sql", "query the data",
+                  "run a query", "run the query", "write a query", "write the sql"),
+    "python_analysis": ("python 分析", "运行代码", "计算", "run python",
+                        "python analysis", "run some code"),
+    "freeform": ("自由查询", "freeform", "ad-hoc", "ad hoc query"),
+}
+
+
+def _infer_tool_name_from_text(text: str, tools: list[dict[str, Any]]) -> str:
+    """按模型 content 里的自述意图反推工具名（仅用于名字为空 + 参数为空的情形）。
+
+    打分口径：``_INTENT_KEYWORDS`` 中与工具名匹配的短语按**字符长度**累加（长短语
+    更具体，如 "executing the analysis plan" 胜过 "an analysis plan"），工具声明里
+    的描述文本包含该短语再 +1；同分取声明顺序靠前。只做短语匹配、不做模糊近似——
+    宁可判不出（返回空串）也不误派到写操作。只考虑当前 ``tools`` 里声明过的工具，
+    本轮不可用的工具绝不会被派出去。
+    """
+    if not text or not isinstance(tools, list):
+        return ""
+    low = text.lower()
+    best_name, best_score = "", 0
+    for spec in tools:
+        fn = (spec or {}).get("function") or {}
+        name = fn.get("name") or ""
+        if not name:
+            continue
+        desc = str(fn.get("description") or "").lower()
+        phrases = _INTENT_KEYWORDS.get(name, ())
+        score = 0
+        for phrase in phrases:
+            p = phrase.lower()
+            if p in low:
+                score += len(p)
+                if p in desc:
+                    score += 1
+        if score > best_score:
+            best_name, best_score = name, score
+    return best_name
 
 
 def _retry_after_s(exc: BaseException) -> Optional[float]:
@@ -448,16 +578,31 @@ class OpenAILLM(BaseLLM):
         tools: Optional[list[dict[str, Any]]] = None,
         tool_choice: Any = "auto",
         usage: Optional[dict[str, int]] = None,
+        extra_body_override: Optional[dict[str, Any]] = None,
     ) -> str:
-        from tenacity import retry, retry_if_exception, stop_after_attempt
+        from tenacity import retry, stop_after_attempt
 
-        extra_body = _extra_body(self._settings)
+        extra_body = (
+            extra_body_override
+            if extra_body_override is not None
+            else _extra_body(self._settings)
+        )
+
+        # 网关类错误（502/504）只重试一次；其余按 _non_retryable 判定。
+        # 用自定义谓词而非 retry_if_exception：需要访问 attempt_number 区分
+        # "第一次失败（可再试）" 与 "重试后再失败（快速失败）"。
+        def _should_retry(state: Any) -> bool:
+            exc = state.outcome.exception() if state.outcome else None
+            if exc is None:
+                return False
+            if _non_retryable(exc):
+                return False
+            return _retryable_gateway(exc, getattr(state, "attempt_number", 1) or 1)
 
         @retry(
             stop=stop_after_attempt(self._settings.llm_max_retries),
             wait=_backoff_for(self._settings),
-            # 402/鉴权/参数错等不可重试错误：单次失败立即交给外层快速失败/降级
-            retry=retry_if_exception(lambda exc: not _non_retryable(exc)),
+            retry=_should_retry,
             reraise=True,
         )
         def _call() -> str:
@@ -566,6 +711,49 @@ class OpenAILLM(BaseLLM):
         """
         import json as _json
 
+        def _parse(msg: Any) -> tuple[list[dict[str, Any]], bool]:
+            """解析 tool_calls；返回 (calls, has_unnamed)——has_unnamed 表示
+            存在名字为空且 content 也无法推断的调用（需补名重试）。"""
+            calls: list[dict[str, Any]] = []
+            has_unnamed = False
+            for tc in (getattr(msg, "tool_calls", None) or []):
+                fn = getattr(tc, "function", None)
+                name = getattr(fn, "name", "") or ""
+                raw_args = getattr(fn, "arguments", "") or "{}"
+                try:
+                    args = _json.loads(raw_args)
+                except Exception:
+                    logger.warning("tool_call 参数非合法 JSON，置空（stage=%s, name=%s）: %r", stage, name, raw_args[:200])
+                    args = {}
+                if not name:
+                    # 部分兼容端点（实测 minimax/MiniMax-M3 经网关）会把
+                    # `tool_calls[].function.name` 吞成空串，但参数结构合法。
+                    # 直接丢弃会让 agent loop 连撞 24 次“未知工具”耗尽迭代。
+                    name = _infer_tool_name_from_args(tools, args)
+                    if name:
+                        logger.info("tool_call 名字为空，按参数结构推断为 %s（stage=%s）", name, stage)
+                    elif not args:
+                        # 编排工具参数本就是 `{}`，没有结构可推；此时只剩模型
+                        # content 里自述的意图（如 "I'll start by generating an analysis plan"）。
+                        content_text = getattr(msg, "content", "") or ""
+                        name = _infer_tool_name_from_text(content_text, tools)
+                        if name:
+                            logger.info("tool_call 名字与参数均为空，按 content 意图推断为 %s（stage=%s）",
+                                        name, stage)
+                        else:
+                            has_unnamed = True
+                            logger.warning(
+                                "tool_call 名字为空且无法推断（stage=%s, raw_args=%r, content=%r）",
+                                stage, raw_args[:200], content_text[:120],
+                            )
+                    else:
+                        logger.warning(
+                            "tool_call 名字为空且参数无匹配（stage=%s, raw_args=%r）",
+                            stage, raw_args[:200],
+                        )
+                calls.append({"name": name, "arguments": args})
+            return calls, has_unnamed
+
         try:
             msg = self._complete_chain(
                 system=system, content=user, stage=stage,
@@ -581,17 +769,34 @@ class OpenAILLM(BaseLLM):
             record_fallback(stage, exc)
             return MockLLM()._do_complete_with_tools(system, user, tools, tool_choice, stage, temperature)
 
-        calls: list[dict[str, Any]] = []
-        for tc in (getattr(msg, "tool_calls", None) or []):
-            fn = getattr(tc, "function", None)
-            name = getattr(fn, "name", "") or ""
-            raw_args = getattr(fn, "arguments", "") or "{}"
+        calls, has_unnamed = _parse(msg)
+        if has_unnamed and not getattr(self._settings, "mock_llm", False):
+            # 补名重试：推理模型偶发"空名 + 空 content"（reasoning 占满预算）。
+            # 兼容网关只支持 auto/none（实测 dsh 端点拒绝 required → 400），故用
+            # auto + 显式"必须给出工具名"提示 + 关闭 reasoning_effort，逼模型给
+            # 结构化工具调用；只试一次，失败则保留原始（空名）调用交给上层熔断。
+            retry_user = (
+                f"{user}\n\n[系统提示] 上一步的 tool_call 没有携带工具名。"
+                f"请**只输出一个带明确 name 的工具调用**（本轮可选："
+                f"{', '.join(t['function']['name'] for t in tools)}），不要只写文字。"
+            )
             try:
-                args = _json.loads(raw_args)
-            except Exception:
-                logger.warning("tool_call 参数非合法 JSON，置空（stage=%s, name=%s）: %r", stage, name, raw_args[:200])
-                args = {}
-            calls.append({"name": name, "arguments": args})
+                retry_msg = self._complete_chain(
+                    system=system, content=retry_user, stage=stage,
+                    json_mode=False, temperature=temperature,
+                    tools=tools, tool_choice="auto",
+                    extra_body_override={},  # 不带 reasoning_effort
+                )
+                retry_calls, retry_unnamed = _parse(retry_msg)
+                if retry_calls and not retry_unnamed:
+                    logger.info("空名补名重试成功（stage=%s）", stage)
+                    return {
+                        "tool_calls": retry_calls,
+                        "content": getattr(retry_msg, "content", "") or "",
+                    }
+                logger.warning("空名补名重试仍未给出可识别工具名（stage=%s）", stage)
+            except Exception as exc:  # noqa: BLE001 — 补名失败不改变主结果
+                logger.warning("空名补名重试失败（stage=%s）: %s", stage, exc)
         return {"tool_calls": calls, "content": getattr(msg, "content", "") or ""}
 
     def _complete_chain(
@@ -600,6 +805,7 @@ class OpenAILLM(BaseLLM):
         primary: Optional[str] = None,
         tools: Optional[list[dict[str, Any]]] = None,
         tool_choice: Any = "auto",
+        extra_body_override: Optional[dict[str, Any]] = None,
     ) -> Any:
         usage: dict[str, int] = {}
         last: Optional[BaseException] = None
@@ -617,6 +823,7 @@ class OpenAILLM(BaseLLM):
                     model=model, system=system, content=content, stage=stage,
                     json_mode=json_mode, temperature=temperature, usage=usage,
                     tools=tools, tool_choice=tool_choice,
+                    extra_body_override=extra_body_override,
                 )
                 record_llm_success()
                 self._record_usage(usage)
@@ -856,6 +1063,22 @@ class MockLLM(BaseLLM):
                     "interpretation": "已通过工具获取真实数据，可作为结论支撑。",
                     "confidence": 0.9,
                 })
+        # 证据摘要形态（Analyst/Reflection payload 的唯一口径）：只认 SUCCESS 步骤，
+        # 用摘要里的 sample/output 作为事实，失败步骤不得伪造证据。
+        for d in results.get("evidence_digest", []) or []:
+            if str(d.get("status") or "").upper() != "SUCCESS":
+                continue
+            sample = d.get("sample") or []
+            row_count = d.get("row_count", len(sample))
+            detail = json.dumps(
+                sample[0] if sample else d.get("output") or {}, ensure_ascii=False
+            )[:300]
+            findings.append({
+                "finding": f"工具 {d.get('step_id')}:{d.get('tool')} 返回 {row_count} 行结果，示例：{detail}",
+                "evidence": [{"source": str(d.get("step_id") or d.get("tool")), "metric": "result", "value": str(row_count), "comparison": "n/a", "impact": "提供事实依据"}],
+                "interpretation": "已通过工具获取真实数据，可作为结论支撑。",
+                "confidence": 0.9,
+            })
         if not findings:
             findings.append({"finding": "暂未获取到可支撑的事实数据", "evidence": [], "interpretation": "需要更多工具调用", "confidence": 0.3})
         return {

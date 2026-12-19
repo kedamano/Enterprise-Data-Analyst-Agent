@@ -143,7 +143,14 @@ _PY_HINTS = ("python代码", "写python", "输出python", "python 代码", "pyth
              "分析这份csv", "用python", "python分析")
 _DOC_HINTS = ("markdown文档", "markdown 文档", "写文档", "纪要", "输出文档", "markdown")
 _QA_HINTS = ("简短回答", "一句话", "简单回答", "快速回答", "直接回答", "直接告诉我",
-             "是什么", "是多少", "哪个最", "几个", "多少")
+             "是什么", "是多少", "哪个最", "几个")
+# 分析意图：问"多少"本身是取数，但一旦带上归因/排序/对比诉求（"可能是什么原因"
+# "按可能性排序"），就不是一句话能答完的，必须回落 full 走 Analyst/Reflection。
+# 否则 quick_answer 会把 supervisor 子报告留在 metadata 里、findings=0 直接交付。
+_ANALYTIC_QA_MARKERS = (
+    "为什么", "原因", "可能是什么", "按可能性", "排序", "排名", "归因", "根因",
+    "诊断", "拆解", "解释一下", "分析一下", "建议", "对比", "环比", "同比",
+)
 _OUTPUT_MAP = {"sql": SQL_ONLY, "markdown": DOC, "python": PY, "md": DOC}
 
 
@@ -163,6 +170,8 @@ def detect_mode(user_query: str, context: Any = None) -> str:
             return DOC
     for h in _QA_HINTS:
         if h.lower() in q:
+            if any(m in q for m in _ANALYTIC_QA_MARKERS):
+                return FULL
             return QUICK
     fmt = (getattr(context, "output_format", None) or "") if context else ""
     if fmt:

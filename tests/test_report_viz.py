@@ -79,6 +79,7 @@ def test_auto_charts_generates_from_real_evidence(env):
     # 前端按 x/y 取值全 undefined → 空白图）。业务列名放 display，不进 x/y。
     assert c["chart_spec"]["x"] == "label" and c["chart_spec"]["y"] == "value"
     assert c["chart_spec"]["display"] == {"x": "日期", "y": "营收"}
+    assert c["title"] == "营收（按日期）"
     assert len(c["chart_spec"]["data"]) == 3
     assert set(c["chart_spec"]["data"][0]) == {"label", "value"}
     # 文件真的落在会话目录、且是合法字节
@@ -93,6 +94,46 @@ def test_auto_charts_skips_when_no_numeric(env):
     rows = [{"姓名": "甲"}, {"姓名": "乙"}]
     st = _state("s2", _sql_step("step1", rows))
     assert auto_charts(st, max_charts=2) == []
+
+
+EN_ROWS = [
+    {"region_name": "华东", "total_rev": 120},
+    {"region_name": "华北", "total_rev": 150},
+    {"region_name": "华南", "total_rev": 180},
+]
+
+
+def test_auto_charts_uses_chinese_labels_not_field_names(env):
+    """业务读者看到的是中文名，不应漏出 value/label/英文列名。
+
+    历史缺陷——自动配图用 label/value 通用键传数据，matplotlib 轴名与
+    ECharts 轴名/图例直接显示 "value"，标题写成 "total_rev（按region_name）"。
+    """
+    from app.core.agents.data_analyst.report_viz import auto_charts, _zh_column
+
+    assert _zh_column("region_name") == "区域"
+    assert _zh_column("total_rev") == "销售额"
+    assert _zh_column("customer_count") == "客户数"
+    assert _zh_column("order_total") == "订单量"
+
+    st = _state("szh", _sql_step("step1", EN_ROWS))
+    c = auto_charts(st, max_charts=1)[0]
+    assert c["title"] == "销售额（按区域）"
+    assert c["chart_spec"]["display"] == {"x": "区域", "y": "销售额"}
+
+    opt = c["chart_spec"]["echarts_option"]
+    assert opt["xAxis"]["name"] == "区域"
+    assert opt["yAxis"]["name"] == "销售额"
+    assert opt["series"][0]["name"] == "销售额"
+    rc = c["chart_spec"]["recharts"]
+    assert rc["xLabel"] == "区域" and rc["yLabel"] == "销售额"
+    # 数据键仍是 label/value（自洽，不展示给用户）；所有**展示位**都是中文名
+    shown = [c["title"], opt["xAxis"]["name"], opt["yAxis"]["name"],
+             opt["series"][0]["name"], rc["xLabel"], rc["yLabel"],
+             *c["chart_spec"]["display"].values()]
+    for text in shown:
+        assert "value" not in text and "label" not in text, text
+        assert "total_rev" not in text and "region_name" not in text, text
 
 
 def test_auto_charts_respects_max(env):

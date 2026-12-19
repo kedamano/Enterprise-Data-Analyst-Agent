@@ -22,8 +22,15 @@ from .state import CaliberCheck, CaliberIssue, ReflectionDecision, ReflectionRes
 
 logger = logging.getLogger("da.caliber")
 
-# 比率类指标：必须声明分子/分母，否则只是"看起来像个比例"
-_RATIO_RE = re.compile(r"(率|占比|比例|rate|ratio|转化|复购|留存|渗透)", re.IGNORECASE)
+# 比率类指标：必须声明分子/分母，否则只是"看起来像个比例"。
+# 英文词必须加词边界：否则 ``integrate``/``accurate``/``null_ratio``（数据集
+# 剖析的列名）都会被 ``rate``/``ratio`` 子串误命中，在正常分析里刷出假口径问题。
+# 中文按子串匹配（"转化率""复购率"等复合词）。
+_RATIO_RE = re.compile(
+    r"(率|占比|比例|转化|复购|留存|渗透|\b(?:rate|ratio)\b)", re.IGNORECASE)
+# 数据集剖析字段名（null_ratio / distinct_ratio 等）不是业务比率，先剔除再判。
+_PROFILE_FIELD_RE = re.compile(
+    r"\b\w*_ratio\b|\bnull_ratio\b", re.IGNORECASE)
 # 分母声明标记
 _DENOM_RE = re.compile(r"(分母|分子|除以|/\s*\d|其中|基数|占.{0,8}的|百分|万分)")
 # 期间表达 → 天数（只处理可确定性解析的写法）
@@ -46,6 +53,37 @@ _FIXED_PERIODS: tuple[tuple[re.Pattern, int], ...] = (
 )
 _COMPARE_RE = re.compile(r"(环比|同比|相比|对比|较上|较去年|增长|下降|变化|趋势)", re.IGNORECASE)
 _PERIOD_TOLERANCE = 0.2  # 期间长度差异超过 20% 才算不可比
+
+# --- 期间长度不一致：**正文确定性写法兜底** -------------------------------- #
+# 结构化字段（time_range / comparison.period）解析不出天数时，真实报告仍会
+# 明写「1 个月 vs 3 个月」「1 个自然月 / 3 个自然月」这类期长对比——
+# 这是确定性事实，不是语义猜测，可以在正文里识别。
+# 只认**同句内显式数量对比**（避免把"12 月"里的 12 当成 12 个月）。
+_UNIT_DAYS = {"月": 30, "季度": 90, "年": 365, "周": 7}
+# 1 个月 vs 3 个月 / 1 个自然月 vs 3 个季度
+_PERIOD_VS_RE = re.compile(
+    r"(\d+)\s*个?(?:自然)?(月|季度|年|周)\s*(?:vs\.?|对比|比)\s*"
+    r"(\d+)\s*个?(?:自然)?(月|季度|年|周)")
+# 自然写法：「今年8月单月 vs 去年全年均值」「本季度对比全年」——左侧是**一个**
+# 日历单位（单月/单季/单年/单周），右侧是**整个区间**（全年/全年均值/整年/
+# 季度/年度/整年）。这类比较天然期间不等长（1 个月 vs 365 天），是业务口径
+# 错配的典型写法，但不会被上面的「N 个月 vs M 个月」正则命中。
+# 两侧之间允许少量业务词（「单月营收比」「全年营收是」），但字符类显式排除
+# 「于/vs/对/比」，避免"单月营收高于全年"这类同长比较被误判成口径错配。
+# Python re 不支持字符类集合运算，用负向前瞻排除比较词字符。
+_VS_GAP = r"(?:(?![于对相vsVS])[一-龥]){0,6}"
+_PERIOD_SINGLE_VS_WHOLE_RE = re.compile(
+    r"(?:单月|单季|单个?月|单个?季度|单个?年|单个?周|当月|本月|上月|本季度|"
+    r"该月|今年\s*\d{1,2}\s*月)\s*" + _VS_GAP + r"\s*(?:vs\.?|对比|相比|比|VS)\s*"
+    r"(?:去年|上年|前年)?\s*(?:全年|整年|年度|全年均值|全年平均|"
+    r"整季度|季度均值|季度平均|年度均值|年度平均)")
+# 反向写法：「全年 vs 今年8月单月」「去年全年均值 对比 今年8月」
+_PERIOD_WHOLE_VS_SINGLE_RE = re.compile(
+    r"(?:去年|上年|前年)?\s*(?:全年|整年|年度|全年均值|全年平均|"
+    r"整季度|季度均值|季度平均|年度均值|年度平均)\s*" + _VS_GAP + r"\s*"
+    r"(?:vs\.?|对比|相比|是|为|比|VS)\s*"
+    r"(?:单月|单季|单个?月|单个?季度|单个?年|单个?周|当月|本月|上月|本季度|"
+    r"今年\s*\d{1,2}\s*月)")
 
 # --- v1.2：单位混用（unit_mismatch） --------------------------------------- #
 # 长单位必须排在短单位前，否则 "1.2 亿元" 会被 "亿" 先匹配掉、丢掉 "元"。
@@ -92,6 +130,27 @@ def _parse_iso_date(s: Any) -> Optional[date]:
             return datetime.strptime(t, fmt).date()
         except ValueError:
             continue
+    return None
+
+
+def _period_mismatch_in_text(text: str) -> Optional[str]:
+    """从正文找**显式的期间长度不等**写法；返回差异描述，找不到返回 None。
+
+    只认同句内显式的「N 个月 vs M 个季度」写法，且要求两侧相差超过
+    ``_PERIOD_TOLERANCE`` 才算不可比——"1 个月 vs 1 个月"不报。
+    """
+    for m in _PERIOD_VS_RE.finditer(text or ""):
+        a_n, a_u, b_n, b_u = m.groups()
+        a = int(a_n) * _UNIT_DAYS.get(a_u, 30)
+        b = int(b_n) * _UNIT_DAYS.get(b_u, 30)
+        if a and b and abs(a - b) / max(a, b) > _PERIOD_TOLERANCE:
+            return f"正文写明 {a_n}{a_u} vs {b_n}{b_u}"
+    # 「今年8月单月 vs 去年全年均值」：左侧 1 个日历单位、右侧整年，期间
+    # 天然不等长（1 月 vs 12 月），是口径错配最典型的一种，直接命中。
+    for pat in (_PERIOD_SINGLE_VS_WHOLE_RE, _PERIOD_WHOLE_VS_SINGLE_RE):
+        m = pat.search(text or "")
+        if m:
+            return f"正文写明「{m.group(0)}」，期间长度不等"
     return None
 
 
@@ -229,10 +288,20 @@ def caliber_check(analysis: Any, context: Any = None, *, iteration: Any = None,
             detail=(f"对比期间长度不等：本期约 {d_cur} 天 vs 基期约 {d_base} 天，"
                     "直接算环比/同比会高估或低估幅度，需对齐期间长度"),
             metric=metrics[0] if metrics else None))
+    else:
+        # 结构化字段解析不出天数 → 正文确定性写法兜底
+        hit = _period_mismatch_in_text(text)
+        if hit:
+            issues.append(CaliberIssue(
+                kind="period_mismatch",
+                detail=(f"对比期间长度不等：{hit}，"
+                        "直接算环比/同比会高估或低估幅度，需对齐期间长度"),
+                metric=metrics[0] if metrics else None))
 
     # ② 比率类指标未声明分母
     ratio_metrics = [m for m in re.findall(r"[一-龥A-Za-z]{2,8}(?:率|占比|比例)", text)]
-    if (ratio_metrics or _RATIO_RE.search(text)) and not _DENOM_RE.search(text):
+    ratio_text = _PROFILE_FIELD_RE.sub(" ", text)
+    if (ratio_metrics or _RATIO_RE.search(ratio_text)) and not _DENOM_RE.search(text):
         issues.append(CaliberIssue(
             kind="denominator_missing",
             detail=(f"出现比率类指标（{'、'.join(ratio_metrics[:3]) or '率类指标'}）"

@@ -126,11 +126,19 @@ def _hit(value: float, is_pct: bool, pool: list[float], tolerance: float) -> boo
     百分比：容差用绝对值（0.5pp），且不要求证据里真有 56.0 这个数字——
     模型可能从 112/200 现算，这是合法的。
     非百分比：相对容差，默认 0.5%（覆盖四舍五入 / 千分位重排）。
+
+    符号归一（真实基线 q_revenue_diag / q_region_top 的假红）：证据是
+    ``-33.04`` / ``-4937060``（下降），报告写成降幅 ``33.0%`` / ``减少 4,937,060``
+    （无负号）。方向由上下文词（下降/减少/环比 -x）表达，数值本身一致。
+    因此按**绝对值**比较——只放宽正负号，数值仍需对上，真幻觉继续判红。
     """
     if is_pct:
-        return any(abs(value - p) <= 0.5 for p in pool)
+        return any(abs(value - p) <= 0.5 or abs(abs(value) - abs(p)) <= 0.5
+                   for p in pool)
     return any(
-        abs(value - p) <= tolerance * max(1.0, abs(value), abs(p)) for p in pool
+        abs(value - p) <= tolerance * max(1.0, abs(value), abs(p))
+        or abs(abs(value) - abs(p)) <= tolerance * max(1.0, abs(value), abs(p))
+        for p in pool
     )
 
 

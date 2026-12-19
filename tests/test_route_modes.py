@@ -17,6 +17,16 @@ def test_detect_mode_falls_back_to_full():
     assert detect_mode("随便聊聊", ctx) == "full"
 
 
+def test_attribution_question_not_quick_answer():
+    """带归因/排序诉求的"多少"类问题必须走 full（r_anomaly 真跑误判为 quick_answer）。"""
+    q = "本周新客转化率从 5% 跌到 3%，可能是什么原因？按可能性排序"
+    assert detect_mode(q) == "full"
+    assert detect_mode("为什么营收下降多少？") == "full"
+    # 纯取数问句（无归因/排序诉求）仍走快速回答
+    assert detect_mode("简短回答：本月营收是多少") == QUICK
+    assert detect_mode("一句话：华东 12 月订单几个") == QUICK
+
+
 def test_detect_mode_respects_output_format():
     ctx = ContextModel(objective="o", output_format="sql")
     assert detect_mode("帮我查一下", ctx) == SQL_ONLY

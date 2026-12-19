@@ -68,23 +68,30 @@ Identify:
 
 # Ambiguity Rules
 
-Ask for clarification when ambiguity materially affects the analysis.
+**Default to proceeding.** A senior analyst does not stop work to ask about details that can be
+resolved with a documented, defensible assumption. Ask for clarification ONLY when no reasonable
+default exists AND the answer would change the conclusion itself (not just its precision).
 
-Examples:
+For each common gap, the default is:
 
-- Multiple possible business metrics
-- Multiple possible entities
-- Missing time range for a time-sensitive analysis
-- Ambiguous comparison baseline
-- Multiple datasets with materially different meanings
+- Missing time range → use the most recent available full period (or "last 6 months" for trends).
+- Missing comparison baseline → previous period (MoM) for months, YoY for annual reviews.
+- Ambiguous metric definition (e.g. GMV vs revenue) → use the warehouse's documented metric,
+  record the assumption.
+- Missing filters/segments → analyze all, then break down by the main dimensions.
+- Unknown table/column existence, missing data, nulls, or sparse data → this is **data discovery,
+  not clarification**: use schema_search / dataset_profile to find out, and disclose data
+  limitations in the report instead of asking the user.
+- The user states a delivery or quality preference instead of a question (e.g. "直接给结论，
+  忽略缺失值", "只看排名") → treat it as a constraint on the previous question (or the nearest
+  prior user question). Put it in `constraints` and derive the real objective from that prior
+  question. NEVER set `objective` to "UNKNOWN", and never ask questions just because the current
+  message contains no question mark.
 
-Do not ask unnecessary questions.
-
-If ambiguity has low analytical impact:
-
-1. Make a reasonable assumption.
-2. Record the assumption.
-3. Continue.
+Only ask (at most 2 questions) when, for example, two genuinely different business metrics or
+scopes would lead to **opposite** conclusions and neither can be justified as a default. When you
+do ask, still fill every other field with your best defaults so the analysis can resume instantly
+once the user answers.
 
 ---
 

@@ -17,7 +17,8 @@ import json
 import re
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Iterable, Optional, Sequence
+from dataclasses import dataclass
+from typing import Any, Callable, Iterable, Optional, Sequence
 
 from ...config import get_settings
 
@@ -40,6 +41,50 @@ _EMAIL_RE = re.compile(r"[\w.+-]+@[\w-]+\.[\w.-]+")
 
 MASKING_AUDIT_LOG = Path("data/audit/masking.jsonl")
 LEVELS = ("none", "sample", "strict")
+
+
+@dataclass
+class MaskingStrategy:
+    """Extension point for custom PII masking strategies."""
+
+    name: str
+    applies: Callable[[Any, str], bool]
+    mask: Callable[[Any, str], Any]
+    priority: int = 0
+
+
+_MASK_STRATEGIES: dict[str, MaskingStrategy] = {}
+
+
+def register_masking_strategy(strategy: MaskingStrategy) -> None:
+    """Register a custom masking strategy.
+
+    Registry is module-local and test-friendly. Future strategies can be added
+    without changing the default masking rules.
+    """
+    if not strategy or not strategy.name:
+        raise ValueError("masking strategy name is required")
+    _MASK_STRATEGIES[strategy.name] = strategy
+
+
+def clear_masking_strategies() -> None:
+    """Test helper: clear registered custom strategies."""
+    _MASK_STRATEGIES.clear()
+
+
+def custom_mask(value: Any, column: str = "") -> tuple[bool, Any]:
+    """Apply custom strategies in priority order.
+
+    Returns ``(matched, masked_value)``. A custom strategy wins only when it
+    claims the value; otherwise built-in masking remains the fallback.
+    """
+    for strategy in sorted(_MASK_STRATEGIES.values(), key=lambda s: s.priority, reverse=True):
+        try:
+            if strategy.applies(value, column):
+                return True, strategy.mask(value, column)
+        except Exception:
+            continue
+    return False, value
 
 
 def is_sensitive_column(name: str) -> bool:
@@ -82,6 +127,14 @@ def mask_value(value: Any) -> str:
     if kind in ("id_card", "bank_card") and len(text) > 6:
         return f"{text[:3]}{'*' * (len(text) - 7)}{text[-4:]}"
     return "***"
+
+
+def mask_value_with_strategies(value: Any, column: str = "") -> str:
+    """Apply registered custom strategy, then built-in mask."""
+    matched, masked = custom_mask(value, column)
+    if matched:
+        return str(masked)
+    return mask_value(value)
 
 
 def _mask_embedded(text: str) -> str:

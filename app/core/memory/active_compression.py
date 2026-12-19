@@ -51,6 +51,27 @@ def _format_tool_result_raw(tr: Any) -> str:
     return f"[{tool}] {str(raw or '')[:2000]}"
 
 
+def active_compression_should_run(
+    *,
+    context_chars: int,
+    max_chars: int,
+    threshold: float = 0.8,
+) -> bool:
+    """Pure threshold check for LLM active compression.
+
+    Keeps the passive truncation fallback intact while giving callers a stable
+    decision point before spending a light-tier LLM call.
+    """
+    if max_chars <= 0:
+        return False
+    return context_chars >= int(max_chars * max(0.0, min(threshold, 1.0)))
+
+
+def summary_placeholder(kind: str = "llm_compact") -> str:
+    """Stable placeholder for a future active summary block."""
+    return f"[{kind}][pending]"
+
+
 def summarize_tool_result_via_llm(raw_text: str, query: str) -> Optional[str]:
     """用 light-tier LLM 把旧 tool_result 压缩成 2-3 句摘要。失败返回 None（回退截断）。"""
     settings = get_settings()

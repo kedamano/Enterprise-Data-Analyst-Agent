@@ -90,6 +90,29 @@ def test_unparseable_periods_do_not_raise_false_alarm():
     assert check.issues == [], "解析不出期间就不判（宁缺勿滥）"
 
 
+def test_period_mismatch_single_month_vs_whole_year():
+    # a_period_mismatch_report_body 真跑：报告正文写「今年 8 月单月营收
+    # 比去年全年均值低」，单月 vs 全年量级不同，必须判口径不可比。
+    check = caliber_check(
+        AnalysisResult(findings=[_finding("今年 8 月单月营收比去年全年均值低 15%")]),
+        _ctx(tr="今年8月", cmp_period="去年全年"))
+    assert "period_mismatch" in [i.kind for i in check.issues], check
+
+
+def test_period_mismatch_whole_vs_single_month():
+    check = caliber_check(
+        AnalysisResult(findings=[_finding("去年全年营收是今年 8 月单月的 12 倍")]),
+        _ctx(tr="今年8月", cmp_period="去年全年"))
+    assert "period_mismatch" in [i.kind for i in check.issues], check
+
+
+def test_same_length_months_not_flagged_by_single_vs_whole_rule():
+    check = caliber_check(
+        AnalysisResult(findings=[_finding("今年 8 月单月营收高于今年 7 月单月 12%")]),
+        _ctx(tr="今年8月", cmp_period="今年7月"))
+    assert [i.kind for i in check.issues] == [], check
+
+
 # --------------------------------------------------------------------------- #
 # ② 分母缺失
 # --------------------------------------------------------------------------- #

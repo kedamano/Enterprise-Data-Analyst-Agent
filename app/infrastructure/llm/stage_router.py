@@ -100,6 +100,16 @@ def _resolve_tier(settings: Settings, stage: str) -> str:
     return tier
 
 
+def route_for_input(has_image: bool, current_tier: str = "heavy") -> str:
+    """ROUTE/03: pure input-based vision fallback.
+
+    Returns ``"vision"`` when the request contains an image and vision routing is
+    enabled. This helper does not read global settings, so callers can decide
+    whether to enable it and tests can verify the mapping independently.
+    """
+    return "vision" if has_image else current_tier
+
+
 # ROUTE/02：判"轻量 query"的启发式。只在 difficulty_routing_enabled 时，
 # 对默认 heavy 的 analyst/reporter 生效——query 形态简单 → 降到 light 省成本。
 # 关键设计：纯函数 + 进程零状态。StageLLM 是进程级单例，任何按 query 存

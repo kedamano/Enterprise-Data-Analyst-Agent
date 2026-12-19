@@ -15,6 +15,7 @@
 from __future__ import annotations
 
 import logging
+import re
 from pathlib import Path
 from typing import Any
 
@@ -27,6 +28,78 @@ _MEASURE_HINTS = ("额", "量", "数", "率", "比", "价", "计", "sum", "count
 _DIMENSION_HINTS = ("日期", "时间", "月", "日", "年", "地区", "区域", "城市",
                     "类别", "分类", "品", "名", "部门", "渠道", "date", "month",
                     "day", "year", "region", "city", "category", "name", "type")
+
+# 列名 → 业务中文展示名。业务读者看到的坐标轴/图例应是"销售额"而非 "value" 或
+# "total_rev"。按**子串**匹配（英文小写），首个命中即用；无命中回退原名。
+_COLUMN_ZH: tuple[tuple[str, str], ...] = (
+    ("region", "区域"),
+    ("province", "省份"),
+    ("city", "城市"),
+    ("country", "国家"),
+    ("product_name", "产品"),
+    ("product", "产品"),
+    ("category", "品类"),
+    ("channel", "渠道"),
+    ("department", "部门"),
+    ("store", "门店"),
+    ("customer", "客户数"),
+    ("order", "订单量"),
+    ("quantity", "数量"),
+    ("qty", "数量"),
+    # 度量名词放 "total/amount" 之前：total_rev 应先判成销售额而非"合计"
+    ("revenue", "销售额"),
+    ("rev", "销售额"),
+    ("sales", "销售额"),
+    ("turnover", "销售额"),
+    ("gmv", "销售额"),
+    ("amount", "金额"),
+    ("profit", "利润"),
+    ("cost", "成本"),
+    ("price", "价格"),
+    ("avg", "均值"),
+    ("rate", "比率"),
+    ("ratio", "占比"),
+    ("count", "数量"),
+    ("num", "数量"),
+    ("total", "合计"),
+    ("date", "日期"),
+    ("month", "月份"),
+    ("year", "年份"),
+    ("day", "日期"),
+    ("period", "周期"),
+    ("label", "分类"),
+    ("id", "编号"),
+)
+
+#: 时间类缩写列名。缩写只有 2-3 个字母，按**整列名/token 精确**匹配，
+#: 不能走子串——否则 ``dt`` 会误伤 ``width``、``ym`` 会误伤 ``symmetry``。
+_TIME_ABBR: dict[str, str] = {
+    "ym": "年月", "yearmonth": "年月", "year_month": "年月",
+    "yyyymm": "年月", "yyyymmdd": "日期",
+    "dt": "日期", "ts": "时间", "datetime": "日期", "timestamp": "时间",
+    "mon": "月份", "mth": "月份",
+    "yr": "年份",
+    "wk": "周", "week": "周", "weekday": "星期",
+    "quarter": "季度", "qtr": "季度",
+}
+
+
+def _zh_column(name: Any) -> str:
+    """把数据库列名翻成业务可读的中文展示名（无命中回退原名）。"""
+    raw = str(name or "").strip()
+    if not raw:
+        return ""
+    low = raw.lower()
+    if low in _TIME_ABBR:
+        return _TIME_ABBR[low]
+    # 带前缀的缩写列（sale_ym / order_dt）：按 token 边界找，不碰子串
+    for tok in re.split(r"[^a-z0-9]+", low):
+        if tok in _TIME_ABBR:
+            return _TIME_ABBR[tok]
+    for key, zh in _COLUMN_ZH:
+        if key in low:
+            return zh
+    return raw
 
 
 def _is_number(value: Any) -> bool:
@@ -110,6 +183,18 @@ def _chart_data(rows: list[dict[str, Any]], x: str | None, y: str
     return data
 
 
+def _too_repetitive(labels: list[str], min_points: int = 6,
+                    max_unique_ratio: float = 0.5) -> bool:
+    """x 轴标签是否重复度过高（如 60 行同一组区域反复出现）。
+
+    这类图既不可读又和首图撞名。小样本（< min_points）不判定——两三个点的
+    分类图是正常的。唯一标签占比低于 ``max_unique_ratio`` 视为重复。
+    """
+    if len(labels) < min_points:
+        return False
+    return len(set(labels)) / len(labels) < max_unique_ratio
+
+
 def _safe_name(title: str, used: set[str]) -> tuple[str, str]:
     """(标题, 文件名)。文件名必须能过**读侧**白名单——否则 viz_tool 写出的图
     会被 collect_charts 静默丢弃（全角括号等字符不在白名单内）。
@@ -154,6 +239,7 @@ def auto_charts(state: Any, max_charts: int = 2) -> list[dict[str, Any]]:
 
     charts: list[dict[str, Any]] = []
     used: set[str] = set()
+    used_titles: set[str] = set()
     for ev in _report_evidence(state, max_rows=60):
         if len(charts) >= max_charts:
             break
@@ -168,17 +254,25 @@ def auto_charts(state: Any, max_charts: int = 2) -> list[dict[str, Any]]:
         data = _chart_data(rows, x, y)
         if len(data) < 2:
             continue  # 单点不成图
+        # 第二张常是「按区域」的重复明细（60 行、同一组区域反复出现）：
+        # 既与首图同名、又不可读。同名去重 + x 标签重复度过高时跳过。
+        if x is not None and _too_repetitive([d["label"] for d in data]):
+            continue
         _time_like = _column_score(x or "", ("日期", "时间", "月", "日", "年",
                                              "date", "month", "day", "year"))
         chart_type = "line" if (x and _time_like) else "bar"
-        dim_label = x or "序号"
-        title = f"{y}（按{dim_label}）"
+        dim_label = _zh_column(x) or "序号"
+        measure_label = _zh_column(y)
+        title = f"{measure_label}（按{dim_label}）" if measure_label else f"按{dim_label}"
+        if title in used_titles:
+            continue  # 与已生成的图同名——业务读者分不清，跳过
         _, name = _safe_name(title, used)
         if not is_safe_chart_name(name):
             continue
         try:
             result = viz_run({"data": data, "x": "label", "y": "value",
-                              "chart_type": chart_type, "title": title},
+                              "chart_type": chart_type, "title": title,
+                              "axis_labels": {"x": dim_label, "y": measure_label}},
                              workdir=str(workdir), name_override=name)
         except Exception as exc:  # viz 故障不打断报告
             logger.warning("自动配图生成失败（fail-open）：%s", exc)
@@ -194,6 +288,7 @@ def auto_charts(state: Any, max_charts: int = 2) -> list[dict[str, Any]]:
         if not resolved.is_file() or resolved.name != name:
             continue
         used.add(name)
+        used_titles.add(title)
         # VIZ/04：直接复用 viz_run 返回的 chart_spec——它已含 type/x/y/data 通用形状
         # 加预编译的 echarts_option/recharts，避免这里再拼一份和工具侧不一致。
         spec = dict(result.get("chart_spec") or {
@@ -205,7 +300,7 @@ def auto_charts(state: Any, max_charts: int = 2) -> list[dict[str, Any]]:
         # 行键一致，否则前端按 x/y 取值会全读到 undefined → 空白图（真模型跑
         # "月度趋势+预测"时暴露）。业务列名（营收/日期）不写进 x/y，改放 display
         # ——它只给读者/上游看，绝不被渲染器当 key 用。业务语义仍在 title 里。
-        spec["display"] = {"x": dim_label, "y": y}
+        spec["display"] = {"x": dim_label, "y": measure_label or y}
         charts.append({
             "name": name,
             "title": title,

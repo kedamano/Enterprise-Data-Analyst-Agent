@@ -103,7 +103,17 @@ def build_system_message(stage: str, *, with_persona: bool = True) -> str:
     当 ``with_persona=True``（默认）时，在 system 之后插入**人设层**（persona.md）。
     分工：system.md = 方法与纪律；persona.md = 身份、判断准则、交付标准。
     两者都短，常驻注入的成本可忽略；方法细节仍按需从 SKILL.md 的 references/ 加载。
+
+    ``with_persona=None`` 时读配置 ``persona_in_system_enabled``（默认 False，见
+    config.py SYSTEM/02）。真实 dsh 端点对约 23k 字符超长 system 会 502/慢响应，
+    关掉 persona 层可降到约 13k，是规避上游慢响应阈值的最保守手段。
     """
+    if with_persona is None:
+        try:
+            from ...config import get_settings
+            with_persona = bool(getattr(get_settings(), "persona_in_system_enabled", False))
+        except Exception:
+            with_persona = False
     parts = [load_prompt("system")]
     if with_persona:
         try:

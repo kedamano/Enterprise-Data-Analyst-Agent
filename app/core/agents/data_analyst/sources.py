@@ -94,9 +94,12 @@ def unresolved_numeric_claims(findings: list[Any],
                 continue  # 非数值（解读/建议）不强求溯源
             sql_id = getattr(ev, "sql_id", None)
             if not sql_id:
-                msgs.append(f"finding[{label}] 数值 evidence（{len(claims)} 个数值）缺 sql_id")
-            elif resolve_sql_source(sql_id, tool_results) is None:
-                msgs.append(f"finding[{label}] sql_id={sql_id} 无效/非成功SQL步骤")
+                msgs.append(f"finding[{label}] 数值 evidence（{claims} 个数值）缺 sql_id")
+            elif resolve_step_source(sql_id, tool_results) is None:
+                # any-tool 口径：出处 = 任意真实 SUCCESS 工具输出，与 acceptance_gate
+                # 和 eval 复核同口径。真实基线里 dataset_profile（loop_s2）是合法证据，
+                # 按 SQL-only 口径会把它误判成"无效SQL步骤"。
+                msgs.append(f"finding[{label}] sql_id={sql_id} 无效/非成功工具步骤")
     return msgs
 
 
@@ -186,8 +189,14 @@ def trace_coverage(findings: list[Any], results: list[ToolResult]) -> dict:
             numeric_evidence += 1
             if len(claims) > 1:
                 composite_evidence += 1
-            # 出处解析用与历史口径完全一致的规则：sql_id 落到 SUCCESS 的 SQL/freeform 步骤
-            resolved = bool(sql_id) and resolve_sql_source(sql_id, results) is not None
+            # 出处解析用与 unresolved_numeric_claims / acceptance_gate_recheck
+            # 一致的 any-tool 口径：sql_id 落到任意 SUCCESS 工具步骤（含
+            # dataset_profile / schema_search）即算有源。此前只认
+            # {sql_query, freeform}，导致真实基线 q_category_orders 里
+            # 引用 loop_s2 / loop_s4（dataset_profile 的 52/358/306/14.53）
+            # 的 9 条数值 claim 被误判成"无源"，gate 判 FAIL 而
+            # unresolved_numeric_claims 判空——两侧口径分裂。
+            resolved = bool(sql_id) and resolve_step_source(sql_id, results) is not None
             for c in claims:
                 total += 1
                 if not resolved:

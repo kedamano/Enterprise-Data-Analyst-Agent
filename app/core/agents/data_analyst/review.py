@@ -82,7 +82,7 @@ def run_review(state) -> dict[str, Any] | None:
     }
     try:
         llm = get_llm()
-        system = build_system_message("reviewer")
+        system = build_system_message("reviewer", with_persona=None)
         user = build_user_message(
             "请对 task_context 中的报告做同行评审，输出规定的 JSON。",
             payload,
@@ -158,7 +158,7 @@ def run_blind_review(state) -> dict[str, Any] | None:
     }
     try:
         llm = get_llm()
-        system = build_system_message("reviewer")
+        system = build_system_message("reviewer", with_persona=None)
         user = build_user_message(
             "请只根据 task_context 中的 evidence（不含 report）做**盲评**："
             "独立给出你会得出的结论与风险提示，输出规定的 JSON。",

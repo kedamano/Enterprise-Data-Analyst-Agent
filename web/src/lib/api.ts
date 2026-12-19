@@ -1279,9 +1279,21 @@ export interface ChartSpec {
   title?: string;
   x?: string;
   y?: string;
+    /**
+     * 业务展示名（区域/销售额…）。x/y 是**数据键**（label/value 等），绝不能当
+     * 轴名/图例给读者看——业务读者只认 display。
+     */
+    display?: { x?: string; y?: string };
   data?: Record<string, unknown>[];
   echarts_option?: Record<string, unknown>;
-  recharts?: { type?: string; data?: Record<string, unknown>[]; xKey?: string; yKeys?: string[] };
+  recharts?: {
+    type?: string;
+    data?: Record<string, unknown>[];
+    xKey?: string;
+    yKeys?: string[];
+    xLabel?: string;
+    yLabel?: string;
+  };
 }
 
 export interface ReportVizChart {

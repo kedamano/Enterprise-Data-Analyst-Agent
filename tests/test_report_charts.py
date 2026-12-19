@@ -182,6 +182,45 @@ def test_strip_charts_section_strips_trailing_section(env):
     assert strip_charts_section("# 正文") == "# 正文"
 
 
+def test_strip_charts_section_removes_all_duplicate_sections():
+    """旧报告常带**两组** `## 图表`（正文自带 + 嵌入追加）；两组都要剥掉。"""
+    from app.core.agents.data_analyst.charts import strip_charts_section
+
+    report = (
+        "# 报告\n\n正文一。\n\n## 图表\n\n![a](x/1.png)\n\n"
+        "## 图表\n\n![b](x/2.png)\n\n## 结论\n\n正文二。"
+    )
+    out = strip_charts_section(report)
+    assert "## 图表" not in out, "重复图表标题必须全部剥离"
+    assert out.startswith("# 报告") and "正文一。" in out
+    assert "## 结论" in out and "正文二。" in out, "图段之后的同级标题要保留"
+
+
+def test_embed_charts_never_emits_two_headings(env):
+    """自带一组图表段的报告，嵌入后全篇只能有一个 `## 图表`。"""
+    from app.core.agents.data_analyst.charts import collect_charts, embed_charts
+
+    p = _chart_file(env, "sales_chart.png")
+    charts = collect_charts(_state(_viz_result("viz_1", p, title="各区域营收")))
+    report = embed_charts("# 报告\n\n正文。\n\n## 图表\n\n![旧](x/old.png)", charts,
+                          session_id="d51_charts")
+    assert report.count("## 图表") == 1
+
+
+def test_old_english_field_names_are_localized():
+    """旧产物无 display spec 时，标题里的英文字段名要翻成中文业务词。"""
+    from app.core.agents.data_analyst.charts import _chart_display_title
+
+    title = _chart_display_title({"title": "total_rev（按region_name）"})
+    for raw in ("total_rev", "region_name", "value", "label", "revenue"):
+        assert raw not in title, f"业务读者不该看到字段名 {raw}: {title}"
+    assert "销售额" in title and "区域" in title
+    # display spec 优先
+    withspec = _chart_display_title(
+        {"title": "ignored", "chart_spec": {"display": {"x": "区域", "y": "销售额"}}})
+    assert withspec == "销售额（按区域）"
+
+
 def test_reporter_embeds_chart_into_final_report(env):
     """端到端：跑 reporter 节点，报告里必须有图引用。"""
     from app.core.agents.data_analyst.nodes import run_reporter
@@ -353,9 +392,12 @@ def test_frontend_renders_report_images():
 
     at = src.find("img:")
     assert at != -1, "报告里的 ![图](...) 必须被渲染，否则图内嵌只有后端一半"
-    # 只看 img 渲染器**自己的**那段（400 字足够覆盖一个 JSX 元素），
-    # 免得"文件里别处有 <img>"也算过——那是另一种假绿
-    block = src[at:at + 400]
+    # 只看 img 渲染器**自己的**那段：从 `img:` 到下一个渲染器键 `strong:`。
+    # 渲染器现在先判交互图（InteractiveChart）、再回退 `<img>`，所以固定 400
+    # 字窗口会漏掉回退分支——按渲染器边界切片，免得"文件别处的 <img>"假绿。
+    end = src.find("strong:", at)
+    block = src[at:end if end != -1 else at + 1600]
+    assert "InteractiveChart" in block, "命中 chart_spec 的图应升级成交互图"
     assert "<img" in block, "img 渲染器必须真的输出 <img>，否则 URL 只会以纯文本躺在报告里"
     assert "<a " not in block, "图不能被降级成链接（用户要看到图，不是再点一次）"
 

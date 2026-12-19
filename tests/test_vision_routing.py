@@ -45,6 +45,14 @@ def test_default_vision_routing_disabled():
     assert s.vision_routing_enabled is False
 
 
+def test_route_for_input_image_returns_vision():
+    from app.infrastructure.llm.stage_router import route_for_input
+
+    assert route_for_input(True, current_tier="heavy") == "vision"
+    assert route_for_input(False, current_tier="heavy") == "heavy"
+    assert route_for_input(False, current_tier="light") == "light"
+
+
 def test_stage_model_tier_vision_entry_exists():
     """开关关：vision stage 归 heavy tier（旧行为）。"""
     from app.infrastructure.llm.stage_router import _resolve_tier

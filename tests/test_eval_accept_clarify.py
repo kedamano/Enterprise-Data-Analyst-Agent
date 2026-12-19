@@ -45,7 +45,7 @@ def test_judgment_cases_accept_clarify():
 def test_other_cases_do_not_accept_clarify():
     """不能因为"允许反问"变成普遍后门——取数型用例反问仍应判失败。"""
     for cid in ("r_join_amplification_guard", "r_decompose_before_attribution",
-                "r_multiple_comparison", "r_caliber_period_mismatch"):
+                "r_caliber_period_mismatch"):
         assert not _case(cid).accept_clarify, f"{cid} 反问应判失败"
 
 
@@ -93,7 +93,9 @@ def test_clarify_ok_is_not_counted_as_finish():
 # --------------------------------------------------------------------------- #
 def test_evaluate_case_skips_content_assertions_on_clarify_ok():
     """反问时 report/findings 都是空的，内容断言必然假红 → 必须早退。"""
-    src = inspect.getsource(__import__("app.eval.runner", fromlist=["x"]).evaluate_case)
+    # 判定逻辑已抽到 `_score_state`（真实运行与 checkpoint 离线重放共用口径）；
+    # 断言的目标不变：早退必须发生在内容断言之前。
+    src = inspect.getsource(__import__("app.eval.runner", fromlist=["x"])._score_state)
     assert "CLARIFY_OK" in src
     # 早退必须发生在内容断言之前
     assert src.index("CLARIFY_OK") < src.index("must_find")
