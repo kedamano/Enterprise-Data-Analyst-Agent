@@ -26,14 +26,21 @@ hook、重试、审计、上下文裁剪全部生效。本模块只负责"让模
 from __future__ import annotations
 
 import logging
+import json
 import re
 import time
 from typing import Any, Callable, Optional
 
 from ....config import get_settings
 from .state import AgentState
+from ..harness.capability import (
+    RunTrajectory, validate_finish_reason, get_tool_registry,
+)
 
 logger = logging.getLogger("da.agents.agent_loop")
+
+# 轨迹记录目录（runs/<时间戳>/ 下保存 answer.md + messages.json）
+_TRAJECTORY_ENABLED = True
 
 # 编排工具（ORCH/01）：把原六节点流水线的每个节点暴露成模型可调用的工具。
 # 模型在单循环里自主决定"先规划 / 再执行 / 再分析 / 再反思 / 交付"，节点不再是
@@ -694,6 +701,15 @@ def run_agent_loop(
     if not hasattr(llm, "complete_with_tools"):
         return None
 
+    # 运行轨迹记录（agent-loop-run §I.5）：runs/<时间戳>/ 下保存 answer.md + messages.json
+    trajectory = RunTrajectory() if _TRAJECTORY_ENABLED else None
+    if trajectory is not None:
+        trajectory.append({
+            "role": "system",
+            "content": _SYSTEM,
+            "ts": time.time(),
+        })
+
     tool_names = _available_tools(state)
     tools = _openai_tools(tool_names)
     if not tools:
@@ -768,12 +784,18 @@ def run_agent_loop(
                         state.metadata["agent_loop"] = {
                             "iterations": i, "ended": "wall_deadline_best_effort",
                         }
+                        if trajectory is not None:
+                            trajectory.set_final(state.report or "", "wall_deadline_best_effort")
+                            trajectory.persist()
                         return state
                     state.status = "FAILED"
                     state.error = state.metadata["agent_loop_wall_deadline_message"]
                     state.metadata["agent_loop"] = {
                         "iterations": i, "ended": "wall_deadline_failed",
                     }
+                    if trajectory is not None:
+                        trajectory.set_final(state.report or "", "wall_deadline_failed")
+                        trajectory.persist()
                     return state
             state.metadata["agent_loop_iteration"] = i
             task_context = {
@@ -864,6 +886,42 @@ def run_agent_loop(
             result = _decide(_SYSTEM, user, turn_tools, iteration=i)
             calls = result.get("tool_calls") or []
             content = result.get("content") or ""
+            finish_reason = result.get("finish_reason")
+
+            # agent-loop-run §I.5：运行轨迹记录——模型回复追加到 messages（含 finish_reason）
+            if trajectory is not None:
+                trajectory.append({
+                    "role": "assistant",
+                    "content": content,
+                    "tool_calls": calls or None,
+                    "finish_reason": finish_reason,
+                    "iteration": i,
+                    "ts": time.time(),
+                })
+
+            # agent-loop-run §I.2/CE-004：只接受 stop 和 tool_calls 两种结束状态，
+            # 拒绝截断/被拒输出，避免将不完整输出误当作完整结果。
+            if finish_reason is not None and not validate_finish_reason(finish_reason):
+                state.metadata["agent_loop_invalid_finish_reason"] = finish_reason
+                logger.warning(
+                    "agent loop 第 %d 轮：finish_reason=%s 非正常结束（非 stop/tool_calls），拒绝",
+                    i, finish_reason,
+                )
+                if _has_data_evidence(state) and _best_effort_deliver(state):
+                    state.metadata["agent_loop"] = {
+                        "iterations": i, "ended": "invalid_finish_reason_best_effort",
+                    }
+                    if trajectory is not None:
+                        trajectory.set_final(state.report or "", "invalid_finish_reason_best_effort")
+                        trajectory.persist()
+                    return state
+                state.status = "FAILED"
+                state.error = f"agent loop 第 {i} 轮模型输出未正常结束（finish_reason={finish_reason}）"
+                state.metadata["agent_loop"] = {"iterations": i, "ended": "invalid_finish_reason"}
+                if trajectory is not None:
+                    trajectory.set_final(state.report or "", "invalid_finish_reason")
+                    trajectory.persist()
+                return state
 
             if not calls:
                 # 模型不再调工具：若有内容则视作报告，否则视为放弃
@@ -875,10 +933,16 @@ def run_agent_loop(
                     state.report = content
                     state.status = "REPORT"
                     state.metadata["agent_loop"] = {"iterations": i, "ended": "content"}
+                    if trajectory is not None:
+                        trajectory.set_final(content, "content")
+                        trajectory.persist()
                     return state
                 state.status = "FAILED"
                 state.error = f"agent loop 第 {i} 轮模型既不调工具也无内容"
                 state.metadata["agent_loop"] = {"iterations": i, "ended": "no_action"}
+                if trajectory is not None:
+                    trajectory.set_final(state.report or "", "no_action")
+                    trajectory.persist()
                 return state
 
             # 每轮只执行第一个 tool_call（单循环语义：一步一决策）
@@ -912,6 +976,9 @@ def run_agent_loop(
                         state.metadata["agent_loop"] = {
                             "iterations": i, "ended": "unnamed_breaker_best_effort",
                         }
+                        if trajectory is not None:
+                            trajectory.set_final(state.report or "", "unnamed_breaker_best_effort")
+                            trajectory.persist()
                         return state
                     state.status = "FAILED"
                     state.error = (
@@ -920,6 +987,9 @@ def run_agent_loop(
                     state.metadata["agent_loop"] = {
                         "iterations": i, "ended": "unnamed_breaker",
                     }
+                    if trajectory is not None:
+                        trajectory.set_final(state.report or "", "unnamed_breaker")
+                        trajectory.persist()
                     return state
                 state.metadata["agent_loop_unresolved_call"] = {
                     "iteration": i, "available": available,
@@ -947,6 +1017,9 @@ def run_agent_loop(
                 state.report = str(args.get("report") or content or "")
                 state.status = "REPORT"
                 state.metadata["agent_loop"] = {"iterations": i, "ended": FINISH_TOOL}
+                if trajectory is not None:
+                    trajectory.set_final(state.report, FINISH_TOOL)
+                    trajectory.persist()
                 logger.info("agent loop 在第 %d 轮交付报告", i)
                 return state
 
@@ -963,6 +1036,22 @@ def run_agent_loop(
             tr = execute_tool(step_id, name, args, session_id=state.session_id)
             state.tool_results.append(tr)
             state.current_step_index = i
+
+            # agent-loop-run §I.3：工具结果以 role:tool + tool_call_id 关联写回，
+            # 供模型下一步决策使用（工具执行完成 ≠ 信息进入上下文，必须实际加入本轮输入）。
+            call_id = call.get("id") or call.get("tool_call_id") or step_id
+            if trajectory is not None:
+                trajectory.append({
+                    "role": "tool",
+                    "tool_call_id": call_id,
+                    "content": json.dumps(
+                        {"status": tr.status, "output": tr.output, "error": tr.error},
+                        ensure_ascii=False,
+                    ),
+                    "tool": tr.tool,
+                    "iteration": i,
+                    "ts": time.time(),
+                })
 
             # 收敛护栏：统计连续同名数据工具；达阈值则提示收敛 + 下一轮临时移除该工具。
             if name == consecutive_tool:
@@ -995,8 +1084,14 @@ def run_agent_loop(
             state.status = "FAILED"
             state.error = f"agent loop 达到最大迭代数（{max_iter}）未交付报告"
         state.metadata["agent_loop"] = {"iterations": max_iter, "ended": ended}
+        if trajectory is not None:
+            trajectory.set_final(state.report or "", ended)
+            trajectory.persist()
         return state
     except Exception as exc:  # noqa: BLE001 — fail-open：循环故障交回现有流水线
         logger.warning("agent loop 异常（fail-open，回落现有流水线）: %s", exc)
         state.metadata["agent_loop_error"] = str(exc)[:300]
+        if trajectory is not None:
+            trajectory.set_final(state.report or "", "exception")
+            trajectory.persist()
         return None
