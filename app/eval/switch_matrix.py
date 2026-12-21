@@ -455,6 +455,12 @@ def run_matrix(mode: str = "real", ids: list[str] | None = None,
                     if c.get("status") not in ("SKIPPED", "DEGRADED", "CLARIFY_OK")
                     and not c.get("assertions_ok", True)
                 ])
+                # 测量诚信：real 模式下 quota/限流会让 runner 静默降级成 mock
+                # （DEGRADED）。这些行**不计分**，矩阵必须把"降级剔除"带出来，
+                # 否则 quota 耗尽的一批 mock 结果会被误报成真实模型的收益（违背
+                # 铁律 6："无 key/限流前不得声称已达标"）。
+                degraded_excluded = int(metrics.get("degraded_excluded") or 0)
+                real_evidence_ok = not degraded_excluded
                 rows.append({
                     "combo": combo.name,
                     "flags": _flag_labels(combo),
@@ -465,6 +471,9 @@ def run_matrix(mode: str = "real", ids: list[str] | None = None,
                     "traceability_rate": metrics.get("traceability_rate"),
                     "hallucination_rate": metrics.get("hallucination_rate"),
                     "badcases": badcases,
+                    # 降级剔除数 > 0 → 该组合的分数含 mock 降级，**不能作为开关收益证据**
+                    "degraded_excluded": degraded_excluded,
+                    "real_evidence_ok": real_evidence_ok,
                     "cost_usd": metrics.get("cost_estimate_usd"),
                     "avg_duration_s": metrics.get("avg_duration_s"),
                     "tokens_total": metrics.get("tokens_total"),
@@ -543,8 +552,8 @@ def render_markdown(result: dict[str, Any]) -> str:
         f"　套件：{result.get('suite', 'all')}"
         f"　时间：{result['generated_at']}",
         "",
-        "| 组合 | 开关 | finish率 | 溯源率 | 幻觉率 | badcase | 成本USD | 平均耗时s | 误报率 | 漏报率 | 状态 |",
-        "|---|---|---|---|---|---|---|---|---|---|---|",
+        "| 组合 | 开关 | finish率 | 溯源率 | 幻觉率 | badcase | 成本USD | 平均耗时s | 误报率 | 漏报率 | 降级剔除 | 状态 |",
+        "|---|---|---|---|---|---|---|---|---|---|---|---|",
     ]
     for r in result["rows"]:
         def _c(v):
@@ -552,15 +561,27 @@ def render_markdown(result: dict[str, Any]) -> str:
         if not r.get("ok"):
             lines.append(
                 f"| {r['combo']} | {r['flags']} | — | — | — | — | — | "
-                f"{r['wall_s']} | — | — | ERROR: {r['error']} |")
+                f"{r['wall_s']} | — | — | — | ERROR: {r['error']} |")
             continue
+        degraded_excluded = int(r.get("degraded_excluded") or 0)
+        real_ok = bool(r.get("real_evidence_ok", True))
+        if degraded_excluded > 0:
+            # quota/限流导致降级成 mock 的组合：分数含 mock，不能当作真实收益证据
+            status = f"⚠️ DEGRADED（mock降级 {degraded_excluded} 条，非真实模型）"
+        elif real_ok:
+            status = "ok（真实模型）"
+        else:
+            status = "ok"
         lines.append(
             f"| {r['combo']} | {r['flags']} | {_c(r['finish_rate'])} | "
             f"{_c(r['traceability_rate'])} | {_c(r['hallucination_rate'])} | "
             f"{r['badcases']} | {_c(r['cost_usd'])} | {r['avg_duration_s']} | "
             f"{_c(r['accept_false_positive_rate'])} | "
-            f"{_c(r.get('accept_false_negative_rate'))} | ok |")
-    lines += ["", "> 比率 '—' = 未定义（分母 0），不是 0。mock 模式不证明真实收益。"]
+            f"{_c(r.get('accept_false_negative_rate'))} | "
+            f"{degraded_excluded} | {status} |")
+    lines += ["", "> 比率 '—' = 未定义（分母 0），不是 0。mock 模式不证明真实收益。",
+              "> **DEGRADED** 列 > 0：本组合因上游 429/限流/额度耗尽降级成 mock，"
+              "其指标不能作为开关收益证据（重跑前请先恢复 API 额度）。"]
     return "\n".join(lines)
 
 
