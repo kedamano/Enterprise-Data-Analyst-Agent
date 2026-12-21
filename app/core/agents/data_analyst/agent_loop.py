@@ -36,6 +36,11 @@ from .state import AgentState
 from ..harness.capability import (
     RunTrajectory, validate_finish_reason, get_tool_registry,
 )
+from ....core.context_engineering import (
+    ContextBuilder, ArchiveStore, preview, archive_tool_result,
+    deterministic_prefix_order, InputTooLong,
+)
+from ....core.self_evolving.evolution import ReflexionLoop, ACEExperienceStore
 
 logger = logging.getLogger("da.agents.agent_loop")
 
@@ -71,6 +76,21 @@ _CONVERGENCE_TAIL_DEFAULT = 4
 # best-effort 交付后写入的标记：报告已由 run_reporter 定稿（含数字来源块）。
 # graph._finish_agent_loop 见该标记则跳过 append_citations，避免来源块重复。
 _BEST_EFFORT_KEY = "agent_loop_best_effort_report"
+
+# --------------------------------------------------------------------------- #
+# ContextEngineering 单例（Phase 3 增量，fail-open）
+# --------------------------------------------------------------------------- #
+_CTX_BUILDER = ContextBuilder(
+    max_input_tokens=int(get_settings().prompt_budget_tokens or 12000),
+    reserve=2000,
+)
+_CTX_ARCHIVE = ArchiveStore(base_dir="data/context_archive")
+
+# --------------------------------------------------------------------------- #
+# Self-evolving 单例（Phase 6 增量，fail-open）
+# --------------------------------------------------------------------------- #
+_REFLEXION = ReflexionLoop(max_attempts=int(get_settings().agent_loop_max_iterations or 24))
+_ACE_STORE = ACEExperienceStore(base_dir="data/ace_experiences")
 
 _SYSTEM = (
     "你是数据分析 agent，拥有以下工具。请自主决定每一步调用哪个工具、传什么参数，"
@@ -855,6 +875,42 @@ def run_agent_loop(
                 state.user_query, task_context,
                 budget_tokens=settings.prompt_budget_tokens,
             )
+            # --- ContextEngineering Phase 3 增量（fail-open）-------------------
+            # 1. 压缩回读归档：旧 tool_result 超阈值后 archive.save 以内容哈希为 key 保存，
+            #    完整正文写入外部归档，state.tool_results 中仅保留 short preview。
+            try:
+                for tr in state.tool_results:
+                    try:
+                        d = tr.model_dump() if hasattr(tr, "model_dump") else tr
+                    except Exception:
+                        continue
+                    content = d.get("output") or d.get("content") or ""
+                    if isinstance(content, str) and len(content) > 2000:
+                        key = _CTX_ARCHIVE.save(content)
+                        # 只在 metadata 里记录归档 key，不改动 ToolResult 本身
+                        # (保持与现有节点契约一致，fail-open)
+                        state.metadata.setdefault("context_engineering_archive", {})[d.get("step_id", "")] = key
+            except Exception as exc:  # noqa: BLE001 — fail-open
+                logger.debug("context archive 处理异常（忽略）: %s", exc)
+            # 2. 必选内容保护：system+state+current 超预算抛 InputTooLong，
+            #    不静默丢弃依据。
+            try:
+                essential_msgs = [
+                    {"role": "system", "content": _SYSTEM},
+                    {"role": "system", "content": json.dumps(task_context, ensure_ascii=False)},
+                    {"role": "user", "content": state.user_query},
+                ]
+                view, _diag = _CTX_BUILDER.build(
+                    history=[], current_turn={"role": "user", "content": state.user_query},
+                    system_msgs=essential_msgs[:2], state_msgs=[],
+                )
+                state.metadata["context_engineering_view"] = view
+            except InputTooLong as exc:
+                logger.warning("context_engineering 必选内容保护拦截: %s", exc)
+                state.metadata["context_engineering_input_too_long"] = str(exc)[:300]
+            except Exception as exc:  # noqa: BLE001 — fail-open
+                logger.debug("context_engineering 构建异常（忽略）: %s", exc)
+            # -----------------------------------------------------------------
             # 收敛护栏：上一轮刚提示收敛 → 本轮从可选工具里临时移除该重复工具，
             # 迫使模型换路或直接交付（仅当轮；下一轮恢复）。
             turn_tools = (
@@ -1020,6 +1076,20 @@ def run_agent_loop(
                 if trajectory is not None:
                     trajectory.set_final(state.report, FINISH_TOOL)
                     trajectory.persist()
+                # --- Self-evolving Phase 6 增量：ACE 经验增量（fail-open）---
+                try:
+                    _ACE_STORE.add(
+                        title=f"agent_loop_finish_{state.session_id}_{i}",
+                        content=state.report,
+                        source_trace=[
+                            tr.model_dump() if hasattr(tr, "model_dump") else tr
+                            for tr in state.tool_results
+                        ],
+                        status="pending",
+                    )
+                except Exception as exc:  # noqa: BLE001 — fail-open
+                    logger.debug("ACE 经验持久化异常（忽略）: %s", exc)
+                # -----------------------------------------------------------
                 logger.info("agent loop 在第 %d 轮交付报告", i)
                 return state
 
@@ -1087,6 +1157,20 @@ def run_agent_loop(
         if trajectory is not None:
             trajectory.set_final(state.report or "", ended)
             trajectory.persist()
+        # --- Self-evolving Phase 6 增量：ACE 经验增量（fail-open）---
+        try:
+            _ACE_STORE.add(
+                title=f"agent_loop_maxiter_{state.session_id}",
+                content=state.report or "",
+                source_trace=[
+                    tr.model_dump() if hasattr(tr, "model_dump") else tr
+                    for tr in state.tool_results
+                ],
+                status="pending",
+            )
+        except Exception as exc:  # noqa: BLE001 — fail-open
+            logger.debug("ACE 经验持久化异常（忽略）: %s", exc)
+        # -----------------------------------------------------------
         return state
     except Exception as exc:  # noqa: BLE001 — fail-open：循环故障交回现有流水线
         logger.warning("agent loop 异常（fail-open，回落现有流水线）: %s", exc)

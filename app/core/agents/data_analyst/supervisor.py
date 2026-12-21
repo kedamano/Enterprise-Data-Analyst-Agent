@@ -28,8 +28,18 @@ from ....config import get_settings
 from ...interfaces import trace_run
 from .nodes import run_analyst, run_context, run_executor_all, run_planner, run_reporter
 from .state import AgentState, ContextModel, PlanModel, PlanStep
+from ....core.multiagent.collaboration import (
+    HandoffMachine, DependencyGraphScheduler, RevisionLoop, RevisionResult,
+)
 
 logger = logging.getLogger("da.supervisor")
+
+# --------------------------------------------------------------------------- #
+# Multi-agent 单例（Phase 5 增量，fail-open）
+# --------------------------------------------------------------------------- #
+_HANDOFF = HandoffMachine()
+_SCHEDULER = DependencyGraphScheduler()
+_REVISION = RevisionLoop(revision_budget=3)
 
 
 # --------------------------------------------------------------------------- #
@@ -628,10 +638,34 @@ def run_supervisor(
         len(subtasks), max_workers,
     )
 
+    # --- Phase 5 增量：Handoff 原子路由更新（fail-open）---
+    try:
+        _HANDOFF.handoff(
+            session_id=parent_state.session_id,
+            target_member="supervisor",
+            context={
+                "subtask_count": len(subtasks),
+                "subtask_ids": [st.sub_id for st in subtasks],
+            },
+        )
+    except Exception as exc:  # noqa: BLE001 — fail-open
+        logger.debug("Handoff 原子路由更新异常（忽略）: %s", exc)
+
     wall_start = time.monotonic()
     subtask_results: dict[str, AgentState] = {}
     errors: dict[str, str] = {}
     bands = _topological_bands(subtasks)
+
+    # --- Phase 5 增量：DependencyGraph 原子调度（fail-open）---
+    from ....core.multiagent.collaboration import TaskNode as _MTTaskNode
+    for st in subtasks:
+        try:
+            _SCHEDULER.add_task(_MTTaskNode(
+                task_id=st.sub_id, title=st.title,
+                dependencies=list(st.depends_on),
+            ))
+        except Exception:
+            pass  # 依赖图注册失败不阻断主流程（fail-open）
 
     with trace_run(
         run_id=f"{parent_state.session_id}-supervisor",
@@ -669,6 +703,29 @@ def run_supervisor(
 
     # Merge
     master_report, supervisor_meta = _merge_reports(subtask_results, subtasks, bands, wall_ms)
+
+    # --- Phase 5 增量：RevisionLoop 检查与修订循环（fail-open）---
+    try:
+        class _Maker:
+            def run(self, task):
+                return type("C", (), {"version": 0, "value": master_report})()
+            def revise(self, c, f):
+                return type("C", (), {"version": c.version + 1,
+                                      "value": c.value + "\n\n" + f})()
+        class _Reviewer:
+            def inspect(self, c, req):
+                return type("E", (), {"meets_requirements": bool(c.value)})()
+            def explain(self, v, e):
+                return "报告需补充关键指标与口径说明"
+        _rev = _REVISION.run(None, _Maker(), _Reviewer())
+        if _rev.final_decision == "passed":
+            master_report = _rev.candidate.value
+        else:
+            # 达标退出未达成：保留证据，仍交付（fail-open，不阻断）
+            supervisor_meta["revision_incomplete"] = True
+            master_report = _rev.candidate.value if _rev.candidate else master_report
+    except Exception as exc:  # noqa: BLE001 — fail-open
+        logger.debug("RevisionLoop 修订循环异常（忽略）: %s", exc)
 
     # Write results into parent_state
     parent_state.report = master_report

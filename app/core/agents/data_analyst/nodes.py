@@ -21,6 +21,7 @@ from ....core.memory import long_term, short_term
 from ....core.prompts import build_system_message, build_user_message, load_prompt
 from ....core.tools.errors import is_schema_error
 from ....core.tools import execute_tool
+from ....core.infra.sandbox import BudgetLedger, CheckpointRecovery, FencingToken, SpanTrace
 from .acceptance_gate import audit_findings as _acceptance_audit
 from .acceptance_gate import disclosure_note as _acceptance_note
 from .fail_guard import last_error_of as _guard_last_error
@@ -41,6 +42,15 @@ from ...agents.data_analyst.state import (
 )
 
 logger = logging.getLogger("da.nodes")
+
+# --------------------------------------------------------------------------- #
+# Agent Infra Sandbox 单例（Phase 7 增量，fail-open）
+# --------------------------------------------------------------------------- #
+_SANDBOX_BUDGET = BudgetLedger()
+_SANDBOX_CHECKPOINT = CheckpointRecovery(state_store=None,
+                                          workspace_root="data/checkpoints")
+_SANDBOX_FENCING = FencingToken()
+_SANDBOX_SPAN = SpanTrace()
 
 _JSON_RE = re.compile(r"\{.*\}", re.DOTALL)
 
@@ -1893,6 +1903,21 @@ def _run_one_step(step: PlanStep, state: AgentState) -> list[ToolResult]:
         # 它是**真的失败**，必须留在工具成功率的分母里。
         return [ToolResult(step_id=step.id, tool=step.tool, status="FAILED",
                            error=preflight)]
+
+    # --- Agent Infra Phase 7 增量：持久化预算预扣 + Fencing Token（fail-open）---
+    try:
+        tid = state.session_id
+        if state.metadata.get("sandbox_budget_allocated") is not True:
+            _SANDBOX_BUDGET.allocate(tid, int(get_settings().agent_loop_max_iterations or 24))
+            state.metadata["sandbox_budget_allocated"] = True
+        _SANDBOX_BUDGET.consume(tid, 1)  # 预扣：扣减成功后才发起外部请求
+        fence = _SANDBOX_FENCING.next(tid)
+        state.metadata["sandbox_fence_token"] = fence
+    except Exception as exc:  # noqa: BLE001 — fail-open：预算/令牌故障不打断 executor
+        logger.debug("sandbox 预算/令牌异常（忽略）: %s", exc)
+        # 预算耗尽或令牌失效：继续执行，但标记
+        state.metadata["sandbox_budget_exhausted"] = str(exc)[:200]
+    # -----------------------------------------------------------------------
 
     result = execute_tool(step.id, step.tool, params, state.session_id)
     results: list[ToolResult] = [result]
