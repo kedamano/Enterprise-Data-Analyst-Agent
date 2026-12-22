@@ -212,24 +212,26 @@ export function ProvidersView() {
                     </div>
                   </div>
 
-                  {/* Model list */}
+                  {/* Model list：容器限高滚动，标签限宽截断，避免长模型名撑爆/叠压卡片 */}
                   {p.available_models.length > 0 && (
-                    <div className="mt-2 flex flex-wrap gap-1">
-                      {p.available_models.map((m) => (
-                        <button
-                          key={m}
-                          onClick={() => handleActivate(p.id, m)}
-                          disabled={activateLoading}
-                          className={`rounded px-1.5 py-0.5 text-micro transition ${
-                            live?.model === m && isActive
-                              ? "bg-brand text-white"
-                              : "bg-brand-soft text-brand-hover hover:bg-brand-soft"
-                          }`}
-                          title={`Activate with model: ${m}`}
-                        >
-                          {m}
-                        </button>
-                      ))}
+                    <div className="mt-2 max-h-44 overflow-y-auto rounded-control bg-canvas/50 p-1">
+                      <div className="flex flex-wrap gap-1">
+                        {p.available_models.map((m) => (
+                          <button
+                            key={m}
+                            onClick={() => handleActivate(p.id, m)}
+                            disabled={activateLoading}
+                            className={`max-w-[12rem] truncate rounded px-1.5 py-0.5 text-left text-micro transition ${
+                              live?.model === m && isActive
+                                ? "bg-brand text-white"
+                                : "bg-brand-soft text-brand-hover hover:bg-brand-soft"
+                            }`}
+                            title={`Activate with model: ${m}`}
+                          >
+                            {m}
+                          </button>
+                        ))}
+                      </div>
                     </div>
                   )}
 
