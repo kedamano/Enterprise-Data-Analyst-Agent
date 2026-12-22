@@ -23,10 +23,6 @@
 - 📊 **Enterprise guardrails**: Acceptance gate, caliber registry, read-only SQL with AST guards, sandboxed Python, RBAC, audit, DLP redaction, and HITL confirmation — all fail-closed by design.
 - 📦 **Deliverable reports**: Structured visualization reports (ECharts / Recharts), evidence export (ZIP / PDF), knowledge base, skills, and MCP integrations — all open and extensible.
 
-<p align="center" width="100%">
-<img src="docs/images/ui-report.png" alt="report" style="width: 80%; min-width: 300px; display: block; margin: auto;">
-</p>
-
 <h2 align="center">Welcome to Your Enterprise Data Analysis Console</h2>
 
 <p align="center">
@@ -54,9 +50,6 @@
 ### DA Console (WebUI)
 
 <p align="center" width="100%">
-<img src="docs/images/ui-home.png" alt="home" style="width: 80%; min-width: 300px; display: block; margin: auto;">
-</p>
-<p align="center" width="100%">
 Ask a business question; the agent plans, queries, analyzes, and delivers a grounded report.
 </p>
 
@@ -69,17 +62,11 @@ Ask a business question; the agent plans, queries, analyzes, and delivers a grou
 ### Run Timeline (Live Execution)
 
 <p align="center" width="100%">
-<img src="docs/images/ui-run-timeline.png" alt="run timeline" style="width: 80%; min-width: 300px; display: block; margin: auto;">
-</p>
-<p align="center" width="100%">
 Every tool call streams live: schema discovery → SQL → Python analysis → report.
 </p>
 
 ### Structured Visualization Report
 
-<p align="center" width="100%">
-<img src="docs/images/ui-findings.png" alt="findings" style="width: 80%; min-width: 300px; display: block; margin: auto;">
-</p>
 <p align="center" width="100%">
 Reports carry chart specs, evidence tables, and claim-level grounding — not just Markdown.
 </p>
