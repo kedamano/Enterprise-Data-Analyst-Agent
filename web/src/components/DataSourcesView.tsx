@@ -23,11 +23,11 @@ import {
 } from "@/lib/api";
 
 const DIALECT_META: Record<string, { label: string; cls: string }> = {
-  sqlite: { label: "SQLite", cls: "bg-canvas text-ink-2" },
+  sqlite: { label: "SQLite", cls: "bg-brand-soft text-brand-hover" },
   postgresql: { label: "PostgreSQL", cls: "bg-brand-soft text-brand" },
   postgres: { label: "PostgreSQL", cls: "bg-brand-soft text-brand" },
   mysql: { label: "MySQL", cls: "bg-attention-soft text-attention" },
-  unknown: { label: "未知类型", cls: "bg-canvas text-ink-3" },
+  unknown: { label: "未知类型", cls: "bg-brand-soft text-brand-hover" },
 };
 
 type Dialect = DataSourceForm["dialect"];
@@ -95,7 +95,7 @@ export function DataSourcesView() {
   return (
     <div className="flex h-full min-h-0 flex-col bg-paper">
       {/* 页头 */}
-      <div className="flex h-14 shrink-0 items-center gap-2.5 border-b border-rule bg-white px-6">
+      <div className="flex h-14 shrink-0 items-center gap-2.5 border-b border-brand-border bg-paper px-6">
         <Database className="h-5 w-5 text-verified" />
         <h1 className="text-heading font-semibold text-ink">数据源</h1>
         <span className="text-small text-ink-3">
@@ -106,7 +106,7 @@ export function DataSourcesView() {
             <span
               className={`rounded-full border px-3 py-1 text-small ${
                 llmOk
-                  ? "border-rule bg-canvas text-ink-2"
+                  ? "border-brand-border bg-brand-soft text-brand-hover"
                   : "border-attention bg-attention-soft text-attention"
               }`}
             >
@@ -121,7 +121,7 @@ export function DataSourcesView() {
           </button>
           <button
             onClick={() => void load()}
-            className="grid h-9 w-9 place-items-center rounded-control border border-rule text-ink-3 transition hover:bg-canvas hover:text-ink"
+            className="grid h-9 w-9 place-items-center rounded-control border border-brand-border text-ink-3 transition hover:bg-brand-soft hover:text-brand-hover"
             title="刷新"
             aria-label="刷新数据源"
           >
@@ -152,7 +152,7 @@ export function DataSourcesView() {
           </div>
 
           {(conns ?? []).length === 0 && !loading ? (
-            <div className="rounded-panel border border-dashed border-rule-strong bg-white px-6 py-12 text-center">
+            <div className="rounded-panel border border-dashed border-brand bg-brand-soft px-6 py-12 text-center">
               <Plug className="mx-auto h-9 w-9 text-ink-3" />
               <p className="mt-3 text-body font-medium text-ink-2">还没有数据源</p>
               <p className="mt-1.5 text-small text-ink-3">
@@ -168,7 +168,7 @@ export function DataSourcesView() {
                 return (
                   <div
                     key={c.name}
-                    className="flex flex-col rounded-panel border border-rule bg-white p-5"
+                    className="flex flex-col rounded-panel da-card p-5"
                   >
                     <div className="flex items-start gap-3">
                       <span className="grid h-10 w-10 shrink-0 place-items-center rounded-panel bg-verified-soft text-verified ring-1 ring-verified">
@@ -190,7 +190,7 @@ export function DataSourcesView() {
                             </span>
                           )}
                           {c.readonly && (
-                            <span className="inline-flex items-center gap-1 rounded-control bg-canvas px-2 py-0.5 text-small text-ink-3">
+                            <span className="inline-flex items-center gap-1 rounded-control bg-paper px-2 py-0.5 text-small text-ink-3">
                               <Lock className="h-3.5 w-3.5" /> 只读
                             </span>
                           )}
@@ -341,7 +341,7 @@ function NewConnectionModal({
 
   const labelCls = "block text-small font-medium text-ink-2";
   const inputCls =
-    "mt-1.5 w-full rounded-control border border-rule bg-white px-3 py-2 text-small text-ink-2 outline-none transition placeholder:text-ink-3 focus:border-brand focus:ring-2 focus:ring-brand";
+    "mt-1.5 w-full rounded-control da-card px-3 py-2 text-small text-ink-2 outline-none transition placeholder:text-ink-3 focus:border-brand focus:ring-2 focus:ring-brand";
 
   return (
     <div
@@ -354,9 +354,9 @@ function NewConnectionModal({
         role="dialog"
         aria-modal="true"
         aria-label="新建连接"
-        className="w-full max-w-md rounded-panel border border-rule bg-white shadow-2xl"
+        className="w-full max-w-md rounded-panel da-card shadow-2xl"
       >
-        <div className="flex items-center gap-2.5 border-b border-rule px-6 py-4">
+        <div className="flex items-center gap-2.5 border-b border-brand-border px-6 py-4">
           <Plug className="h-5 w-5 text-brand" />
           <h2 className="text-heading font-semibold text-ink">新建连接</h2>
         </div>
@@ -499,11 +499,11 @@ function NewConnectionModal({
           </p>
         </div>
 
-        <div className="flex items-center gap-2 border-t border-rule bg-canvas px-6 py-3.5">
+        <div className="flex items-center gap-2 border-t border-brand-border bg-paper px-6 py-3.5">
           <button
             onClick={() => void runTest()}
             disabled={testing || saving}
-            className="inline-flex items-center gap-1.5 rounded-control border border-rule bg-white px-3.5 py-2 text-small font-medium text-ink-2 transition hover:border-brand hover:text-brand disabled:opacity-50"
+            className="inline-flex items-center gap-1.5 rounded-control da-card px-3.5 py-2 text-small font-medium text-ink-2 transition hover:border-brand hover:text-brand disabled:opacity-50"
           >
             {testing ? <Loader2 className="h-4 w-4 animate-spin" /> : <Plug className="h-4 w-4" />}
             测试连接
@@ -511,7 +511,7 @@ function NewConnectionModal({
           <div className="ml-auto flex items-center gap-2">
             <button
               onClick={onClose}
-              className="rounded-control px-3.5 py-2 text-small text-ink-3 transition hover:text-ink-2"
+              className="rounded-control px-3.5 py-2 text-small text-ink-3 transition hover:text-brand-hover"
             >
               取消
             </button>

@@ -70,7 +70,7 @@ export function FeedbackWidget({ sessionId }: { sessionId: string }) {
   // 已反馈 + 不在编辑模式：显示简洁的"已反馈"状态
   if (submitted && !editingExisting) {
     return (
-      <div className="mt-4 rounded-panel border border-rule bg-canvas/40 px-4 py-3">
+      <div className="mt-4 rounded-panel border border-brand-border bg-brand-soft/40 px-4 py-3">
         <div className="flex items-center justify-between">
           <span className="text-micro text-verified font-medium">
             已感谢您的反馈
@@ -87,7 +87,7 @@ export function FeedbackWidget({ sessionId }: { sessionId: string }) {
   }
 
   return (
-    <div className="mt-4 rounded-panel border border-rule bg-canvas/40 px-4 py-3">
+    <div className="mt-4 rounded-panel border border-brand-border bg-brand-soft/40 px-4 py-3">
       <div className="mb-2 text-micro font-medium text-ink-2">
         这个分析结果对你有帮助吗？
       </div>
@@ -101,7 +101,7 @@ export function FeedbackWidget({ sessionId }: { sessionId: string }) {
             ${
               rating === 1
                 ? "border-verified bg-verified/10 text-verified"
-                : "border-rule bg-white text-ink-2 hover:border-verified/50 hover:text-verified"
+                : "border-brand-border bg-paper text-brand-hover hover:border-verified/50 hover:text-verified"
             }
             disabled:opacity-50`}
         >
@@ -115,7 +115,7 @@ export function FeedbackWidget({ sessionId }: { sessionId: string }) {
             ${
               rating === -1
                 ? "border-danger bg-danger/10 text-danger"
-                : "border-rule bg-white text-ink-2 hover:border-danger/50 hover:text-danger"
+                : "border-brand-border bg-paper text-brand-hover hover:border-danger/50 hover:text-danger"
             }
             disabled:opacity-50`}
         >
@@ -135,7 +135,7 @@ export function FeedbackWidget({ sessionId }: { sessionId: string }) {
             onChange={(e) => setComment(e.target.value)}
             maxLength={500}
             placeholder="说几句具体的（哪里好 / 哪里不准 / 缺什么）……"
-            className="w-full resize-none rounded-control border border-rule bg-white px-3 py-2 text-body text-ink-1 placeholder:text-ink-3 focus:border-brand focus:outline-none focus:ring-1 focus:ring-brand/30"
+            className="w-full resize-none rounded-control da-card px-3 py-2 text-body text-ink-1 placeholder:text-ink-3 focus:border-brand focus:outline-none focus:ring-1 focus:ring-brand/30"
             rows={3}
           />
           <div className="mt-2 flex items-center justify-between">

@@ -32,9 +32,9 @@ export function CommandPalette({
       open={open}
       onOpenChange={setOpen}
       label="命令面板"
-      className="fixed left-1/2 top-1/4 z-[100] w-full max-w-lg -translate-x-1/2 rounded-panel border border-rule bg-white/95 shadow-2xl backdrop-blur"
+      className="fixed left-1/2 top-1/4 z-[100] w-full max-w-lg -translate-x-1/2 rounded-panel da-card/95 shadow-2xl backdrop-blur"
     >
-      <div className="border-b border-rule px-4 py-3">
+      <div className="border-b border-brand-border px-4 py-3">
         <Command.Input
           placeholder="搜索命令…"
           className="w-full bg-transparent text-body text-ink outline-none placeholder:text-ink-3"
@@ -51,7 +51,7 @@ export function CommandPalette({
               setOpen(false);
               onNewConversation();
             }}
-            className="flex cursor-pointer items-center gap-2 rounded-control px-3 py-2 text-body text-ink hover:bg-canvas"
+            className="flex cursor-pointer items-center gap-2 rounded-control px-3 py-2 text-body text-ink hover:bg-brand-soft"
           >
             新对话
           </Command.Item>
@@ -75,7 +75,7 @@ export function CommandPalette({
                 // ignore
               }
             }}
-            className="flex cursor-pointer items-center gap-2 rounded-control px-3 py-2 text-body text-ink hover:bg-canvas"
+            className="flex cursor-pointer items-center gap-2 rounded-control px-3 py-2 text-body text-ink hover:bg-brand-soft"
           >
             打开最近会话
           </Command.Item>
@@ -87,7 +87,7 @@ export function CommandPalette({
               setOpen(false);
               onSwitchView("chat");
             }}
-            className="flex cursor-pointer items-center gap-2 rounded-control px-3 py-2 text-body text-ink hover:bg-canvas"
+            className="flex cursor-pointer items-center gap-2 rounded-control px-3 py-2 text-body text-ink hover:bg-brand-soft"
           >
             切换到 对话
           </Command.Item>
@@ -96,7 +96,7 @@ export function CommandPalette({
               setOpen(false);
               onSwitchView("analytics");
             }}
-            className="flex cursor-pointer items-center gap-2 rounded-control px-3 py-2 text-body text-ink hover:bg-canvas"
+            className="flex cursor-pointer items-center gap-2 rounded-control px-3 py-2 text-body text-ink hover:bg-brand-soft"
           >
             切换到 统计
           </Command.Item>
@@ -105,7 +105,7 @@ export function CommandPalette({
               setOpen(false);
               onSwitchView("knowledge");
             }}
-            className="flex cursor-pointer items-center gap-2 rounded-control px-3 py-2 text-body text-ink hover:bg-canvas"
+            className="flex cursor-pointer items-center gap-2 rounded-control px-3 py-2 text-body text-ink hover:bg-brand-soft"
           >
             切换到 知识库
           </Command.Item>
@@ -114,7 +114,7 @@ export function CommandPalette({
               setOpen(false);
               onSwitchView("files");
             }}
-            className="flex cursor-pointer items-center gap-2 rounded-control px-3 py-2 text-body text-ink hover:bg-canvas"
+            className="flex cursor-pointer items-center gap-2 rounded-control px-3 py-2 text-body text-ink hover:bg-brand-soft"
           >
             切换到 文件库
           </Command.Item>
@@ -127,7 +127,7 @@ export function CommandPalette({
               const event = new CustomEvent("cmdk:new-job");
               window.dispatchEvent(event);
             }}
-            className="flex cursor-pointer items-center gap-2 rounded-control px-3 py-2 text-body text-ink hover:bg-canvas"
+            className="flex cursor-pointer items-center gap-2 rounded-control px-3 py-2 text-body text-ink hover:bg-brand-soft"
           >
             新建 Job
           </Command.Item>
@@ -136,7 +136,7 @@ export function CommandPalette({
               setOpen(false);
               onSwitchView("skills");
             }}
-            className="flex cursor-pointer items-center gap-2 rounded-control px-3 py-2 text-body text-ink hover:bg-canvas"
+            className="flex cursor-pointer items-center gap-2 rounded-control px-3 py-2 text-body text-ink hover:bg-brand-soft"
           >
             查看 Job 列表
           </Command.Item>
@@ -148,7 +148,7 @@ export function CommandPalette({
               setOpen(false);
               onToggleTheme();
             }}
-            className="flex cursor-pointer items-center gap-2 rounded-control px-3 py-2 text-body text-ink hover:bg-canvas"
+            className="flex cursor-pointer items-center gap-2 rounded-control px-3 py-2 text-body text-ink hover:bg-brand-soft"
           >
             主题切换
           </Command.Item>
@@ -160,7 +160,7 @@ export function CommandPalette({
               setOpen(false);
               onFeedbackOpen();
             }}
-            className="flex cursor-pointer items-center gap-2 rounded-control px-3 py-2 text-body text-ink hover:bg-canvas"
+            className="flex cursor-pointer items-center gap-2 rounded-control px-3 py-2 text-body text-ink hover:bg-brand-soft"
           >
             发送反馈
           </Command.Item>

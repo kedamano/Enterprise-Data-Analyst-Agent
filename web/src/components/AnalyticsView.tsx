@@ -54,7 +54,7 @@ function KpiCard({
   accent?: "brand" | "emerald" | "amber" | "rose";
 }) {
   return (
-    <div className="rounded-panel border border-rule bg-white p-4 shadow-sm">
+    <div className="rounded-panel da-card p-4 shadow-[var(--shadow-card)]">
       <div className="text-micro font-medium text-ink-3">{label}</div>
       {/* KPI 数值不按分类上色：成功率绿、耗时琥珀只是装饰编码，不是实时状态。
           统一走 ink 主文字，状态色只留给真正反映健康度的元素。 */}
@@ -92,7 +92,7 @@ function BarChart({
             <span className="w-28 shrink-0 truncate text-small text-ink-2" title={label}>
               {label}
             </span>
-            <div className="relative h-5 flex-1 overflow-hidden rounded-control bg-canvas">
+            <div className="relative h-5 flex-1 overflow-hidden rounded-control bg-paper">
               <div
                 className={`h-full rounded-control ${color}`}
                 style={{ width: `${pct}%` }}
@@ -208,7 +208,7 @@ export function AnalyticsView() {
           <BarChart3 className="h-6 w-6 text-brand" />
           <h1 className="text-title font-semibold text-ink">分析控制台</h1>
           {/* Tab bar */}
-          <div className="ml-4 flex items-center gap-1 rounded-control border border-rule bg-canvas p-0.5">
+          <div className="ml-4 flex items-center gap-1 rounded-control border border-brand-border bg-paper p-0.5">
             {(Object.keys(TAB_LABELS) as TabKey[]).map((k) => (
               <button
                 key={k}
@@ -216,8 +216,8 @@ export function AnalyticsView() {
                 onClick={() => setTab(k)}
                 className={`rounded-control px-3 py-1 text-small font-medium transition ${
                   k === tab
-                    ? "bg-white text-brand shadow-sm"
-                    : "text-ink-3 hover:text-ink"
+                    ? "bg-paper text-brand shadow-[var(--shadow-card)]"
+                    : "text-ink-3 hover:text-brand-hover"
                 }`}
               >
                 {TAB_LABELS[k]}
@@ -226,7 +226,7 @@ export function AnalyticsView() {
           </div>
         </div>
         {/* Range switcher */}
-        <div className="flex items-center gap-1 rounded-control border border-rule bg-white p-0.5">
+        <div className="flex items-center gap-1 rounded-control da-card p-0.5">
           {(["24h", "7d", "30d"] as TimeRange[]).map((r) => (
             <button
               key={r}
@@ -235,7 +235,7 @@ export function AnalyticsView() {
               className={`rounded-control px-3 py-1 text-small font-medium transition ${
                 r === range
                   ? "bg-brand text-white"
-                  : "text-ink-2 hover:text-ink"
+                  : "text-ink-2 hover:text-brand-hover"
               }`}
             >
               {RANGE_LABELS[r]}
@@ -269,7 +269,7 @@ export function AnalyticsView() {
 
           {/* Charts row */}
           <div className="mt-6 grid gap-4 lg:grid-cols-2">
-            <div className="rounded-panel border border-rule bg-white p-4 shadow-sm">
+            <div className="rounded-panel da-card p-4 shadow-[var(--shadow-card)]">
               <div className="mb-3 flex items-center gap-2">
                 <Zap className="h-4 w-4 text-brand" />
                 <h2 className="text-body font-semibold text-ink">阶段耗时排行</h2>
@@ -283,7 +283,7 @@ export function AnalyticsView() {
               />
             </div>
 
-            <div className="rounded-panel border border-rule bg-white p-4 shadow-sm">
+            <div className="rounded-panel da-card p-4 shadow-[var(--shadow-card)]">
               <div className="mb-3 flex items-center gap-2">
                 <BarChart3 className="h-4 w-4 text-verified" />
                 <h2 className="text-body font-semibold text-ink">工具调用分布</h2>
@@ -299,8 +299,8 @@ export function AnalyticsView() {
           </div>
 
           {/* Recent runs */}
-          <div className="mt-6 rounded-panel border border-rule bg-white shadow-sm">
-            <div className="flex items-center gap-2 border-b border-rule px-4 py-3">
+          <div className="mt-6 rounded-panel da-card shadow-[var(--shadow-card)]">
+            <div className="flex items-center gap-2 border-b border-brand-border px-4 py-3">
               <Clock className="h-4 w-4 text-ink-3" />
               <h2 className="text-body font-semibold text-ink">最近运行</h2>
             </div>
@@ -352,7 +352,7 @@ export function AnalyticsView() {
 function FeedbackStatsPanel({ stats }: { stats: FeedbackStats | null }) {
   if (!stats) {
     return (
-      <div className="rounded-panel border border-rule bg-white p-8 text-center text-micro text-ink-3">
+      <div className="rounded-panel da-card p-8 text-center text-micro text-ink-3">
         暂无反馈数据
       </div>
     );
@@ -378,8 +378,8 @@ function FeedbackStatsPanel({ stats }: { stats: FeedbackStats | null }) {
 
       {/* Low-quality sessions list */}
       {hasLow ? (
-        <div className="mt-6 rounded-panel border border-rule bg-white shadow-sm">
-          <div className="flex items-center gap-2 border-b border-rule px-4 py-3">
+        <div className="mt-6 rounded-panel da-card shadow-[var(--shadow-card)]">
+          <div className="flex items-center gap-2 border-b border-brand-border px-4 py-3">
             <ThumbsDown className="h-4 w-4 text-danger" />
             <h2 className="text-body font-semibold text-ink">差评反馈 (recent)</h2>
           </div>
@@ -408,8 +408,8 @@ function FeedbackStatsPanel({ stats }: { stats: FeedbackStats | null }) {
 
       {/* Comments with text */}
       {hasComments ? (
-        <div className="mt-6 rounded-panel border border-rule bg-white shadow-sm">
-          <div className="flex items-center gap-2 border-b border-rule px-4 py-3">
+        <div className="mt-6 rounded-panel da-card shadow-[var(--shadow-card)]">
+          <div className="flex items-center gap-2 border-b border-brand-border px-4 py-3">
             <MessageSquare className="h-4 w-4 text-brand" />
             <h2 className="text-body font-semibold text-ink">文字反馈</h2>
           </div>

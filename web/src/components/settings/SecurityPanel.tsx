@@ -120,7 +120,7 @@ function PasswordSection() {
             <p className="text-micro text-ink-3">至少 {minLen} 位，需含字母与数字</p>
             {newPwd.length > 0 && (
               <div className="flex max-w-sm items-center gap-2">
-                <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-canvas">
+                <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-paper">
                   <div
                     className={`h-full rounded-full transition-all ${strength.cls}`}
                     style={{ width: `${strength.pct}%` }}
@@ -211,9 +211,9 @@ function SessionsSection() {
           {sessions.map((s, i) => (
             <li
               key={`${s.created_at}-${i}`}
-              className="flex items-start gap-3 border-b border-rule py-3 last:border-0"
+              className="flex items-start gap-3 border-b border-brand-border py-3 last:border-0"
             >
-              <span className="mt-0.5 grid h-8 w-8 shrink-0 place-items-center rounded-control bg-canvas text-ink-3">
+              <span className="mt-0.5 grid h-8 w-8 shrink-0 place-items-center rounded-control bg-paper text-ink-3">
                 <Monitor className="h-4 w-4" />
               </span>
               <div className="min-w-0 flex-1">
@@ -276,7 +276,7 @@ function LoginLogSection() {
             return (
               <li
                 key={`${e.ts}-${i}`}
-                className="flex items-center gap-3 border-b border-rule py-2.5 last:border-0"
+                className="flex items-center gap-3 border-b border-brand-border py-2.5 last:border-0"
               >
                 <span
                   className={`h-1.5 w-1.5 shrink-0 rounded-full ${
@@ -321,7 +321,7 @@ export function SecurityPanel() {
                 不是写给使用者看的。产品界面只说「要做什么」和「找谁做」。 */}
             对外提供服务前，请让管理员开启登录校验；未开启时接口对未登录请求同样开放。
           </li>
-          <li className="flex items-start gap-2 border-t border-rule py-2 text-small leading-relaxed text-ink-2">
+          <li className="flex items-start gap-2 border-t border-brand-border py-2 text-small leading-relaxed text-ink-2">
             <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-attention" />
             登录令牌保存在浏览器本地存储中，请勿在公共终端保持登录。
           </li>

@@ -153,8 +153,8 @@ export function ProvidersView() {
   return (
     <div className="flex h-full overflow-hidden">
       {/* Left panel: provider list */}
-      <aside className="flex w-80 shrink-0 flex-col border-r border-rule bg-canvas">
-        <div className="flex items-center justify-between border-b border-rule px-4 py-3">
+      <aside className="flex w-80 shrink-0 flex-col border-r border-brand-border bg-paper">
+        <div className="flex items-center justify-between border-b border-brand-border px-4 py-3">
           <div className="flex items-center gap-2">
             <ServerCog className="h-5 w-5 text-brand" />
             <h1 className="text-body font-semibold text-ink">Model Providers</h1>
@@ -165,7 +165,7 @@ export function ProvidersView() {
               setEditing(null);
               setShowForm(true);
             }}
-            className="inline-flex items-center gap-1.5 rounded-control border border-brand bg-brand px-2.5 py-1.5 text-micro font-medium text-white shadow-sm transition hover:brightness-110"
+            className="inline-flex items-center gap-1.5 rounded-control border border-brand bg-brand px-2.5 py-1.5 text-micro font-medium text-white shadow-[var(--shadow-card)] transition hover:brightness-110"
             aria-label="Add provider"
             title="Add provider"
           >
@@ -176,7 +176,7 @@ export function ProvidersView() {
 
         <div className="flex-1 overflow-y-auto p-3 space-y-2">
           {providers.length === 0 ? (
-            <div className="rounded-control border border-dashed border-rule p-6 text-center text-small text-ink-3">
+            <div className="rounded-control border border-dashed border-brand-border p-6 text-center text-small text-ink-3">
               No providers yet. Add one to get started.
             </div>
           ) : (
@@ -192,7 +192,7 @@ export function ProvidersView() {
                   className={`rounded-control border p-3 transition ${
                     isActive
                       ? "border-brand bg-brand-soft ring-1 ring-brand"
-                      : "border-rule bg-white hover:border-rule-strong"
+                      : "border-brand-border bg-paper hover:border-brand-border"
                   }`}
                 >
                   <div className="flex items-start justify-between gap-2">
@@ -223,7 +223,7 @@ export function ProvidersView() {
                           className={`rounded px-1.5 py-0.5 text-micro transition ${
                             live?.model === m && isActive
                               ? "bg-brand text-white"
-                              : "bg-canvas text-ink-2 hover:bg-rule"
+                              : "bg-brand-soft text-brand-hover hover:bg-brand-soft"
                           }`}
                           title={`Activate with model: ${m}`}
                         >
@@ -252,7 +252,7 @@ export function ProvidersView() {
                     <button
                       onClick={() => handleProbe(p.id)}
                       disabled={probeLoading}
-                      className="inline-flex items-center gap-1 rounded px-2 py-1 text-micro text-ink-2 transition hover:bg-canvas disabled:opacity-50"
+                      className="inline-flex items-center gap-1 rounded px-2 py-1 text-micro text-ink-2 transition hover:bg-brand-soft disabled:opacity-50"
                       title="Discover models"
                     >
                       {probeLoading ? <Loader2 className="h-3 w-3 animate-spin" /> : <RefreshCw className="h-3 w-3" />}
@@ -261,7 +261,7 @@ export function ProvidersView() {
                     <button
                       onClick={() => handleTest(p.id)}
                       disabled={testLoading}
-                      className="inline-flex items-center gap-1 rounded px-2 py-1 text-micro text-ink-2 transition hover:bg-canvas disabled:opacity-50"
+                      className="inline-flex items-center gap-1 rounded px-2 py-1 text-micro text-ink-2 transition hover:bg-brand-soft disabled:opacity-50"
                       title="Test connectivity"
                     >
                       {testLoading ? <Loader2 className="h-3 w-3 animate-spin" /> : <Zap className="h-3 w-3" />}
@@ -270,7 +270,7 @@ export function ProvidersView() {
                     <button
                       onClick={() => handleActivate(p.id)}
                       disabled={activateLoading}
-                      className="inline-flex items-center gap-1 rounded px-2 py-1 text-micro text-ink-2 transition hover:bg-canvas disabled:opacity-50"
+                      className="inline-flex items-center gap-1 rounded px-2 py-1 text-micro text-ink-2 transition hover:bg-brand-soft disabled:opacity-50"
                       title="Activate this provider"
                     >
                       {activateLoading ? <Loader2 className="h-3 w-3 animate-spin" /> : <Zap className="h-3 w-3" />}
@@ -278,7 +278,7 @@ export function ProvidersView() {
                     </button>
                     <button
                       onClick={() => handleEdit(p)}
-                      className="inline-flex items-center gap-1 rounded px-2 py-1 text-micro text-ink-2 transition hover:bg-canvas"
+                      className="inline-flex items-center gap-1 rounded px-2 py-1 text-micro text-ink-2 transition hover:bg-brand-soft"
                       title="Edit"
                     >
                       Edit
@@ -299,7 +299,7 @@ export function ProvidersView() {
       </aside>
 
       {/* Right panel: detail / form */}
-      <main className="flex-1 overflow-y-auto bg-white">
+      <main className="flex-1 overflow-y-auto bg-paper">
         {error && (
           <div className="mx-4 mt-4 rounded-control border border-destructive/30 bg-destructive/5 p-3 text-small text-destructive">
             {error}
@@ -322,7 +322,7 @@ export function ProvidersView() {
 
         {/* Form */}
         {showForm ? (
-          <div className="mx-4 mt-4 rounded-control border border-rule bg-canvas p-4">
+          <div className="mx-4 mt-4 rounded-control border border-brand-border bg-paper p-4">
             <h2 className="text-body font-semibold text-ink">
               {editing ? "Edit Provider" : "New Provider"}
             </h2>
@@ -333,7 +333,7 @@ export function ProvidersView() {
                   value={form.name}
                   onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))}
                   placeholder="My Provider"
-                  className="w-full rounded-control border border-rule px-3 py-2 text-body text-ink transition focus:border-brand focus:outline-none focus:ring-1 focus:ring-brand"
+                  className="w-full rounded-control border border-brand-border px-3 py-2 text-body text-ink transition focus:border-brand focus:outline-none focus:ring-1 focus:ring-brand"
                 />
               </div>
               <div>
@@ -342,7 +342,7 @@ export function ProvidersView() {
                   value={form.base_url}
                   onChange={(e) => setForm((f) => ({ ...f, base_url: e.target.value }))}
                   placeholder="https://api.openai.com/v1"
-                  className="w-full rounded-control border border-rule px-3 py-2 text-body text-ink transition focus:border-brand focus:outline-none focus:ring-1 focus:ring-brand font-mono text-small"
+                  className="w-full rounded-control border border-brand-border px-3 py-2 text-body text-ink transition focus:border-brand focus:outline-none focus:ring-1 focus:ring-brand font-mono text-small"
                 />
               </div>
               <div>
@@ -352,7 +352,7 @@ export function ProvidersView() {
                   value={form.api_key}
                   onChange={(e) => setForm((f) => ({ ...f, api_key: e.target.value }))}
                   placeholder="sk-..."
-                  className="w-full rounded-control border border-rule px-3 py-2 text-body text-ink transition focus:border-brand focus:outline-none focus:ring-1 focus:ring-brand font-mono text-small"
+                  className="w-full rounded-control border border-brand-border px-3 py-2 text-body text-ink transition focus:border-brand focus:outline-none focus:ring-1 focus:ring-brand font-mono text-small"
                 />
               </div>
             </div>
@@ -371,7 +371,7 @@ export function ProvidersView() {
                   setEditing(null);
                   setForm(EMPTY_FORM);
                 }}
-                className="rounded-control border border-rule px-3 py-1.5 text-small text-ink-2 transition hover:bg-canvas"
+                className="rounded-control border border-brand-border px-3 py-1.5 text-small text-ink-2 transition hover:bg-brand-soft"
               >
                 Cancel
               </button>
@@ -384,7 +384,7 @@ export function ProvidersView() {
                     await handleProbe(editing);
                   }}
                   disabled={loading}
-                  className="ml-auto inline-flex items-center gap-1.5 rounded-control border border-rule px-3 py-1.5 text-small text-ink-2 transition hover:bg-canvas disabled:opacity-50"
+                  className="ml-auto inline-flex items-center gap-1.5 rounded-control border border-brand-border px-3 py-1.5 text-small text-ink-2 transition hover:bg-brand-soft disabled:opacity-50"
                 >
                   Save & Discover Models
                 </button>
@@ -392,7 +392,7 @@ export function ProvidersView() {
             </div>
           </div>
         ) : (
-          <div className="mx-4 mt-4 rounded-control border border-dashed border-rule p-8 text-center">
+          <div className="mx-4 mt-4 rounded-control border border-dashed border-brand-border p-8 text-center">
             <Cpu className="mx-auto h-8 w-8 text-ink-3" />
             <p className="mt-3 text-body text-ink-2">
               {providers.length > 0
@@ -409,7 +409,7 @@ export function ProvidersView() {
         )}
 
         {/* Help */}
-        <div className="mx-4 mt-6 mb-4 rounded-control border border-rule bg-canvas p-4">
+        <div className="mx-4 mt-6 mb-4 rounded-control border border-brand-border bg-paper p-4">
           <h3 className="text-body font-semibold text-ink">How to use</h3>
           <ul className="mt-2 space-y-1.5 text-small text-ink-2">
             <li className="flex gap-2">

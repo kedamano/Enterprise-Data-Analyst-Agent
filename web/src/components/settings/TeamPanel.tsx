@@ -32,7 +32,7 @@ import type { AuthUser } from "@/lib/user";
 const ROLES = ["viewer", "analyst", "analyst_lead", "admin"] as const;
 
 const selectCls =
-  "rounded-control border border-rule bg-white px-2.5 py-1.5 text-small text-ink-2 outline-none transition focus:border-brand";
+  "rounded-control border border-brand-border bg-paper px-2.5 py-1.5 text-small text-ink-2 outline-none transition focus:border-brand";
 
 function RoleSelect({
   user,
@@ -67,7 +67,7 @@ function RoleSelect({
             setBusy(false);
           }
         }}
-        className={`${selectCls} disabled:cursor-not-allowed disabled:bg-canvas disabled:text-ink-3`}
+        className={`${selectCls} disabled:cursor-not-allowed disabled:bg-paper disabled:text-ink-3`}
       >
         {ROLES.map((r) => (
           <option key={r} value={r}>
@@ -130,7 +130,7 @@ export function TeamPanel() {
     return (
       <Section title="团队成员">
         <div className="flex flex-col items-center gap-3 py-12 text-center">
-          <span className="grid h-12 w-12 place-items-center rounded-full bg-canvas text-ink-3">
+          <span className="grid h-12 w-12 place-items-center rounded-full bg-paper text-ink-3">
             <ShieldAlert className="h-6 w-6" />
           </span>
           <p className="text-body font-semibold text-ink">仅管理员可管理成员</p>
@@ -232,7 +232,7 @@ export function TeamPanel() {
           <div className="mt-1 overflow-x-auto">
             <table className="w-full border-collapse text-left">
               <thead>
-                <tr className="border-b border-rule text-micro text-ink-3">
+                <tr className="border-b border-brand-border text-micro text-ink-3">
                   <th className="py-2 pr-3 font-medium">成员</th>
                   <th className="w-32 px-3 py-2 font-medium">角色</th>
                   <th className="w-24 px-3 py-2 font-medium">状态</th>
@@ -247,7 +247,7 @@ export function TeamPanel() {
                   return (
                     <tr
                       key={u.id}
-                      className="border-b border-rule last:border-0 hover:bg-canvas"
+                      className="border-b border-brand-border last:border-0 hover:bg-paper"
                     >
                       <td className="py-2.5 pr-3">
                         <div className="flex items-center gap-2.5">
@@ -349,7 +349,7 @@ export function TeamPanel() {
             <li
               key={line}
               className={`py-2 text-small leading-relaxed text-ink-2 ${
-                i > 0 ? "border-t border-rule" : ""
+                i > 0 ? "border-t border-brand-border" : ""
               }`}
             >
               {line}

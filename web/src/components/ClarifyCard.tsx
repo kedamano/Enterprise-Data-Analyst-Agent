@@ -63,7 +63,7 @@ export function ClarifyCard({
             rows={2}
             placeholder="直接回答上面的问题，例如：不含退款，对比去年同期"
             aria-label="澄清回答"
-            className="flex-1 resize-none rounded-panel border border-attention bg-white px-3 py-2 text-body outline-none focus:border-attention"
+            className="flex-1 resize-none rounded-panel border border-attention bg-paper px-3 py-2 text-body outline-none focus:border-attention"
           />
           <button
             onClick={submit}

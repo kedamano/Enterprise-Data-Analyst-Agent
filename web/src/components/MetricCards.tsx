@@ -30,10 +30,10 @@ export function MetricCards({ metrics }: { metrics?: MetricCard[] | null }) {
       {metrics.map((m, i) => (
         <div
           key={`${m.name}-${i}`}
-          className="rounded-panel border border-rule bg-white px-3 py-2.5 shadow-sm "
+          className="da-card px-3 py-2.5"
         >
           <div className="flex items-center gap-1 text-micro font-medium text-ink-3">
-            <Gauge className="h-4 w-4 shrink-0" />
+            <Gauge className="h-4 w-4 shrink-0 text-brand" />
             <span className="truncate" title={m.name}>
               {m.name}
             </span>

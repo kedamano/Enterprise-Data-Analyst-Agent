@@ -145,7 +145,7 @@ describe("DesktopSidebar", () => {
         </DesktopSidebar>
       </Sidebar>
     );
-    const motionDiv = result.container.querySelector(".bg-white");
+    const motionDiv = result.container.querySelector(".bg-paper");
     expect(motionDiv).toBeTruthy();
     fireEvent.mouseEnter(motionDiv!);
     // 内部调 setOpen 由 Provider 接管，无异常即通过

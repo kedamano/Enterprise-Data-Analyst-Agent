@@ -22,12 +22,12 @@ import { stageLabel } from "@/lib/api";
 function toolIcon(tool: string) {
   const t = (tool || "").toLowerCase();
   if (t.includes("sql") || t.includes("query")) {
-    return <Database className="h-3.5 w-3.5 text-ink-3" />;
+    return <Database className="h-3.5 w-3.5 text-brand" />;
   }
   if (t.includes("python") || t.includes("code") || t.includes("freeform")) {
-    return <Table className="h-3.5 w-3.5 text-ink-3" />;
+    return <Table className="h-3.5 w-3.5 text-brand" />;
   }
-  return <Wrench className="h-3.5 w-3.5 text-ink-3" />;
+  return <Wrench className="h-3.5 w-3.5 text-brand" />;
 }
 
 function fmtDuration(ms: number): string {
@@ -75,13 +75,13 @@ export function StageTimeline({
     return (
       <button
         onClick={() => setExpanded(true)}
-        className="flex w-full items-center gap-2.5 rounded-control border border-rule bg-canvas px-3.5 py-2.5 text-left transition hover:bg-canvas"
+        className="flex w-full items-center gap-2.5 rounded-control border border-brand-border bg-paper px-3.5 py-2.5 text-left shadow-[var(--shadow-card)] transition hover:border-brand"
       >
-        <ListChecks className="h-5 w-5 shrink-0 text-ink-3" />
+        <ListChecks className="h-5 w-5 shrink-0 text-brand" />
         <span className="flex-1 truncate text-small text-ink-2">
           {running ? (
             <span className="inline-flex items-center gap-2">
-              <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-ink-3" />
+              <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-brand" />
               执行中 ·{" "}
               {events[events.length - 1]?.status
                 ? stageLabel(events[events.length - 1].status)
@@ -164,13 +164,13 @@ export function StageTimeline({
       );
     } else if (ev.status === "UNDERSTAND" && ev.objective) {
       title = "理解业务目标";
-      icon = <Bot className="h-3.5 w-3.5 text-ink-3" />;
+       icon = <Bot className="h-3.5 w-3.5 text-brand" />;
       content = (
         <p className="mt-0.5 text-small leading-snug text-ink-2">{ev.objective}</p>
       );
     } else if (ev.status === "PLAN") {
       title = "生成分析计划";
-      icon = <Sparkles className="h-3.5 w-3.5 text-ink-3" />;
+       icon = <Sparkles className="h-3.5 w-3.5 text-brand" />;
       content = (
         <p className="mt-0.5 text-small leading-snug text-ink-3">
           已生成分析计划，将依次调用工具取证。
@@ -178,7 +178,7 @@ export function StageTimeline({
       );
     } else if (ev.status === "REPORT") {
       title = "撰写分析报告";
-      icon = <Sparkles className="h-3.5 w-3.5 text-ink-3" />;
+       icon = <Sparkles className="h-3.5 w-3.5 text-brand" />;
       content = (
         <p className="mt-0.5 text-small leading-snug text-ink-2">正在撰写业务报告…</p>
       );
@@ -205,7 +205,7 @@ export function StageTimeline({
       );
     } else {
       title = stageLabel(ev.status);
-      icon = <Clock className="h-3.5 w-3.5 text-ink-3" />;
+       icon = <Clock className="h-3.5 w-3.5 text-brand" />;
       content = (
         <p className="mt-0.5 text-small leading-snug text-ink-3">
           {stageLabel(ev.status)}…
@@ -241,7 +241,7 @@ export function StageTimeline({
         <span className="text-small font-medium text-ink-3">执行过程</span>
         <button
           onClick={() => setExpanded(false)}
-          className="inline-flex items-center gap-1 rounded-control border border-rule bg-white px-2.5 py-1.5 text-small text-ink-3 transition hover:border-rule-strong hover:text-ink"
+          className="inline-flex items-center gap-1 rounded-control border border-brand-border bg-paper px-2.5 py-1.5 text-small text-ink-3 transition hover:border-brand hover:text-brand-hover"
         >
           收起 <ChevronUp className="h-4 w-4" />
         </button>

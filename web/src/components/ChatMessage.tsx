@@ -51,7 +51,7 @@ function AttachmentStrip({ attachments }: { attachments: Attachment[] }) {
 function StatusPill({ status, done }: { status?: string; done?: boolean }) {
   if (done) {
     return (
-      <span className="inline-flex items-center gap-1 rounded-full border border-rule bg-canvas px-3 py-1 text-small font-medium text-ink-2">
+      <span className="inline-flex items-center gap-1 rounded-full border border-verified bg-verified-soft px-3 py-1 text-small font-medium text-verified">
         <Check className="h-4 w-4" /> 已完成
       </span>
     );
@@ -62,12 +62,12 @@ function StatusPill({ status, done }: { status?: string; done?: boolean }) {
     <span
       className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-small font-medium ${
         busy
-          ? "border border-rule bg-canvas text-ink-2"
+          ? "border border-brand-border bg-brand-soft text-brand-hover"
           : "border border-danger bg-danger-soft text-danger"
       }`}
     >
       {busy && (
-        <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-ink-3" />
+        <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-brand" />
       )}
       {stageLabel(status)}…
     </span>
@@ -93,7 +93,7 @@ export function ChatMessage({ message, sessionId, onAnswer }: {
         animate={{ opacity: 1, y: 0 }}
         className="flex justify-end"
       >
-        <div className="max-w-[75%] rounded-panel rounded-br-control bg-ink px-4 py-3 text-body leading-relaxed text-white">
+        <div className="max-w-[75%] rounded-panel rounded-br-control bg-brand px-4 py-3 text-body leading-relaxed text-white shadow-[var(--shadow-card)]">
           {attachments.length > 0 && <AttachmentStrip attachments={attachments} />}
           {message.text && <div className="whitespace-pre-wrap break-words">{message.text}</div>}
         </div>
@@ -121,7 +121,7 @@ export function ChatMessage({ message, sessionId, onAnswer }: {
       animate={{ opacity: 1, y: 0 }}
       className="flex gap-3"
     >
-      <div className="mt-1 grid h-9 w-9 shrink-0 place-items-center rounded-full border border-rule bg-canvas text-ink-2">
+      <div className="mt-1 grid h-9 w-9 shrink-0 place-items-center rounded-full border border-brand-border bg-brand-soft text-brand shadow-[var(--shadow-card)]">
         <Bot className="h-5 w-5" />
       </div>
       <div className="min-w-0 flex-1">
@@ -159,7 +159,7 @@ export function ChatMessage({ message, sessionId, onAnswer }: {
         <MetricCards metrics={latestMetrics(message.events)} />
 
         {hasReport && (
-          <div className="group mb-3 rounded-panel border border-rule bg-paper p-4">
+          <div className="group mb-4 rounded-panel border border-brand-border bg-paper p-4 shadow-[var(--shadow-card)]">
             <div className="mb-2 flex items-center justify-between gap-2">
               <span className="text-small font-medium text-ink-3">
                 分析报告
@@ -170,7 +170,7 @@ export function ChatMessage({ message, sessionId, onAnswer }: {
                 <button
                   onClick={copyReport}
                   aria-label="复制报告"
-                  className="inline-flex items-center gap-1 rounded-control border border-rule bg-white px-2 py-1 text-small text-ink-3 transition hover:border-rule-strong hover:text-ink"
+                  className="inline-flex items-center gap-1 rounded-control border border-brand-border bg-paper px-2 py-1 text-small text-ink-3 transition hover:border-brand-border hover:text-brand-hover"
                 >
                   {copied ? (
                     <>
@@ -187,7 +187,7 @@ export function ChatMessage({ message, sessionId, onAnswer }: {
                   <a
                     href={`/api/v1/chat/analyze/export/${sessionId}?format=zip`}
                     aria-label="导出交付包"
-                    className="inline-flex items-center gap-1 rounded-control border border-rule bg-white px-2 py-1 text-small text-ink-3 transition hover:border-rule-strong hover:text-ink"
+                    className="inline-flex items-center gap-1 rounded-control border border-brand-border bg-paper px-2 py-1 text-small text-ink-3 transition hover:border-brand-border hover:text-brand-hover"
                   >
                     <Download className="h-4 w-4" /> 导出
                   </a>
@@ -205,8 +205,8 @@ export function ChatMessage({ message, sessionId, onAnswer }: {
         )}
 
         {!message.done && !message.events?.length && !message.error && (
-          <div className="flex items-center gap-2.5 text-body text-ink-3">
-            <span className="h-2 w-2 animate-pulse rounded-full bg-ink-3" />
+          <div className="flex items-center gap-2.5 text-body text-brand-hover">
+            <span className="h-2 w-2 animate-pulse rounded-full bg-brand" />
             正在连接智能体…
           </div>
         )}
@@ -214,7 +214,7 @@ export function ChatMessage({ message, sessionId, onAnswer }: {
         {/* ACT-STREAM/01：执行过程移到报告**下方**——先给结论，再给过程。
             此前过程在上、报告在下，用户要滚过整条流水才能看到答案。 */}
         {message.events && message.events.length > 0 && (
-          <div className="mt-3 rounded-panel border border-rule bg-paper px-3 py-3">
+          <div className="mt-3 da-card px-3 py-3">
             <StageTimeline
               events={message.events}
               defaultExpanded={!isDone}

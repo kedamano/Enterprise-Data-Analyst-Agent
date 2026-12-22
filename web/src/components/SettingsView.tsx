@@ -44,7 +44,7 @@ const TABS: { key: TabKey; label: string; icon: typeof UserCog; adminOnly?: bool
 /** 居中窄栏：未登录、加载中这类「整页只说一件事」的形态。 */
 function CenteredPane({ children }: { children: React.ReactNode }) {
   return (
-    <div className="flex min-h-0 flex-1 justify-center overflow-y-auto bg-white">
+    <div className="flex min-h-0 flex-1 justify-center overflow-y-auto bg-paper">
       <div className="w-full max-w-md px-6 py-12">{children}</div>
     </div>
   );
@@ -73,7 +73,7 @@ export function SettingsView({
   // 登录态还没查回来：先给占位。否则会先闪一下"未登录"的登录页，再跳成设置页。
   if (!ready) {
     return (
-      <div className="flex min-h-0 flex-1 flex-col bg-white">
+      <div className="flex min-h-0 flex-1 flex-col bg-paper">
         <CenteredPane>
           <Loading what="读取登录状态" />
         </CenteredPane>
@@ -91,7 +91,7 @@ export function SettingsView({
    */
   if (!user && config?.user_auth_enabled !== false) {
     return (
-      <div className="flex min-h-0 flex-1 flex-col bg-white">
+      <div className="flex min-h-0 flex-1 flex-col bg-paper">
         <CenteredPane>
           <AuthEntry />
         </CenteredPane>
@@ -102,7 +102,7 @@ export function SettingsView({
   return (
     <div className="flex h-full min-h-0 flex-col bg-paper">
       {/* 页头：与数据源页同款 h-14 白条，标题 + 说明 + 角色徽标 */}
-      <header className="flex h-14 shrink-0 items-center gap-2.5 border-b border-rule bg-white px-6">
+      <header className="flex h-14 shrink-0 items-center gap-2.5 border-b border-brand-border bg-paper px-6">
         <Settings className="h-5 w-5 text-ink-3" />
         <h1 className="text-heading font-semibold text-ink">设置</h1>
         <span className="hidden text-small text-ink-3 sm:inline">
@@ -112,7 +112,7 @@ export function SettingsView({
           className={`ml-auto hidden shrink-0 rounded-full border px-2.5 py-1 text-micro font-medium sm:inline-flex ${
             isAdmin
               ? "border-attention bg-attention-soft text-attention"
-              : "border-rule bg-canvas text-ink-3"
+              : "border-brand-border bg-brand-soft text-brand-hover"
           }`}
         >
           {isAdmin ? "管理员" : "成员"}
@@ -122,7 +122,7 @@ export function SettingsView({
       <div className="flex min-h-0 flex-1">
         {/* 左：竖向导航（选中态是图 2 的浅色圆角块） */}
         <nav
-          className="flex w-56 shrink-0 flex-col gap-0.5 overflow-y-auto border-r border-rule bg-white p-3"
+          className="flex w-56 shrink-0 flex-col gap-0.5 overflow-y-auto border-r border-brand-border bg-paper p-3"
           role="tablist"
           aria-orientation="vertical"
         >
@@ -137,7 +137,7 @@ export function SettingsView({
                 className={`flex w-full items-center gap-2.5 rounded-control px-3 py-2 text-left text-small font-medium transition-colors ${
                   active
                     ? "bg-brand-soft text-brand"
-                    : "text-ink-2 hover:bg-canvas hover:text-ink"
+                    : "text-ink-2 hover:bg-brand-soft hover:text-brand-hover"
                 }`}
               >
                 <Icon
@@ -152,7 +152,7 @@ export function SettingsView({
         </nav>
 
         {/* 右：内容列。白底是刻意的——扁平行式铺在灰 canvas 上会散。 */}
-        <div className="min-h-0 flex-1 overflow-y-auto bg-white">
+        <div className="min-h-0 flex-1 overflow-y-auto bg-paper">
           <div className="mx-auto max-w-3xl px-8 py-6">
             {tab === "account" && <AccountPanel />}
             {tab === "security" && <SecurityPanel />}

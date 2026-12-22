@@ -81,7 +81,7 @@ export function RunBadges({ events }: { events?: AgentEvent[] | null }) {
         {iteration && (
           <span
             aria-label={`增量执行：${iterationLabel(iteration.kind)}`}
-            className="inline-flex items-center gap-1 rounded-full border border-rule-strong bg-brand-soft px-2 py-0.5 text-micro font-medium text-brand"
+            className="inline-flex items-center gap-1 rounded-full border border-brand-border-strong bg-brand-soft px-2 py-0.5 text-micro font-medium text-brand"
           >
             <GitBranch className="h-4 w-4" />
             增量 · {iterationLabel(iteration.kind)}

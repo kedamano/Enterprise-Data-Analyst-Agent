@@ -98,20 +98,20 @@ function TableView({ text }: { text: string }) {
   if (!parsed) {
     // 复杂 CSV 等回退到等宽纯文本
     return (
-      <pre className="max-h-[55vh] overflow-auto whitespace-pre-wrap break-words rounded-control border border-rule bg-canvas p-4 font-mono text-small leading-relaxed text-ink-2">
+      <pre className="max-h-[55vh] overflow-auto whitespace-pre-wrap break-words rounded-control border border-brand-border bg-paper p-4 font-mono text-small leading-relaxed text-ink-2">
         {text}
       </pre>
     );
   }
   return (
-    <div className="max-h-[55vh] overflow-auto rounded-control border border-rule">
+    <div className="max-h-[55vh] overflow-auto rounded-control border border-brand-border">
       <table className="w-full border-collapse text-small text-ink-2">
-        <thead className="sticky top-0 z-10 bg-canvas">
+        <thead className="sticky top-0 z-10 bg-paper">
           <tr>
             {parsed[0].map((h, i) => (
               <th
                 key={i}
-                className="border-b border-rule bg-canvas px-3 py-2 text-left font-semibold text-ink"
+                className="border-b border-brand-border bg-paper px-3 py-2 text-left font-semibold text-ink"
               >
                 {h.trim() || `列 ${i + 1}`}
               </th>
@@ -120,16 +120,16 @@ function TableView({ text }: { text: string }) {
         </thead>
         <tbody>
           {parsed.slice(1).map((row, ri) => (
-            <tr key={ri} className="even:bg-canvas/60">
+            <tr key={ri} className="even:bg-brand-soft/60">
               {row.map((cell, ci) => (
-                <td key={ci} className="border-b border-rule/60 px-3 py-1.5 align-top">
+                <td key={ci} className="border-b border-brand-border/60 px-3 py-1.5 align-top">
                   {cell.trim() || <span className="text-ink-3">—</span>}
                 </td>
               ))}
               {/* 列数不齐时补齐 */}
               {row.length < parsed[0].length &&
                 Array.from({ length: parsed[0].length - row.length }).map((_, k) => (
-                  <td key={`pad-${k}`} className="border-b border-rule/60 px-3 py-1.5 text-ink-3">
+                  <td key={`pad-${k}`} className="border-b border-brand-border/60 px-3 py-1.5 text-ink-3">
                     —
                   </td>
                 ))}
@@ -157,14 +157,14 @@ function CodeView({ text }: { text: string }) {
       <button
         onClick={onCopy}
         title="复制代码"
-        className="absolute right-2 top-2 z-10 grid h-7 w-7 place-items-center rounded-control border border-rule bg-canvas text-ink-3 transition hover:bg-canvas/80 hover:text-ink-2"
+        className="absolute right-2 top-2 z-10 grid h-7 w-7 place-items-center rounded-control border border-brand-border bg-brand-soft text-brand-hover transition hover:bg-brand-soft/80 hover:text-brand-hover"
       >
         <Copy className="h-3.5 w-3.5" />
         {copied && (
           <span className="absolute -bottom-6 right-0 text-micro text-brand">已复制</span>
         )}
       </button>
-      <pre className="max-h-[55vh] overflow-auto whitespace-pre break-words rounded-control border border-rule bg-canvas p-4 pr-12 font-mono text-small leading-relaxed text-ink-2">
+      <pre className="max-h-[55vh] overflow-auto whitespace-pre break-words rounded-control border border-brand-border bg-paper p-4 pr-12 font-mono text-small leading-relaxed text-ink-2">
         {text}
       </pre>
     </div>
@@ -173,7 +173,7 @@ function CodeView({ text }: { text: string }) {
 
 function PlainTextView({ text }: { text: string }) {
   return (
-    <pre className="max-h-[55vh] overflow-auto whitespace-pre-wrap break-words rounded-control border border-rule bg-canvas p-4 text-small leading-relaxed text-ink-2">
+    <pre className="max-h-[55vh] overflow-auto whitespace-pre-wrap break-words rounded-control border border-brand-border bg-paper p-4 text-small leading-relaxed text-ink-2">
       {text}
     </pre>
   );
@@ -181,7 +181,7 @@ function PlainTextView({ text }: { text: string }) {
 
 function MarkdownView({ text }: { text: string }) {
   return (
-    <div className="prose prose-sm max-h-[55vh] overflow-auto rounded-control border border-rule bg-white p-5 text-ink-2 marker:text-ink-3">
+    <div className="prose prose-sm max-h-[55vh] overflow-auto rounded-control da-card p-5 text-ink-2 marker:text-ink-3">
       <Markdown
         remarkPlugins={[remarkGfm]}
         components={{
@@ -208,14 +208,14 @@ function MarkdownView({ text }: { text: string }) {
 function ImageViewer({ rawUrl, alt }: { rawUrl: string | null; alt: string }) {
   if (!rawUrl) {
     return (
-      <div className="flex items-center gap-2 rounded-control border border-rule bg-canvas px-4 py-3 text-small text-ink-3">
+      <div className="flex items-center gap-2 rounded-control border border-brand-border bg-paper px-4 py-3 text-small text-ink-3">
         <AlertTriangle className="h-4 w-4 text-attention" />
         图片地址缺失
       </div>
     );
   }
   return (
-    <div className="flex max-h-[60vh] items-center justify-center overflow-auto rounded-control border border-rule bg-[repeating-conic-gradient(#f3f4f6_0%_25%,#fff_0%_50%)] bg-[length:16px_16px] p-2">
+    <div className="flex max-h-[60vh] items-center justify-center overflow-auto rounded-control border border-brand-border bg-[repeating-conic-gradient(#f3f4f6_0%_25%,#fff_0%_50%)] bg-[length:16px_16px] p-2">
       <img
         src={rawUrl}
         alt={alt}
@@ -228,22 +228,22 @@ function ImageViewer({ rawUrl, alt }: { rawUrl: string | null; alt: string }) {
 function PdfViewer({ rawUrl }: { rawUrl: string | null }) {
   if (!rawUrl) {
     return (
-      <div className="flex items-center gap-2 rounded-control border border-rule bg-canvas px-4 py-3 text-small text-ink-3">
+      <div className="flex items-center gap-2 rounded-control border border-brand-border bg-paper px-4 py-3 text-small text-ink-3">
         <AlertTriangle className="h-4 w-4 text-attention" />
         PDF 地址缺失
       </div>
     );
   }
   return (
-    <div className="flex h-[60vh] flex-col overflow-hidden rounded-control border border-rule">
+    <div className="flex h-[60vh] flex-col overflow-hidden rounded-control border border-brand-border">
       {/* 顶栏：单独的下载按钮，让用户也可以另存为 */}
-      <div className="flex shrink-0 items-center justify-between border-b border-rule bg-canvas px-3 py-2 text-small text-ink-2">
+      <div className="flex shrink-0 items-center justify-between border-b border-brand-border bg-paper px-3 py-2 text-small text-ink-2">
         <span className="text-ink-3">内嵌 PDF 预览</span>
         <a
           href={rawUrl}
           target="_blank"
           rel="noreferrer"
-          className="inline-flex items-center gap-1.5 rounded-control border border-rule px-2.5 py-1 transition hover:bg-canvas/80"
+          className="inline-flex items-center gap-1.5 rounded-control border border-brand-border px-2.5 py-1 transition hover:bg-brand-soft/80"
         >
           <Download className="h-3.5 w-3.5" /> 在新标签页打开
         </a>
@@ -336,8 +336,8 @@ export function PreviewPanel({
   return (
     <aside
       className={
-        "relative flex h-full min-h-0 flex-col bg-white " +
-        (isDesktop ? "shrink-0 border-l border-rule" : "w-full border-t border-rule")
+        "relative flex h-full min-h-0 flex-col bg-paper " +
+        (isDesktop ? "shrink-0 border-l border-brand-border" : "w-full border-t border-brand-border")
       }
       style={isDesktop ? { width: panelWidth } : undefined}
       aria-label="预览面板"
@@ -356,14 +356,14 @@ export function PreviewPanel({
       )}
 
       {/* ─── 标头 ─── */}
-      <div className="flex shrink-0 items-start gap-3 border-b border-rule px-4 py-3">
+      <div className="flex shrink-0 items-start gap-3 border-b border-brand-border px-4 py-3">
         <span className="grid h-9 w-9 shrink-0 place-items-center rounded-panel bg-brand-soft text-brand">
           <FileText className="h-5 w-5" />
         </span>
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-2">
             <h2 className="truncate text-body font-semibold text-ink">{title}</h2>
-            <span className="inline-flex shrink-0 items-center gap-1 rounded-pill bg-canvas px-2 py-0.5 text-micro text-ink-3">
+            <span className="inline-flex shrink-0 items-center gap-1 rounded-pill bg-paper px-2 py-0.5 text-micro text-ink-3">
               <RenderIcon render={render} /> {renderLabel(render)}
             </span>
           </div>
@@ -377,7 +377,7 @@ export function PreviewPanel({
             target="_blank"
             rel="noreferrer"
             title="下载原文件"
-            className="grid h-8 w-8 shrink-0 place-items-center rounded-control text-ink-3 transition hover:bg-canvas hover:text-ink-2"
+            className="grid h-8 w-8 shrink-0 place-items-center rounded-control text-ink-3 transition hover:bg-brand-soft hover:text-brand-hover-2"
           >
             <Download className="h-4 w-4" />
           </a>
@@ -385,7 +385,7 @@ export function PreviewPanel({
         <button
           onClick={onClose}
           title="关闭预览"
-          className="grid h-8 w-8 shrink-0 place-items-center rounded-control text-ink-3 transition hover:bg-canvas hover:text-ink-2"
+          className="grid h-8 w-8 shrink-0 place-items-center rounded-control text-ink-3 transition hover:bg-brand-soft hover:text-brand-hover-2"
         >
           <X className="h-4 w-4" />
         </button>
@@ -403,7 +403,7 @@ export function PreviewPanel({
             <span>{error}</span>
           </div>
         ) : !previewable ? (
-          <div className="flex items-start gap-2.5 rounded-control border border-rule bg-canvas px-4 py-3 text-small text-ink-3">
+          <div className="flex items-start gap-2.5 rounded-control border border-brand-border bg-paper px-4 py-3 text-small text-ink-3">
             <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-attention" />
             <span>
               {reason ?? "该内容不支持预览"}

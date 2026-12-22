@@ -31,7 +31,7 @@ import { SettingsView } from "@/components/SettingsView";
 import { AnalyticsView } from "@/components/AnalyticsView";
 import { ProvidersView } from "@/components/ProvidersView";
 import { BudgetBar } from "@/components/BudgetBar";
-import { refreshAuth } from "@/lib/user";
+import { refreshAuth, useAuth } from "@/lib/user";
 import type { RailView } from "@/components/SideRail";
 import type { Conversation, Message, Attachment } from "@/lib/types";
 
@@ -173,10 +173,10 @@ function RuntimeBadge({
 
   const cls =
     tone === "ok"
-      ? "border-rule bg-canvas text-ink-2"
+      ? "border-brand-border bg-paper text-ink-2"
       : tone === "warn"
         ? "border-attention bg-attention-soft text-attention"
-        : "border-rule bg-canvas text-ink-3";
+        : "border-brand-border bg-paper text-ink-3";
   const dot =
     tone === "ok" ? "bg-ink-3" : tone === "warn" ? "bg-attention" : "bg-ink-3";
 
@@ -224,10 +224,11 @@ export default function App() {
     return () => window.removeEventListener("hashchange", onHash);
   }, []);
 
-  // #1：鉴权开启时，401/503 触发全屏登录落地页；pendingRef 暂存待重试的发送参数。
-  // 落地页和原来的 AuthGate 弹窗走同一套 pendingRef 重试链路，
-  // 差异只在形态：弹窗 → 整页（双滑块）—— 见 AuthCentre。
-  const [needAuth, setNeedAuth] = useState(false);
+  // 登录态门禁：后端账号体系开启且当前未登录时，整屏只显示登录落地页，
+  // 没有「跳过」入口。运行时 401/503 也会把 pendingRef 暂存的发送参数保留，
+  // 登录成功后由 handleAuthed 自动重试。
+  const auth = useAuth();
+  const needAuth = auth.ready && !auth.user && auth.config?.user_auth_enabled !== false;
   // 页头的运行状态徽章要反映**真实**后端状态，不能写死一句「已就绪」——
   // 模型降级/离线时那句话就是在骗人。探活失败就退回中性表述，不谎报。
   const [health, setHealth] = useState<HealthInfo | null>(null);
@@ -489,9 +490,10 @@ export default function App() {
         );
       } catch (err) {
         if (err instanceof AuthError) {
-          // #1：鉴权失败 → 存待重试参数，切到全屏登录落地页；用户填 key 后重试本轮
+          // 鉴权失败 → 存待重试参数，重新探一次登录态；未登录时派生门禁自动落到登录页，
+          // 用户登录后由 handleAuthed 自动重试本轮（无「跳过」入口）。
           pendingRef.current = { text, attachments, skillIds };
-          setNeedAuth(true);
+          void refreshAuth();
           patchMessage(convId, botMsg.id, (m) => ({
             ...m,
             done: true,
@@ -526,7 +528,6 @@ export default function App() {
 
   // #1：落地页登录成功（已写入 localStorage）→ 用暂存参数重试刚才被 401 拦截的分析
   const handleAuthed = useCallback(() => {
-    setNeedAuth(false);
     const p = pendingRef.current;
     pendingRef.current = null;
     if (p) void send(p.text, p.attachments, p.skillIds);
@@ -534,6 +535,13 @@ export default function App() {
 
   // OIDC callback 页在另一个 tab 写完 token 后通过 CustomEvent 通知主页面
   useOidcCallbackListener(handleAuthed);
+
+  // 未登录门禁：整屏只呈现登录/注册，主应用与所有 Provider 都不挂载。
+  // 不是"在界面上盖一层遮罩"——那样底层侧栏、对话区、输入框仍会渲染并可被访问，
+  // 未登录用户其实仍能"使用"。这里直接早返回，主界面根本不存在。
+  if (needAuth) {
+    return <AuthCentre onAuthed={handleAuthed} />;
+  }
 
   return (
     <QueryClientProvider client={queryClient}>
@@ -586,7 +594,7 @@ export default function App() {
             ) : (
               <>
                 {/* 顶部 header：白色 + 细线分隔（h-52px 与会话侧栏头部齐平） */}
-            <header className="flex h-[52px] shrink-0 items-center justify-between border-b border-rule bg-white/80 px-4 backdrop-blur sm:px-5">
+            <header className="flex h-[52px] shrink-0 items-center justify-between border-b border-brand-border bg-paper/80 px-4 backdrop-blur sm:px-5">
               <div className="flex min-w-0 items-center gap-2.5">
                 <div className="flex min-w-0 flex-col leading-tight">
                   <span className="truncate text-body font-semibold text-ink">
@@ -607,8 +615,8 @@ export default function App() {
                   aria-pressed={showList}
                   className={`inline-flex items-center gap-1.5 rounded-control border px-3 py-1.5 text-small font-medium transition ${
                     showList
-                      ? "border-rule bg-canvas text-ink"
-                      : "border-transparent bg-transparent text-ink-2 hover:bg-canvas hover:text-ink"
+                      ? "border-brand-border bg-paper text-ink"
+                      : "border-transparent bg-transparent text-ink-2 hover:bg-paper hover:text-ink"
                   }`}
                 >
                   <MessagesSquare className="h-4 w-4" /> 会话历史
@@ -621,7 +629,7 @@ export default function App() {
                 </button>
                 <button
                   onClick={() => setDocsOpen(true)}
-                  className="grid h-8 w-8 place-items-center rounded-control border border-rule bg-paper text-ink-3 transition hover:text-ink"
+                  className="grid h-8 w-8 place-items-center rounded-control border border-brand-border bg-paper text-ink-3 transition hover:text-ink"
                   title="使用文档"
                   aria-label="使用文档"
                 >
@@ -649,7 +657,7 @@ export default function App() {
                     onDataSources={() => setView("datasources")}
                   />
                 ) : (
-                  <div className="mx-auto flex max-w-5xl flex-col gap-4 px-5 py-6">
+                  <div className="mx-auto flex max-w-5xl flex-col gap-4 px-5 pb-8 pt-6">
                     {active.messages.map((m) => (
                       <ChatMessage
                         key={m.id}
@@ -671,7 +679,7 @@ export default function App() {
             </div>
 
             {/* 底部 composer —— 白底 + 阴影 + 顶部细线（宽度与消息流对齐，避免上下错位） */}
-            <div className="shrink-0 border-t border-rule bg-white/80 px-4 py-3 backdrop-blur sm:px-5">
+            <div className="shrink-0 border-t border-brand-border bg-paper/80 px-4 pt-4 pb-3 backdrop-blur sm:px-5">
               <div className="mx-auto max-w-5xl">
                 <Composer onSubmit={send} onStop={stop} streaming={streaming} />
               </div>
@@ -683,13 +691,6 @@ export default function App() {
       </SidebarProvider>
 
       <DocsModal open={docsOpen} onClose={() => setDocsOpen(false)} />
-      {needAuth && (
-        <AuthCentre
-          onAuthed={handleAuthed}
-          // 鉴权弹窗用户按 Escape 或点「跳过」→ 回到刚发那条消息的 composer（消息已标 error："需要 API Key 才能继续"）
-          onSkip={() => setNeedAuth(false)}
-        />
-      )}
 
       {/* cmdk 命令面板 —— Ctrl/Cmd+K 打开 */}
       <CommandPalette

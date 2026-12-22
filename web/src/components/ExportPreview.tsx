@@ -51,7 +51,7 @@ export function ExportPreview({ sessionId }: { sessionId: string }) {
       <button
         onClick={load}
         aria-label="导出预览"
-        className="inline-flex items-center gap-1 rounded-control border border-rule bg-white px-2 py-1 text-small text-ink-3 transition hover:border-rule-strong hover:text-ink"
+        className="inline-flex items-center gap-1 rounded-control da-card px-2 py-1 text-small text-ink-3 transition hover:border-brand-border hover:text-brand-hover"
       >
         <PackageOpen className="h-4 w-4" /> 导出预览
       </button>
@@ -60,7 +60,7 @@ export function ExportPreview({ sessionId }: { sessionId: string }) {
 
   return (
     <div
-      className="mt-2 w-full rounded-panel border border-rule bg-canvas p-3 text-small"
+      className="mt-2 w-full rounded-panel border border-brand-border bg-paper p-3 text-small"
       data-testid="export-preview"
     >
       <div className="mb-2 flex items-center justify-between">
@@ -76,7 +76,7 @@ export function ExportPreview({ sessionId }: { sessionId: string }) {
         <button
           onClick={() => setOpen(false)}
           aria-label="收起导出预览"
-          className="text-ink-3 transition hover:text-ink-2"
+          className="text-ink-3 transition hover:text-brand-hover"
         >
           <X className="h-4 w-4" />
         </button>
@@ -123,7 +123,7 @@ export function ExportPreview({ sessionId }: { sessionId: string }) {
           <a
             href={`/api/v1/chat/analyze/export/${sessionId}?format=zip&masked=${manifest.masked ? 1 : 0}`}
             aria-label="下载交付包"
-            className="inline-flex items-center gap-1 rounded-control border border-rule-strong bg-white px-2 py-1 font-medium text-ink-2 transition hover:border-rule"
+            className="inline-flex items-center gap-1 rounded-control border border-brand-border bg-paper px-2 py-1 font-medium text-ink-2 transition hover:border-brand-border"
           >
             <Download className="h-4 w-4" /> 下载交付包
           </a>

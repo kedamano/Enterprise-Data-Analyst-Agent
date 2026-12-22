@@ -55,9 +55,9 @@ describe("SkeletonCard", () => {
     expect(pulses.length).toBe(6);
   });
 
-  it("使用 borderRadius 容器且带 border-rule", () => {
+  it("使用 borderRadius 容器且带 border-brand-border", () => {
     const { container } = render(<SkeletonCard />);
-    expect(container.querySelector(".rounded-panel.border.border-rule")).toBeTruthy();
+    expect(container.querySelector(".rounded-panel.border.border-brand-border")).toBeTruthy();
   });
 });
 
