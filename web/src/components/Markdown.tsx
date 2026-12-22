@@ -133,7 +133,7 @@ export function Markdown({
           ),
           h2: ({ children, ...p }) => (
             <h2
-              className="mt-5 mb-2 text-heading font-semibold text-ink border-b border-rule pb-1"
+              className="mt-5 mb-2 text-heading font-semibold text-ink border-b border-brand-border pb-1"
               {...p}
             >
               {renderBreaks(children)}
@@ -176,11 +176,11 @@ export function Markdown({
             const spec = name && chartSpecs ? chartSpecs[name] : undefined;
             if (spec) {
               return (
-                <div className="my-3 rounded-control border border-rule bg-white p-2">
+                <div className="my-3 rounded-control da-card p-2">
                   <Suspense
                     fallback={
                       <div
-                        className="h-72 animate-pulse rounded bg-canvas"
+                        className="h-72 animate-pulse rounded bg-paper"
                         aria-label="图表加载中"
                       />
                     }
@@ -192,7 +192,7 @@ export function Markdown({
             }
             return (
               <img
-                className="my-3 h-auto max-w-full rounded-control border border-rule bg-white"
+                className="my-3 h-auto max-w-full rounded-control da-card"
                 loading="lazy"
                 src={src}
                 alt={alt}
@@ -216,7 +216,7 @@ export function Markdown({
             if (isBlock) {
               return (
                 <code
-                  className="block rounded-control bg-ink border border-rule-strong p-3 my-3 overflow-x-auto text-small text-verified font-mono"
+                  className="block rounded-control bg-ink border border-brand-border p-3 my-3 overflow-x-auto text-small text-verified font-mono"
                   {...props}
                 >
                   {children}
@@ -236,7 +236,7 @@ export function Markdown({
             <pre className="bg-transparent p-0 my-0" {...p} />
           ),
           table: ({ ...p }) => (
-            <div className="my-3 overflow-x-auto rounded-control border border-rule">
+            <div className="my-3 overflow-x-auto rounded-control border border-brand-border">
               <table
                 className="w-full border-collapse text-small leading-snug"
                 {...p}
@@ -245,7 +245,7 @@ export function Markdown({
           ),
           th: ({ ...p }) => (
             <th
-              className="border-b border-rule bg-canvas px-3 py-1.5 text-left font-semibold text-ink"
+              className="border-b border-brand-border bg-paper px-3 py-1.5 text-left font-semibold text-ink"
               {...p}
             />
           ),
@@ -253,13 +253,13 @@ export function Markdown({
           // 否则 "1,204.50" 与 "980.00" 的小数点仍然错位。
           td: ({ children, ...p }) => (
             <td
-              className="border-b border-rule px-3 py-1.5 align-top text-ink-2 tabular-nums"
+              className="border-b border-brand-border px-3 py-1.5 align-top text-ink-2 tabular-nums"
               {...p}
             >
               {renderBreaks(children)}
             </td>
           ),
-          hr: ({ ...p }) => <hr className="my-4 border-rule" {...p} />,
+          hr: ({ ...p }) => <hr className="my-4 border-brand-border" {...p} />,
         }}
       >
         {alignNumericColumns(children)}

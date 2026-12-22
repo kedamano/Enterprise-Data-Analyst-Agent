@@ -58,11 +58,11 @@ export function ConversationList({
           animate={{ width: 272, opacity: 1 }}
           exit={{ width: 0, opacity: 0 }}
           transition={{ duration: 0.25 }}
-          className="hidden shrink-0 overflow-hidden border-r border-rule bg-canvas md:block"
+          className="hidden shrink-0 overflow-hidden border-r border-brand-border bg-paper md:block"
         >
           <div className="flex h-full w-[272px] flex-col">
             {/* 标题 + 收起（Logo 已由左侧细导航栏展示，这里不再重复） */}
-            <div className="flex h-[52px] shrink-0 items-center justify-between border-b border-rule px-3">
+            <div className="flex h-[52px] shrink-0 items-center justify-between border-b border-brand-border px-3">
               <div className="flex min-w-0 flex-col leading-tight">
                 <span className="truncate text-small font-semibold text-ink">
                   数据分析工作台
@@ -75,7 +75,7 @@ export function ConversationList({
                 onClick={onToggle}
                 aria-label="收起会话列表"
                 title="收起会话列表"
-                className="grid h-7 w-7 shrink-0 place-items-center rounded-control text-ink-3 transition hover:bg-canvas hover:text-ink-2"
+                className="grid h-7 w-7 shrink-0 place-items-center rounded-control text-ink-3 transition hover:bg-brand-soft hover:text-brand-hover-2"
               >
                 <PanelLeftClose className="h-4 w-4" />
               </button>
@@ -92,7 +92,7 @@ export function ConversationList({
 
             <div className="mt-1.5 min-h-0 flex-1 space-y-0.5 overflow-y-auto px-2 pb-2">
               {conversations.length === 0 && (
-                <div className="mx-1.5 rounded-control border border-dashed border-rule px-3 py-4">
+                <div className="mx-1.5 rounded-control border border-dashed border-brand-border px-3 py-4">
                   <p className="text-center text-small text-ink-3">还没有会话</p>
                   {onPick && (
                     <>
@@ -105,7 +105,7 @@ export function ConversationList({
                             key={ex}
                             type="button"
                             onClick={() => onPick(ex)}
-                            className="w-full truncate rounded-control border border-rule bg-white px-2.5 py-2 text-left text-small text-ink-2 transition hover:border-brand hover:bg-brand-soft hover:text-brand"
+                            className="w-full truncate rounded-control da-card px-2.5 py-2 text-left text-small text-ink-2 transition hover:border-brand hover:bg-brand-soft hover:text-brand"
                           >
                             {ex}
                           </button>
@@ -121,8 +121,8 @@ export function ConversationList({
                   onClick={() => onSelect(c.id)}
                   className={`group flex cursor-pointer items-center gap-2 rounded-control px-2 py-2 transition ${
                     c.id === activeId
-                      ? "border border-rule bg-paper text-ink shadow-none"
-                      : "border border-transparent text-ink-2 hover:bg-canvas hover:text-ink"
+                      ? "da-card text-ink shadow-none"
+                      : "border border-transparent text-ink-2 hover:bg-brand-soft hover:text-brand-hover"
                   }`}
                 >
                   <MessageSquare
@@ -158,7 +158,7 @@ export function ConversationList({
                 原先写死「由 DeepSeek 驱动 · 六阶段编排」——模型名写死就会说谎
                 （换模型后界面还在说 DeepSeek），「六阶段编排」是流程描述不是状态，
                 用中圆点和状态串在一起只是模板化写法。 */}
-            <div className="flex shrink-0 items-center gap-1.5 border-t border-rule px-3.5 py-2 text-micro text-ink-3">
+            <div className="flex shrink-0 items-center gap-1.5 border-t border-brand-border px-3.5 py-2 text-micro text-ink-3">
               <span
                 className={`h-1.5 w-1.5 shrink-0 rounded-full ${
                   runtime?.tone === "warn"

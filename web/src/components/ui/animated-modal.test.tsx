@@ -152,7 +152,7 @@ describe("Modal sub-components", () => {
       </ModalFooter>
     );
     expect(screen.getByText("确认")).toBeInTheDocument();
-    expect(result.container.querySelector(".border-t.border-rule")).toBeTruthy();
+    expect(result.container.querySelector(".border-t.border-brand-border")).toBeTruthy();
   });
 
   it("ModalProvider 直接透传 children（向后兼容空实现）", () => {

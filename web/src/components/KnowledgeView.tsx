@@ -122,14 +122,14 @@ export function KnowledgeView() {
   return (
     <div className="flex h-full min-h-0 flex-col bg-paper">
       {/* 工具条：搜索 + 类型 + 排序 + 新建（对齐参考图的信息层级） */}
-      <div className="flex flex-wrap items-center gap-2.5 border-b border-rule bg-white px-6 py-3">
+      <div className="flex flex-wrap items-center gap-2.5 border-b border-brand-border bg-paper px-6 py-3">
         <div className="mr-auto flex items-center gap-2.5">
           <BookOpen className="h-5 w-5 text-attention" />
           <h1 className="text-heading font-semibold text-ink">我的知识库</h1>
           {/* 只写对使用者有用的两项。原来的「· sqlite」是存储后端名，
               那是运维排查信息，不该出现在知识库页头。 */}
           {data && (
-            <span className="ml-1 rounded-full bg-canvas px-2.5 py-1 text-small text-ink-3">
+            <span className="ml-1 rounded-full bg-paper px-2.5 py-1 text-small text-ink-3">
               {data.bases.length} 个知识库 · {data.total_chunks} 个分块
             </span>
           )}
@@ -142,7 +142,7 @@ export function KnowledgeView() {
             onChange={(e) => setQ(e.target.value)}
             placeholder="知识库名称"
             aria-label="搜索知识库"
-            className="w-52 rounded-control border border-rule bg-white py-2 pl-9 pr-3 text-small text-ink-2 outline-none transition placeholder:text-ink-3 focus:border-brand focus:ring-2 focus:ring-brand"
+            className="w-52 rounded-control da-card py-2 pl-9 pr-3 text-small text-ink-2 outline-none transition placeholder:text-ink-3 focus:border-brand focus:ring-2 focus:ring-brand"
           />
         </div>
 
@@ -152,7 +152,7 @@ export function KnowledgeView() {
           value={typeFilter}
           onChange={(e) => setTypeFilter(e.target.value)}
           aria-label="按类型筛选知识库"
-          className="rounded-control border border-rule bg-white px-3 py-2 text-small text-ink-2 outline-none focus:border-brand"
+          className="rounded-control da-card px-3 py-2 text-small text-ink-2 outline-none focus:border-brand"
         >
           <option value="all">全部类型</option>
           <option value="general">通用知识库</option>
@@ -163,7 +163,7 @@ export function KnowledgeView() {
           value={sort}
           onChange={(e) => setSort(e.target.value as "updated" | "name" | "chunks")}
           aria-label="知识库排序方式"
-          className="rounded-control border border-rule bg-white px-3 py-2 text-small text-ink-2 outline-none focus:border-brand"
+          className="rounded-control da-card px-3 py-2 text-small text-ink-2 outline-none focus:border-brand"
         >
           <option value="updated">最近修改</option>
           <option value="name">按名称</option>
@@ -172,7 +172,7 @@ export function KnowledgeView() {
 
         <button
           onClick={() => setCreateOpen(true)}
-          className="inline-flex items-center gap-1.5 rounded-control bg-brand px-3.5 py-2 text-small font-medium text-white shadow-sm transition hover:bg-brand-hover"
+          className="inline-flex items-center gap-1.5 rounded-control bg-brand px-3.5 py-2 text-small font-medium text-white shadow-[var(--shadow-card)] transition hover:bg-brand-hover"
         >
           <Plus className="h-4 w-4" /> 新建
         </button>
@@ -187,7 +187,7 @@ export function KnowledgeView() {
           </div>
         )}
         {!loading && !error && list.length === 0 && (
-          <div className="rounded-panel border border-dashed border-rule-strong bg-white px-6 py-14 text-center">
+          <div className="rounded-panel border border-dashed border-brand bg-brand-soft px-6 py-14 text-center">
             <BookOpen className="mx-auto h-8 w-8 text-ink-3" />
             <p className="mt-3 text-small font-medium text-ink-2">
               {q || typeFilter !== "all" ? "没有匹配的知识库" : "还没有知识库"}
@@ -229,7 +229,7 @@ function KbCard({ base, onOpen }: { base: KbBase; onOpen: () => void }) {
   return (
     <button
       onClick={onOpen}
-      className="group flex flex-col rounded-panel border border-rule bg-white p-5 text-left transition-colors hover:border-brand"
+      className="group flex flex-col rounded-panel da-card p-5 text-left transition-colors hover:border-brand"
     >
       <div className="flex items-start gap-3.5">
         {/* 图标底衬统一用品牌色浅底：知识库类型不是"状态"，不占用语义色。 */}
@@ -243,7 +243,7 @@ function KbCard({ base, onOpen }: { base: KbBase; onOpen: () => void }) {
             </span>
             <Lock className="h-4 w-4 shrink-0 text-ink-3" />
           </div>
-          <span className="mt-1 inline-block rounded-control bg-canvas px-2 py-0.5 text-small text-ink-3">
+          <span className="mt-1 inline-block rounded-control bg-paper px-2 py-0.5 text-small text-ink-3">
             {KB_TYPE_LABEL[base.kb_type] ?? base.kb_type}
           </span>
         </div>
@@ -257,7 +257,7 @@ function KbCard({ base, onOpen }: { base: KbBase; onOpen: () => void }) {
       {/* 卡片元信息只保留两个真正影响"这个库值不值得点开"的字段：
           文档数（有没有内容）与最近更新（新不新）。
           创建者与分块数属于详情页信息，堆在卡片上只会变成视觉噪点。 */}
-      <div className="mt-3.5 flex flex-wrap items-center gap-x-3.5 gap-y-1 border-t border-rule pt-3 text-small text-ink-3">
+      <div className="mt-3.5 flex flex-wrap items-center gap-x-3.5 gap-y-1 border-t border-brand-border pt-3 text-small text-ink-3">
         <span className="inline-flex items-center gap-1.5">
           <FileText className="h-4 w-4" /> {base.documents} 文档
         </span>
@@ -334,7 +334,7 @@ function CreateKbModal({
             onChange={(e) => setName(e.target.value)}
             onKeyDown={(e) => e.key === "Enter" && void submit()}
             placeholder="如：人事制度、指标口径"
-            className="mt-1.5 w-full rounded-control border border-rule px-3 py-2 text-small outline-none transition focus:border-brand focus:ring-2 focus:ring-brand"
+            className="mt-1.5 w-full rounded-control border border-brand-border px-3 py-2 text-small outline-none transition focus:border-brand focus:ring-2 focus:ring-brand"
           />
 
           <label
@@ -349,7 +349,7 @@ function CreateKbModal({
             onChange={(e) => setDescription(e.target.value)}
             rows={2}
             placeholder="这个知识库收录什么内容（可选）"
-            className="mt-1.5 w-full resize-none rounded-control border border-rule px-3 py-2 text-small outline-none transition focus:border-brand focus:ring-2 focus:ring-brand"
+            className="mt-1.5 w-full resize-none rounded-control border border-brand-border px-3 py-2 text-small outline-none transition focus:border-brand focus:ring-2 focus:ring-brand"
           />
 
           <label className="mt-3.5 block text-small font-medium text-ink-2">
@@ -367,7 +367,7 @@ function CreateKbModal({
                 className={`flex items-center gap-2 rounded-control border px-3 py-2 text-left transition ${
                   kbType === v
                     ? "border-brand bg-brand-soft text-brand"
-                    : "border-rule text-ink-2 hover:border-rule-strong"
+                    : "border-brand-border text-ink-2 hover:border-brand-border"
                 }`}
               >
                 <Icon className="h-4 w-4 shrink-0" />
@@ -388,7 +388,7 @@ function CreateKbModal({
           <div className="mt-5 flex justify-end gap-2">
             <button
               onClick={onClose}
-              className="rounded-control border border-rule px-3.5 py-1.5 text-small text-ink-2 transition hover:bg-canvas"
+              className="rounded-control border border-brand-border px-3.5 py-1.5 text-small text-ink-2 transition hover:bg-brand-soft"
             >
               取消
             </button>
@@ -564,7 +564,7 @@ function KbDetail({ kbId, onBack }: { kbId: string; onBack: () => void }) {
   if (loading) {
     return (
       <div className="flex h-full flex-col bg-paper">
-        <div className="border-b border-rule bg-white px-6 py-4">
+        <div className="border-b border-brand-border bg-paper px-6 py-4">
           <div className="h-6 w-32 animate-pulse rounded-control bg-rule" aria-hidden />
         </div>
         <div className="min-h-0 flex-1 overflow-y-auto px-6 py-5">
@@ -580,11 +580,11 @@ function KbDetail({ kbId, onBack }: { kbId: string; onBack: () => void }) {
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-paper">
-      <div className="border-b border-rule bg-white px-6 py-3">
+      <div className="border-b border-brand-border bg-paper px-6 py-3">
         <div className="flex items-center gap-2.5">
           <button
             onClick={onBack}
-            className="inline-flex items-center gap-1 rounded-control border border-rule px-2.5 py-1.5 text-small text-ink-2 transition hover:bg-canvas"
+            className="inline-flex items-center gap-1 rounded-control border border-brand-border px-2.5 py-1.5 text-small text-ink-2 transition hover:bg-brand-soft"
           >
             <ChevronLeft className="h-4 w-4" /> 返回
           </button>
@@ -596,7 +596,7 @@ function KbDetail({ kbId, onBack }: { kbId: string; onBack: () => void }) {
             {isWeb ? <Globe className="h-5 w-5" /> : <BookOpen className="h-5 w-5" />}
           </span>
           <h1 className="text-heading font-semibold text-ink">{base?.name}</h1>
-          <span className="rounded-control bg-canvas px-2 py-0.5 text-small text-ink-3">
+          <span className="rounded-control bg-paper px-2 py-0.5 text-small text-ink-3">
             {KB_TYPE_LABEL[base?.kb_type ?? ""] ?? base?.kb_type}
           </span>
           <span className="inline-flex items-center gap-1 text-small text-ink-3">
@@ -607,7 +607,7 @@ function KbDetail({ kbId, onBack }: { kbId: string; onBack: () => void }) {
           </span>
           <button
             onClick={() => setEditOpen(true)}
-            className="grid h-9 w-9 place-items-center rounded-control border border-rule text-ink-3 transition hover:text-ink"
+            className="grid h-9 w-9 place-items-center rounded-control border border-brand-border text-ink-3 transition hover:text-brand-hover"
             title="编辑知识库"
             aria-label="编辑知识库"
           >
@@ -615,7 +615,7 @@ function KbDetail({ kbId, onBack }: { kbId: string; onBack: () => void }) {
           </button>
           <button
             onClick={() => void removeBase()}
-            className="grid h-9 w-9 place-items-center rounded-control border border-rule text-ink-3 transition hover:border-danger hover:text-danger"
+            className="grid h-9 w-9 place-items-center rounded-control border border-brand-border text-ink-3 transition hover:border-danger hover:text-danger"
             title="删除知识库"
             aria-label="删除知识库"
           >
@@ -684,13 +684,13 @@ function KbDetail({ kbId, onBack }: { kbId: string; onBack: () => void }) {
           </button>
           <button
             onClick={() => setMode("text")}
-            className="inline-flex items-center gap-2 rounded-control border border-rule bg-white px-3.5 py-2 text-small font-medium text-ink-2 transition hover:border-brand hover:text-brand"
+            className="inline-flex items-center gap-2 rounded-control da-card px-3.5 py-2 text-small font-medium text-ink-2 transition hover:border-brand hover:text-brand"
           >
             <FileText className="h-4 w-4" /> 粘贴文本
           </button>
           <button
             onClick={() => setMode("website")}
-            className="inline-flex items-center gap-2 rounded-control border border-rule bg-white px-3.5 py-2 text-small font-medium text-ink-2 transition hover:border-brand hover:text-brand"
+            className="inline-flex items-center gap-2 rounded-control da-card px-3.5 py-2 text-small font-medium text-ink-2 transition hover:border-brand hover:text-brand"
           >
             <Link2 className="h-4 w-4" /> 导入网页
           </button>
@@ -707,10 +707,10 @@ function KbDetail({ kbId, onBack }: { kbId: string; onBack: () => void }) {
         </div>
 
         {/* 文档列表 */}
-        <div className="mt-5 overflow-hidden rounded-panel border border-rule bg-white">
-          <div className="flex items-center gap-2 border-b border-rule px-4 py-2.5">
+        <div className="mt-5 overflow-hidden rounded-panel da-card">
+          <div className="flex items-center gap-2 border-b border-brand-border px-4 py-2.5">
             <span className="text-small font-semibold text-ink-2">已入库文档</span>
-            <span className="rounded-full bg-canvas px-2 py-0.5 text-micro text-ink-3">
+            <span className="rounded-full bg-paper px-2 py-0.5 text-micro text-ink-3">
               {docs.length}
             </span>
           </div>
@@ -721,7 +721,7 @@ function KbDetail({ kbId, onBack }: { kbId: string; onBack: () => void }) {
           ) : (
             <table className="w-full text-left">
               <thead>
-                <tr className="border-b border-rule text-micro text-ink-3">
+                <tr className="border-b border-brand-border text-micro text-ink-3">
                   <th className="px-4 py-2 font-medium">名称</th>
                   <th className="w-20 px-3 py-2 font-medium">类型</th>
                   <th className="w-20 px-3 py-2 font-medium">大小</th>
@@ -732,10 +732,10 @@ function KbDetail({ kbId, onBack }: { kbId: string; onBack: () => void }) {
               </thead>
               <tbody>
                 {docs.map((d) => (
-                  <tr key={d.id} className="group border-b border-rule last:border-0 hover:bg-canvas">
+                  <tr key={d.id} className="group border-b border-brand-border last:border-0 hover:bg-brand-soft">
                     <td className="px-4 py-2.5">
                       <div className="flex items-center gap-2">
-                        <span className="grid h-6 w-6 shrink-0 place-items-center rounded-control bg-canvas text-ink-3">
+                        <span className="grid h-6 w-6 shrink-0 place-items-center rounded-control bg-brand-soft text-brand-hover">
                           {d.doc_type === "website" ? (
                             <Globe className="h-4 w-4" />
                           ) : d.doc_type === "text" ? (
@@ -771,7 +771,7 @@ function KbDetail({ kbId, onBack }: { kbId: string; onBack: () => void }) {
                       <div className="flex items-center justify-end gap-0.5 opacity-40 transition group-hover:opacity-100 focus-within:opacity-100">
                         <button
                           onClick={() => openDocPreview(d)}
-                          className="grid h-7 w-7 place-items-center rounded-control text-ink-3 transition hover:bg-canvas hover:text-brand"
+                          className="grid h-7 w-7 place-items-center rounded-control text-ink-3 transition hover:bg-brand-soft hover:text-brand"
                           title="预览内容"
                           aria-label={`预览文档 ${d.name}`}
                         >
@@ -795,7 +795,7 @@ function KbDetail({ kbId, onBack }: { kbId: string; onBack: () => void }) {
         </div>
 
         {/* 检索预览 */}
-        <div className="mt-5 rounded-panel border border-rule bg-white p-5">
+        <div className="mt-5 rounded-panel da-card p-5">
           <div className="flex items-center gap-2.5">
             <span className="text-body font-semibold text-ink-2">检索预览</span>
             <span className="text-small text-ink-3">
@@ -809,12 +809,12 @@ function KbDetail({ kbId, onBack }: { kbId: string; onBack: () => void }) {
               onKeyDown={(e) => e.key === "Enter" && void runSearch()}
               placeholder="如：营收的口径是什么"
               aria-label="检索预览关键词"
-              className="flex-1 rounded-control border border-rule px-3.5 py-2.5 text-small outline-none transition focus:border-brand focus:ring-2 focus:ring-brand"
+              className="flex-1 rounded-control border border-brand-border px-3.5 py-2.5 text-small outline-none transition focus:border-brand focus:ring-2 focus:ring-brand"
             />
             <button
               onClick={() => void runSearch()}
               disabled={searching || !query.trim()}
-              className="inline-flex items-center gap-2 rounded-control border border-rule px-3.5 py-2.5 text-small font-medium text-ink-2 transition hover:border-brand hover:text-brand disabled:opacity-50"
+              className="inline-flex items-center gap-2 rounded-control border border-brand-border px-3.5 py-2.5 text-small font-medium text-ink-2 transition hover:border-brand hover:text-brand disabled:opacity-50"
             >
               {searching ? <Loader2 className="h-4 w-4 animate-spin" /> : <Search className="h-4 w-4" />}
               检索
@@ -824,14 +824,14 @@ function KbDetail({ kbId, onBack }: { kbId: string; onBack: () => void }) {
           {hits !== null && (
             <div className="mt-3.5 space-y-2.5">
               {hits.length === 0 ? (
-                <p className="rounded-control bg-canvas px-4 py-3.5 text-small text-ink-3">
+                <p className="rounded-control bg-paper px-4 py-3.5 text-small text-ink-3">
                   没有命中。可能该库还没有相关内容，或换个说法再试。
                 </p>
               ) : (
                 hits.map((h, i) => (
-                  <div key={`${h.source}-${i}`} className="rounded-control border border-rule bg-canvas px-4 py-3">
+                  <div key={`${h.source}-${i}`} className="rounded-control border border-brand-border bg-paper px-4 py-3">
                     <div className="flex items-center gap-2.5 text-small text-ink-3">
-                      <span className="rounded bg-white px-2 py-0.5 font-mono text-small text-ink-3">
+                      <span className="rounded bg-paper px-2 py-0.5 font-mono text-small text-ink-3">
                         {h.score.toFixed(4)}
                       </span>
                       <span className="truncate">{h.source}</span>
@@ -901,7 +901,7 @@ function KbDetail({ kbId, onBack }: { kbId: string; onBack: () => void }) {
             id="kb-edit-name"
             value={name}
             onChange={(e) => setName(e.target.value)}
-            className="mt-1.5 w-full rounded-control border border-rule px-3 py-2 text-small outline-none focus:border-brand focus:ring-2 focus:ring-brand"
+            className="mt-1.5 w-full rounded-control border border-brand-border px-3 py-2 text-small outline-none focus:border-brand focus:ring-2 focus:ring-brand"
           />
           <label
             htmlFor="kb-edit-desc"
@@ -914,12 +914,12 @@ function KbDetail({ kbId, onBack }: { kbId: string; onBack: () => void }) {
             value={description}
             onChange={(e) => setDescription(e.target.value)}
             rows={3}
-            className="mt-1.5 w-full resize-none rounded-control border border-rule px-3 py-2 text-small outline-none focus:border-brand focus:ring-2 focus:ring-brand"
+            className="mt-1.5 w-full resize-none rounded-control border border-brand-border px-3 py-2 text-small outline-none focus:border-brand focus:ring-2 focus:ring-brand"
           />
             <div className="mt-5 flex justify-end gap-2">
               <button
                 onClick={() => setEditOpen(false)}
-                className="rounded-control border border-rule px-3.5 py-1.5 text-small text-ink-2 hover:bg-canvas"
+                className="rounded-control border border-brand-border px-3.5 py-1.5 text-small text-ink-2 hover:bg-brand-soft"
               >
                 取消
               </button>
@@ -978,7 +978,7 @@ function TextIngestModal({
             value={name}
             onChange={(e) => setName(e.target.value)}
             placeholder="如：季度口径说明"
-            className="mt-1.5 w-full rounded-control border border-rule px-3 py-2 text-small outline-none focus:border-brand focus:ring-2 focus:ring-brand"
+            className="mt-1.5 w-full rounded-control border border-brand-border px-3 py-2 text-small outline-none focus:border-brand focus:ring-2 focus:ring-brand"
           />
           <label
             htmlFor="kb-text-body"
@@ -992,12 +992,12 @@ function TextIngestModal({
             onChange={(e) => setText(e.target.value)}
             rows={8}
             placeholder="粘贴知识内容…"
-            className="mt-1.5 w-full resize-y rounded-control border border-rule px-3 py-2 text-small leading-relaxed outline-none focus:border-brand focus:ring-2 focus:ring-brand"
+            className="mt-1.5 w-full resize-y rounded-control border border-brand-border px-3 py-2 text-small leading-relaxed outline-none focus:border-brand focus:ring-2 focus:ring-brand"
           />
           <div className="mt-5 flex justify-end gap-2">
             <button
               onClick={onClose}
-              className="rounded-control border border-rule px-3.5 py-1.5 text-small text-ink-2 hover:bg-canvas"
+              className="rounded-control border border-brand-border px-3.5 py-1.5 text-small text-ink-2 hover:bg-brand-soft"
             >
               取消
             </button>
@@ -1059,12 +1059,12 @@ function WebsiteIngestModal({
             onChange={(e) => setUrl(e.target.value)}
             onKeyDown={(e) => e.key === "Enter" && url.trim() && void onSubmit(url.trim())}
             placeholder="https://…"
-            className="mt-1.5 w-full rounded-control border border-rule px-3 py-2 text-small outline-none focus:border-brand focus:ring-2 focus:ring-brand"
+            className="mt-1.5 w-full rounded-control border border-brand-border px-3 py-2 text-small outline-none focus:border-brand focus:ring-2 focus:ring-brand"
           />
           <div className="mt-5 flex justify-end gap-2">
             <button
               onClick={onClose}
-              className="rounded-control border border-rule px-3.5 py-1.5 text-small text-ink-2 hover:bg-canvas"
+              className="rounded-control border border-brand-border px-3.5 py-1.5 text-small text-ink-2 hover:bg-brand-soft"
             >
               取消
             </button>

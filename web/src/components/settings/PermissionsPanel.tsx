@@ -126,7 +126,7 @@ export function PermissionsPanel() {
             return (
               <li
                 key={r.role}
-                className="flex items-center gap-3 border-b border-rule py-3 last:border-0"
+                className="flex items-center gap-3 border-b border-brand-border py-3 last:border-0"
               >
                 <span className="w-20 shrink-0 text-small font-semibold text-ink">
                   {r.label}
@@ -152,7 +152,7 @@ export function PermissionsPanel() {
         <div className="overflow-x-auto pt-3.5">
           <table className="w-full border-collapse text-left">
             <thead>
-              <tr className="border-b border-rule">
+              <tr className="border-b border-brand-border">
                 <th className="py-2 pr-4 text-small font-medium text-ink-3">
                   权限
                 </th>
@@ -172,7 +172,7 @@ export function PermissionsPanel() {
               {matrix.map((row) => (
                 <tr
                   key={row.key}
-                  className="border-b border-rule last:border-0 hover:bg-canvas"
+                  className="border-b border-brand-border last:border-0 hover:bg-paper"
                 >
                   <td className="py-2 pr-4">
                     <span className="text-small text-ink-2">{row.label}</span>

@@ -40,7 +40,7 @@ const TRANSPORT_META: Record<MCPTransport, { label: string; cls: string; hint: s
   },
   http: {
     label: "HTTP",
-    cls: "bg-canvas text-ink-2",
+    cls: "bg-brand-soft text-brand-hover",
     hint: "远端 Streamable HTTP（url）",
   },
 };
@@ -137,7 +137,7 @@ export function McpView() {
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-paper">
-      <div className="flex h-14 shrink-0 items-center gap-2.5 border-b border-rule bg-white px-6">
+      <div className="flex h-14 shrink-0 items-center gap-2.5 border-b border-brand-border bg-paper px-6">
         <ServerCog className="h-5 w-5 text-brand" />
         <h1 className="text-heading font-semibold text-ink">MCP 服务器</h1>
         <span className="text-small text-ink-3">
@@ -152,7 +152,7 @@ export function McpView() {
           </button>
           <button
             onClick={() => void load()}
-            className="grid h-9 w-9 place-items-center rounded-control border border-rule text-ink-3 transition hover:bg-canvas hover:text-ink"
+            className="grid h-9 w-9 place-items-center rounded-control border border-brand-border text-ink-3 transition hover:bg-brand-soft hover:text-brand-hover"
             title="刷新"
             aria-label="刷新 MCP 服务器列表"
           >
@@ -169,7 +169,7 @@ export function McpView() {
             </div>
           )}
 
-          <div className="mb-5 rounded-panel border border-rule bg-white px-4 py-3 text-small leading-relaxed text-ink-3">
+          <div className="mb-5 rounded-panel da-card px-4 py-3 text-small leading-relaxed text-ink-3">
             这里管理的是<b className="text-ink-2">要去连接的外部 MCP 服务器</b>
             （如 context7 / fetch / time）。添加后可「测试连接」并查看它们暴露的工具。
             <br />
@@ -184,7 +184,7 @@ export function McpView() {
           </div>
 
           {(servers ?? []).length === 0 && !loading ? (
-            <div className="rounded-panel border border-dashed border-rule-strong bg-white px-6 py-12 text-center">
+            <div className="rounded-panel border border-dashed border-brand bg-brand-soft px-6 py-12 text-center">
               <ServerCog className="mx-auto h-9 w-9 text-ink-3" />
               <p className="mt-3 text-body font-medium text-ink-2">还没有 MCP 服务器</p>
               <p className="mt-1.5 text-small text-ink-3">
@@ -202,12 +202,12 @@ export function McpView() {
                 return (
                   <div
                     key={s.id}
-                    className={`rounded-panel border bg-white ${s.enabled ? "border-rule" : "border-rule opacity-70"}`}
+                    className={`rounded-panel border bg-paper ${s.enabled ? "border-brand-border" : "border-brand-border opacity-70"}`}
                   >
                     <div className="flex items-center gap-3 px-5 py-4">
                       <button
                         onClick={() => setExpanded((prev) => ({ ...prev, [s.id]: !open }))}
-                        className="grid h-7 w-7 shrink-0 place-items-center rounded-control text-ink-3 transition hover:bg-canvas hover:text-ink"
+                        className="grid h-7 w-7 shrink-0 place-items-center rounded-control text-ink-3 transition hover:bg-brand-soft hover:text-brand-hover"
                         aria-label={open ? "收起" : "展开"}
                         aria-expanded={open}
                       >
@@ -229,7 +229,7 @@ export function McpView() {
                             {tm.label}
                           </span>
                           {!s.enabled && (
-                            <span className="rounded-control bg-canvas px-2 py-0.5 text-small text-ink-3">
+                            <span className="rounded-control bg-paper px-2 py-0.5 text-small text-ink-3">
                               已停用
                             </span>
                           )}
@@ -243,7 +243,7 @@ export function McpView() {
                         <button
                           onClick={() => void probe(s)}
                           disabled={busyId === s.id}
-                          className="inline-flex items-center gap-1.5 rounded-control border border-rule bg-white px-2.5 py-1.5 text-small font-medium text-ink-2 transition hover:border-brand hover:text-brand disabled:opacity-50"
+                          className="inline-flex items-center gap-1.5 rounded-control da-card px-2.5 py-1.5 text-small font-medium text-ink-2 transition hover:border-brand hover:text-brand disabled:opacity-50"
                           title="测试连接并拉取工具清单"
                         >
                           {busyId === s.id ? (
@@ -257,7 +257,7 @@ export function McpView() {
                           onClick={() => void toggle(s)}
                           disabled={busyId === s.id}
                           className={`rounded-control px-2.5 py-1.5 text-small font-medium transition disabled:opacity-50 ${
-                            s.enabled ? "bg-canvas text-ink-2" : "bg-canvas text-ink-3 hover:text-ink-2"
+                            s.enabled ? "bg-brand-soft text-brand-hover" : "bg-brand-soft text-brand-hover hover:text-brand-hover"
                           }`}
                           title={s.enabled ? "点击停用" : "点击启用"}
                         >
@@ -265,7 +265,7 @@ export function McpView() {
                         </button>
                         <button
                           onClick={() => setEditing(s)}
-                          className="grid h-8 w-8 place-items-center rounded-control text-ink-3 transition hover:bg-canvas hover:text-ink"
+                          className="grid h-8 w-8 place-items-center rounded-control text-ink-3 transition hover:bg-brand-soft hover:text-brand-hover"
                           title="编辑"
                           aria-label={`编辑 ${s.name}`}
                         >
@@ -284,7 +284,7 @@ export function McpView() {
                     </div>
 
                     {open && (
-                      <div className="border-t border-rule px-5 py-4">
+                      <div className="border-t border-brand-border px-5 py-4">
                         {!p && (
                           <p className="text-small text-ink-3">
                             点击「测试连接」以拉取该服务器暴露的工具。
@@ -308,7 +308,7 @@ export function McpView() {
                                 {p.tools.map((t) => (
                                   <div
                                     key={t.name}
-                                    className="rounded-control border border-rule bg-canvas px-3 py-2"
+                                    className="rounded-control border border-brand-border bg-paper px-3 py-2"
                                   >
                                     <p className="flex items-center gap-1.5 font-mono text-small font-medium text-ink">
                                       <Wrench className="h-3.5 w-3.5 text-ink-3" />
@@ -451,7 +451,7 @@ function McpServerModal({
 
   const labelCls = "block text-small font-medium text-ink-2";
   const inputCls =
-    "mt-1.5 w-full rounded-control border border-rule bg-white px-3 py-2 text-small text-ink-2 outline-none transition placeholder:text-ink-3 focus:border-brand focus:ring-2 focus:ring-brand";
+    "mt-1.5 w-full rounded-control da-card px-3 py-2 text-small text-ink-2 outline-none transition placeholder:text-ink-3 focus:border-brand focus:ring-2 focus:ring-brand";
 
   return (
     <div
@@ -464,9 +464,9 @@ function McpServerModal({
         role="dialog"
         aria-modal="true"
         aria-label={isNew ? "添加 MCP 服务器" : "编辑 MCP 服务器"}
-        className="flex max-h-[88vh] w-full max-w-2xl flex-col rounded-panel border border-rule bg-white shadow-2xl"
+        className="flex max-h-[88vh] w-full max-w-2xl flex-col rounded-panel da-card shadow-2xl"
       >
-        <div className="flex items-center gap-2.5 border-b border-rule px-6 py-4">
+        <div className="flex items-center gap-2.5 border-b border-brand-border px-6 py-4">
           <ServerCog className="h-5 w-5 text-brand" />
           <h2 className="text-heading font-semibold text-ink">
             {isNew ? "添加 MCP 服务器" : "编辑 MCP 服务器"}
@@ -599,7 +599,7 @@ function McpServerModal({
           </label>
 
           {probe && (
-            <div className="mt-3.5 rounded-panel border border-rule bg-canvas px-4 py-3">
+            <div className="mt-3.5 rounded-panel border border-brand-border bg-paper px-4 py-3">
               {probe.ok ? (
                 <p className="flex items-center gap-1.5 text-small text-verified">
                   <CheckCircle2 className="h-4 w-4" />
@@ -616,7 +616,7 @@ function McpServerModal({
                   {probe.tools.map((t) => (
                     <span
                       key={t.name}
-                      className="rounded-control border border-rule bg-white px-2 py-0.5 font-mono text-small text-ink-2"
+                      className="rounded-control da-card px-2 py-0.5 font-mono text-small text-ink-2"
                     >
                       {t.name}
                     </span>
@@ -633,11 +633,11 @@ function McpServerModal({
           )}
         </div>
 
-        <div className="flex items-center gap-2 border-t border-rule bg-canvas px-6 py-3.5">
+        <div className="flex items-center gap-2 border-t border-brand-border bg-paper px-6 py-3.5">
           <button
             onClick={() => void runTest()}
             disabled={testing || saving}
-            className="inline-flex items-center gap-1.5 rounded-control border border-rule bg-white px-3.5 py-2 text-small font-medium text-ink-2 transition hover:border-brand hover:text-brand disabled:opacity-50"
+            className="inline-flex items-center gap-1.5 rounded-control da-card px-3.5 py-2 text-small font-medium text-ink-2 transition hover:border-brand hover:text-brand disabled:opacity-50"
           >
             {testing ? <Loader2 className="h-4 w-4 animate-spin" /> : <Plug className="h-4 w-4" />}
             测试连接
@@ -645,7 +645,7 @@ function McpServerModal({
           <div className="ml-auto flex items-center gap-2">
             <button
               onClick={onClose}
-              className="rounded-control px-3.5 py-2 text-small text-ink-3 transition hover:text-ink-2"
+              className="rounded-control px-3.5 py-2 text-small text-ink-3 transition hover:text-brand-hover"
             >
               取消
             </button>

@@ -62,7 +62,7 @@ export function Welcome({
           数据分析智能体
         </h1>
 
-        <p className="mx-auto mt-3.5 max-w-2xl text-body leading-relaxed text-ink-3">
+        <p className="mx-auto mt-3.5 max-w-2xl text-body leading-relaxed text-ink-2">
           描述一个业务问题，智能体会自行取数、计算并给出结论，每一步都留下可复核的依据。
         </p>
 
@@ -71,10 +71,12 @@ export function Welcome({
           {HIGHLIGHTS.map(({ icon: Icon, title, desc }) => (
             <div
               key={title}
-              className="rounded-panel border border-rule bg-white p-3.5 text-left"
+              className="da-card p-3.5 text-left"
             >
               <div className="mb-2.5 flex items-center gap-2">
-                <Icon className="h-5 w-5 shrink-0 text-brand" />
+                <div className="grid h-8 w-8 shrink-0 place-items-center rounded-control bg-brand-soft">
+                  <Icon className="h-4 w-4 text-brand" />
+                </div>
                 <h3 className="text-body font-semibold text-ink">{title}</h3>
               </div>
               <p className="text-small leading-relaxed text-ink-3">{desc}</p>
@@ -88,27 +90,27 @@ export function Welcome({
             <button
               type="button"
               onClick={onUpload}
-              className="flex items-center justify-center gap-2 rounded-panel border border-rule bg-paper px-4 py-2.5 text-small font-medium text-ink-2 transition hover:border-rule-strong hover:text-ink"
+              className="flex items-center justify-center gap-2 rounded-control border border-brand-border bg-paper px-4 py-2.5 text-small font-medium text-ink-2 shadow-[var(--shadow-card)] transition hover:border-brand hover:text-brand-hover"
             >
-              <Upload className="h-4 w-4" /> 上传文件
+              <Upload className="h-4 w-4 text-brand" /> 上传文件
             </button>
           )}
           {onAddKnowledge && (
             <button
               type="button"
               onClick={onAddKnowledge}
-              className="flex items-center justify-center gap-2 rounded-panel border border-rule bg-paper px-4 py-2.5 text-small font-medium text-ink-2 transition hover:border-rule-strong hover:text-ink"
+              className="flex items-center justify-center gap-2 rounded-control border border-brand-border bg-paper px-4 py-2.5 text-small font-medium text-ink-2 shadow-[var(--shadow-card)] transition hover:border-brand hover:text-brand-hover"
             >
-              <BookOpen className="h-4 w-4" /> 添加知识
+              <BookOpen className="h-4 w-4 text-brand" /> 添加知识
             </button>
           )}
           {onDataSources && (
             <button
               type="button"
               onClick={onDataSources}
-              className="flex items-center justify-center gap-2 rounded-panel border border-rule bg-paper px-4 py-2.5 text-small font-medium text-ink-2 transition hover:border-rule-strong hover:text-ink"
+              className="flex items-center justify-center gap-2 rounded-control border border-brand-border bg-paper px-4 py-2.5 text-small font-medium text-ink-2 shadow-[var(--shadow-card)] transition hover:border-brand hover:text-brand-hover"
             >
-              <Database className="h-4 w-4" /> 查看数据源
+              <Database className="h-4 w-4 text-brand" /> 查看数据源
             </button>
           )}
         </div>
@@ -126,7 +128,7 @@ export function Welcome({
               <button
                 key={ex}
                 onClick={() => onPick(ex)}
-                className="flex items-center rounded-panel border border-rule bg-paper px-3.5 py-2.5 text-left text-small text-ink-2 transition hover:border-rule-strong hover:bg-canvas hover:text-ink"
+                className="flex items-center rounded-panel border border-brand-border bg-paper px-3.5 py-2.5 text-left text-small text-ink-2 shadow-[var(--shadow-card)] transition hover:border-brand hover:bg-brand-soft hover:text-brand-hover"
               >
                 <span className="truncate">{ex}</span>
               </button>

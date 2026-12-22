@@ -36,6 +36,7 @@
 export {
   // ── 导航 / 全局 ────────────────────────────────────────────────
   IconPlus as Plus,
+  IconSquarePlus as SquarePlus,
   IconMessages as MessagesSquare,
   IconMessage as MessageSquare,
   IconHistory as History,
@@ -50,6 +51,8 @@ export {
   // ── 数据 / 分析 ────────────────────────────────────────────────
   IconDatabase as Database,
   IconChartBar as BarChart3,
+  IconChartLine as ChartLine,
+  IconChartPie as ChartPie,
   IconGauge as Gauge,
   IconTable as Table,
   IconCpu as Cpu,
@@ -60,20 +63,27 @@ export {
 
   // ── 技能 / 智能 ────────────────────────────────────────────────
   IconSparkles as Sparkles,
+  IconFlask as Flask,
+  IconPuzzle as Puzzle,
   IconServerCog as ServerCog,
+  IconServer as Server,
   IconTool as Wrench,
   IconPackage as Package,
   IconPackageExport as PackageOpen,
   IconBoxMultiple as Boxes,
+  IconStack as Stack,
+  IconLayoutDashboard as LayoutDashboard,
 
   // ── 知识 / 文件 ────────────────────────────────────────────────
   IconBook as BookOpen,
+  IconBook2 as Book,
   IconFile as File,
   IconFileText as FileText,
   IconFileCode as FileCode,
   IconFileCode2 as FileCode2,
   IconFileSpreadsheet as FileSpreadsheet,
   IconFileUpload as FileUp,
+  IconFiles as FolderTree,
   IconFolder as Folder,
   IconFolderOpen as FolderOpen,
   IconFolderPlus as FolderPlus,
@@ -85,6 +95,10 @@ export {
   IconPencil as Pencil,
   IconCopy as Copy,
   IconEye as Eye,
+  IconEyeOff as EyeOff,
+  IconMail as Mail,
+  IconArrowRight as ArrowRight,
+  IconUser as User,
   IconWorld as Globe,
 
   // ── 动作 / 状态 ────────────────────────────────────────────────
@@ -94,6 +108,7 @@ export {
   IconAlertCircle as AlertCircle,
   IconAlertTriangle as AlertTriangle,
   IconHelpCircle as HelpCircle,
+  IconLifebuoy as Lifebuoy,
   IconBan as Ban,
   IconCircle as Circle,
   IconArrowUp as ArrowUp,

@@ -33,7 +33,7 @@ export function Section({
   return (
     <section className={`py-6 first:pt-0 last:pb-0 ${className}`}>
       {(title || right) && (
-        <header className="flex items-start justify-between gap-3 border-b border-rule pb-2.5">
+        <header className="flex items-start justify-between gap-3 border-b border-brand-border pb-2.5">
           <div className="min-w-0">
             {title && (
               <h3 className="text-body font-semibold text-ink">{title}</h3>
@@ -75,7 +75,7 @@ export function Row({
 }) {
   return (
     <div
-      className={`flex gap-5 border-b border-rule py-3 last:border-0 ${
+      className={`flex gap-5 border-b border-brand-border py-3 last:border-0 ${
         align === "start" ? "items-start" : "items-center"
       }`}
     >
@@ -115,7 +115,7 @@ export function Badge({
   children: ReactNode;
 }) {
   const tones: Record<string, string> = {
-    neutral: "bg-canvas text-ink-3",
+    neutral: "bg-paper text-ink-3",
     brand: "bg-brand-soft text-brand",
     verified: "bg-verified-soft text-verified",
     attention: "bg-attention-soft text-attention",
@@ -156,7 +156,7 @@ export function Field({
 }
 
 export const inputCls =
-  "w-full rounded-control border border-rule bg-white px-3 py-2 text-small text-ink outline-none transition placeholder:text-ink-3 focus:border-brand focus:ring-2 focus:ring-brand disabled:bg-canvas disabled:text-ink-3";
+  "w-full rounded-control border border-brand-border bg-paper px-3 py-2 text-small text-ink outline-none transition placeholder:text-ink-3 focus:border-brand focus:ring-2 focus:ring-brand disabled:bg-paper disabled:text-ink-3";
 
 /** 行内输入框：宽度收敛，避免把整行拉满（行式布局里值区通常只有一半宽度）。 */
 export const rowInputCls = `${inputCls} max-w-sm`;
@@ -184,10 +184,10 @@ export function Button({
     primary:
       "bg-brand text-white hover:bg-brand-hover shadow-sm disabled:bg-brand-soft",
     secondary:
-      "border border-rule bg-white text-ink-2 hover:border-rule-strong hover:bg-canvas",
-    ghost: "text-ink-2 hover:bg-canvas",
+      "border border-brand-border bg-paper text-ink-2 hover:border-brand hover:bg-paper",
+    ghost: "text-ink-2 hover:bg-paper",
     danger:
-      "border border-danger bg-white text-danger hover:bg-danger-soft",
+      "border border-danger bg-paper text-danger hover:bg-danger-soft",
   };
   return (
     <button
@@ -213,7 +213,7 @@ export function Notice({
   const styles = {
     error: "border-danger bg-danger-soft text-danger",
     success: "border-verified bg-verified-soft text-verified",
-    info: "border-rule bg-canvas text-ink-2",
+    info: "border-brand-border bg-paper text-ink-2",
   }[kind];
   const Icon = kind === "success" ? CheckCircle2 : AlertCircle;
   return (
@@ -237,7 +237,7 @@ export function Notice({
 export function LoginPrompt({ what }: { what: string }) {
   return (
     <div className="flex flex-col items-center gap-2.5 py-12 text-center">
-      <span className="grid h-11 w-11 place-items-center rounded-full bg-canvas text-ink-3">
+      <span className="grid h-11 w-11 place-items-center rounded-full bg-paper text-ink-3">
         <KeyRound className="h-5 w-5" />
       </span>
       <p className="text-body font-semibold text-ink">本服务未启用账号体系</p>

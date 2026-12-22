@@ -107,7 +107,7 @@ export function SkillsView() {
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-paper">
-      <div className="flex h-14 shrink-0 items-center gap-2.5 border-b border-rule bg-white px-6">
+      <div className="flex h-14 shrink-0 items-center gap-2.5 border-b border-brand-border bg-paper px-6">
         <Sparkles className="h-5 w-5 text-brand" />
         <h1 className="text-heading font-semibold text-ink">技能</h1>
         <span className="text-small text-ink-3">
@@ -124,7 +124,7 @@ export function SkillsView() {
           <button
             onClick={() => fileRef.current?.click()}
             disabled={importing}
-            className="inline-flex items-center gap-1.5 rounded-control border border-rule bg-white px-3.5 py-2 text-small font-medium text-ink-2 transition hover:border-brand hover:text-brand disabled:opacity-50"
+            className="inline-flex items-center gap-1.5 rounded-control da-card px-3.5 py-2 text-small font-medium text-ink-2 transition hover:border-brand hover:text-brand disabled:opacity-50"
           >
             {importing ? <Loader2 className="h-4 w-4 animate-spin" /> : <FileUp className="h-4 w-4" />}
             导入 zip
@@ -137,7 +137,7 @@ export function SkillsView() {
           </button>
           <button
             onClick={() => void load()}
-            className="grid h-9 w-9 place-items-center rounded-control border border-rule text-ink-3 transition hover:bg-canvas hover:text-ink"
+            className="grid h-9 w-9 place-items-center rounded-control border border-brand-border text-ink-3 transition hover:bg-brand-soft hover:text-brand-hover"
             title="刷新"
             aria-label="刷新技能列表"
           >
@@ -154,7 +154,7 @@ export function SkillsView() {
             </div>
           )}
           {importMsg && (
-            <div className="mb-5 flex items-center gap-2.5 rounded-panel border border-rule bg-white px-4 py-3 text-small text-ink-2">
+            <div className="mb-5 flex items-center gap-2.5 rounded-panel da-card px-4 py-3 text-small text-ink-2">
               <FileUp className="h-4 w-4 shrink-0 text-ink-3" /> {importMsg}
             </div>
           )}
@@ -167,7 +167,7 @@ export function SkillsView() {
           </div>
 
           {(skills ?? []).length === 0 && !loading ? (
-            <div className="rounded-panel border border-dashed border-rule-strong bg-white px-6 py-12 text-center">
+            <div className="rounded-panel border border-dashed border-brand bg-brand-soft px-6 py-12 text-center">
               <Sparkles className="mx-auto h-9 w-9 text-ink-3" />
               <p className="mt-3 text-body font-medium text-ink-2">还没有技能</p>
               <p className="mt-1.5 text-small text-ink-3">
@@ -181,8 +181,8 @@ export function SkillsView() {
               {(skills ?? []).map((s) => (
                 <div
                   key={s.id}
-                  className={`flex flex-col rounded-panel border bg-white p-5 ${
-                    s.enabled ? "border-rule" : "border-rule opacity-60"
+                  className={`flex flex-col rounded-panel border bg-paper p-5 ${
+                    s.enabled ? "border-brand-border" : "border-brand-border opacity-60"
                   }`}
                 >
                   <div className="flex items-start gap-3">
@@ -200,25 +200,25 @@ export function SkillsView() {
                   </div>
 
                   <div className="mt-3 flex flex-wrap items-center gap-1.5">
-                    <span className="rounded-control bg-canvas px-2 py-0.5 text-small text-ink-3">
+                    <span className="rounded-control bg-paper px-2 py-0.5 text-small text-ink-3">
                       {s.origin === "imported" ? "导入" : "手写"}
                     </span>
                     <span className="text-small text-ink-3">{s.chars} 字</span>
                     {!s.enabled && (
-                      <span className="rounded-control bg-canvas px-2 py-0.5 text-small text-ink-3">
+                      <span className="rounded-control bg-paper px-2 py-0.5 text-small text-ink-3">
                         已停用
                       </span>
                     )}
                   </div>
 
-                  <div className="mt-4 flex items-center gap-2 border-t border-rule pt-3">
+                  <div className="mt-4 flex items-center gap-2 border-t border-brand-border pt-3">
                     <button
                       onClick={() => void toggle(s)}
                       disabled={busyId === s.id}
                       className={`inline-flex items-center gap-1.5 rounded-control px-2.5 py-1.5 text-small font-medium transition disabled:opacity-50 ${
                         s.enabled
-                          ? "bg-canvas text-ink-2"
-                          : "bg-canvas text-ink-3 hover:text-ink-2"
+                          ? "bg-brand-soft text-brand-hover"
+                          : "bg-brand-soft text-brand-hover hover:text-brand-hover"
                       }`}
                       title={s.enabled ? "点击停用（不出现在对话勾选项）" : "点击启用"}
                     >
@@ -232,7 +232,7 @@ export function SkillsView() {
                         onClick={() => {
                           void fetchSkill(s.id).then((full) => setEditing(full));
                         }}
-                        className="grid h-8 w-8 place-items-center rounded-control text-ink-3 transition hover:bg-canvas hover:text-ink"
+                        className="grid h-8 w-8 place-items-center rounded-control text-ink-3 transition hover:bg-brand-soft hover:text-brand-hover"
                         title="编辑"
                         aria-label={`编辑 ${s.name}`}
                       >
@@ -329,7 +329,7 @@ function SkillModal({
 
   const labelCls = "block text-small font-medium text-ink-2";
   const inputCls =
-    "mt-1.5 w-full rounded-control border border-rule bg-white px-3 py-2 text-small text-ink-2 outline-none transition placeholder:text-ink-3 focus:border-brand focus:ring-2 focus:ring-brand";
+    "mt-1.5 w-full rounded-control da-card px-3 py-2 text-small text-ink-2 outline-none transition placeholder:text-ink-3 focus:border-brand focus:ring-2 focus:ring-brand";
 
   return (
     <div
@@ -342,9 +342,9 @@ function SkillModal({
         role="dialog"
         aria-modal="true"
         aria-label={isNew ? "新建技能" : "编辑技能"}
-        className="flex max-h-[88vh] w-full max-w-2xl flex-col rounded-panel border border-rule bg-white shadow-2xl"
+        className="flex max-h-[88vh] w-full max-w-2xl flex-col rounded-panel da-card shadow-2xl"
       >
-        <div className="flex items-center gap-2.5 border-b border-rule px-6 py-4">
+        <div className="flex items-center gap-2.5 border-b border-brand-border px-6 py-4">
           <Sparkles className="h-5 w-5 text-brand" />
           <h2 className="text-heading font-semibold text-ink">{isNew ? "新建技能" : "编辑技能"}</h2>
         </div>
@@ -399,11 +399,11 @@ function SkillModal({
           </p>
         </div>
 
-        <div className="flex items-center gap-2 border-t border-rule bg-canvas px-6 py-3.5">
+        <div className="flex items-center gap-2 border-t border-brand-border bg-paper px-6 py-3.5">
           <div className="ml-auto flex items-center gap-2">
             <button
               onClick={onClose}
-              className="rounded-control px-3.5 py-2 text-small text-ink-3 transition hover:text-ink-2"
+              className="rounded-control px-3.5 py-2 text-small text-ink-3 transition hover:text-brand-hover"
             >
               取消
             </button>

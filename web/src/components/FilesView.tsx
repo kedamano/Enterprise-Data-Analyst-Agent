@@ -305,7 +305,7 @@ export function FilesView() {
               ? "bg-brand-soft/60 font-medium text-brand"
               : selected
               ? "bg-brand-soft font-medium text-brand"
-              : "text-ink-2 hover:bg-canvas hover:text-ink",
+              : "text-ink-2 hover:bg-brand-soft hover:text-brand-hover",
           )}
           style={{ paddingLeft: 6 + depth * 14 }}
         >
@@ -326,7 +326,7 @@ export function FilesView() {
                 return next;
               });
             }}
-            className="grid h-5 w-5 shrink-0 place-items-center text-ink-3 transition hover:text-ink-2"
+            className="grid h-5 w-5 shrink-0 place-items-center text-ink-3 transition hover:text-brand-hover"
           >
             {node.is_dir ? (kids.length === 0 ? (
               <span className="h-4 w-4" />
@@ -356,15 +356,15 @@ export function FilesView() {
   const rowsBytes = rows.reduce((sum, n) => sum + (n.bytes ?? 0), 0);
 
   return (
-    <div className="flex h-full min-h-0 bg-canvas">
+    <div className="flex h-full min-h-0 bg-paper">
       {/* 左：目录树 */}
-      <aside className="flex w-64 shrink-0 flex-col border-r border-rule bg-white">
-        <div className="flex h-14 items-center gap-2.5 border-b border-rule px-4">
+      <aside className="flex w-64 shrink-0 flex-col border-r border-brand-border bg-paper">
+        <div className="flex h-14 items-center gap-2.5 border-b border-brand-border px-4">
           <HardDrive className="h-5 w-5 text-brand" />
           <span className="text-body font-semibold text-ink">文件库</span>
         </div>
         {/* 树内搜索：就近定位，命中项在下方树里直接高亮 */}
-        <div className="border-b border-rule px-2.5 py-2.5">
+        <div className="border-b border-brand-border px-2.5 py-2.5">
           <div className="relative">
             <Search className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-3" />
             <input
@@ -372,12 +372,12 @@ export function FilesView() {
               onChange={(e) => setQ(e.target.value)}
               placeholder="搜索文件或文件夹"
               aria-label="在文件树中搜索"
-              className="w-full rounded-control border border-rule bg-canvas py-1.5 pl-8 pr-7 text-small outline-none transition placeholder:text-ink-3 focus:border-brand focus:bg-white focus:ring-2 focus:ring-brand"
+              className="w-full rounded-control border border-brand-border bg-paper py-1.5 pl-8 pr-7 text-small outline-none transition placeholder:text-ink-3 focus:border-brand focus:bg-paper focus:ring-2 focus:ring-brand"
             />
             {q && (
               <button
                 onClick={() => setQ("")}
-                className="absolute right-2 top-1/2 -translate-y-1/2 text-ink-3 hover:text-ink-2"
+                className="absolute right-2 top-1/2 -translate-y-1/2 text-ink-3 hover:text-brand-hover"
                 aria-label="清空搜索"
               >
                 <X className="h-3.5 w-3.5" />
@@ -405,7 +405,7 @@ export function FilesView() {
               "flex w-full items-center gap-2 rounded-control px-2 py-2 text-left text-small transition",
               parentId === "" && !results
                 ? "bg-brand-soft font-medium text-brand"
-                : "text-ink-2 hover:bg-canvas hover:text-ink",
+                : "text-ink-2 hover:bg-brand-soft hover:text-brand-hover",
             )}
           >
             <FolderOpen className="h-4 w-4 text-brand" />
@@ -415,7 +415,7 @@ export function FilesView() {
             {childrenOf("").map((f) => renderNode(f, 0))}
           </div>
         </div>
-        <div className="border-t border-rule px-4 py-3 text-small text-ink-3">
+        <div className="border-t border-brand-border px-4 py-3 text-small text-ink-3">
           {stats.folders ?? 0} 个文件夹 · {stats.files ?? 0} 个文件
           <span className="mt-0.5 block text-ink-3">{fmtBytes(stats.bytes ?? 0)} 已占用</span>
         </div>
@@ -435,11 +435,11 @@ export function FilesView() {
           if (e.dataTransfer.files?.length) void doUpload(e.dataTransfer.files);
         }}
       >
-        <div className="flex h-14 shrink-0 items-center gap-2.5 border-b border-rule bg-white px-6">
+        <div className="flex h-14 shrink-0 items-center gap-2.5 border-b border-brand-border bg-paper px-6">
           <button
             onClick={() => fileRef.current?.click()}
             disabled={busy}
-            className="inline-flex items-center gap-2 rounded-control bg-brand px-3.5 py-2 text-small font-medium text-white shadow-sm transition hover:bg-brand-hover disabled:opacity-50"
+            className="inline-flex items-center gap-2 rounded-control bg-brand px-3.5 py-2 text-small font-medium text-white shadow-[var(--shadow-card)] transition hover:bg-brand-hover disabled:opacity-50"
           >
             {busy ? (
               <Loader2 className="h-4 w-4 animate-spin" />
@@ -463,7 +463,7 @@ export function FilesView() {
               setCreating(true);
               setNewName("");
             }}
-            className="inline-flex items-center gap-2 rounded-control border border-rule bg-white px-3.5 py-2 text-small font-medium text-ink-2 shadow-sm transition hover:border-attention hover:text-attention"
+            className="inline-flex items-center gap-2 rounded-control da-card px-3.5 py-2 text-small font-medium text-ink-2 shadow-[var(--shadow-card)] transition hover:border-attention hover:text-attention"
           >
             <FolderPlus className="h-4 w-4" /> 新建文件夹
           </button>
@@ -476,12 +476,12 @@ export function FilesView() {
               onChange={(e) => setQ(e.target.value)}
               placeholder="搜索全部文件"
               aria-label="在当前目录搜索"
-              className="w-64 rounded-control border border-rule bg-white py-2 pl-9 pr-8 text-small outline-none transition placeholder:text-ink-3 focus:border-brand focus:ring-2 focus:ring-brand"
+              className="w-64 rounded-control da-card py-2 pl-9 pr-8 text-small outline-none transition placeholder:text-ink-3 focus:border-brand focus:ring-2 focus:ring-brand"
             />
             {q && (
               <button
                 onClick={() => setQ("")}
-                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-ink-3 hover:text-ink-2"
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 text-ink-3 hover:text-brand-hover"
                 aria-label="清空搜索"
               >
                 <X className="h-4 w-4" />
@@ -492,7 +492,7 @@ export function FilesView() {
         </div>
 
         {/* 面包屑（搜索时显示结果范围） */}
-        <div className="flex shrink-0 items-center gap-1 border-b border-rule bg-white px-6 py-2.5 text-small text-ink-3">
+        <div className="flex shrink-0 items-center gap-1 border-b border-brand-border bg-paper px-6 py-2.5 text-small text-ink-3">
           {results ? (
             <span className="inline-flex items-center gap-2">
               <Search className="h-4 w-4" />
@@ -503,7 +503,7 @@ export function FilesView() {
             <>
               <button
                 onClick={() => setParentId("")}
-                className="rounded px-1.5 py-0.5 transition hover:bg-canvas hover:text-ink"
+                className="rounded px-1.5 py-0.5 transition hover:bg-brand-soft hover:text-brand-hover"
               >
                 全部文件
               </button>
@@ -512,7 +512,7 @@ export function FilesView() {
                   <ChevronRight className="h-4 w-4 text-ink-3" />
                   <button
                     onClick={() => setParentId(b.id)}
-                    className="rounded px-1.5 py-0.5 transition hover:bg-canvas hover:text-ink"
+                    className="rounded px-1.5 py-0.5 transition hover:bg-brand-soft hover:text-brand-hover"
                   >
                     {b.name}
                   </button>
@@ -537,13 +537,13 @@ export function FilesView() {
         <div className="min-h-0 flex-1 overflow-y-auto px-6 py-5">
           <div className="mx-auto w-full max-w-[1200px]">
             <div
-              className={`overflow-hidden rounded-panel border bg-white transition ${
-                dragOver ? "border-brand ring-2 ring-brand" : "border-rule"
+              className={`overflow-hidden rounded-panel border bg-paper transition ${
+                dragOver ? "border-brand ring-2 ring-brand" : "border-brand-border"
               }`}
             >
               <table className="w-full text-left">
                 <thead>
-                  <tr className="border-b border-rule bg-canvas text-small font-medium text-ink-3">
+                  <tr className="border-b border-brand-border bg-paper text-small font-medium text-ink-3">
                     <th className="px-5 py-3 font-medium">名称</th>
                     <th className="w-40 px-3 py-3 font-medium">类型</th>
                     <th className="w-24 px-3 py-3 font-medium">大小</th>
@@ -553,7 +553,7 @@ export function FilesView() {
                 </thead>
                 <tbody>
                   {creating && !results && (
-                    <tr className="border-b border-rule bg-brand-soft">
+                    <tr className="border-b border-brand-border bg-brand-soft">
                       <td className="px-5 py-3" colSpan={5}>
                         <div className="flex items-center gap-2.5">
                           <Folder className="h-5 w-5 text-attention" />
@@ -567,7 +567,7 @@ export function FilesView() {
                             }}
                             placeholder="文件夹名称"
                             aria-label="新文件夹名称"
-                            className="w-64 rounded-control border border-rule-strong px-2.5 py-1.5 text-small outline-none focus:ring-2 focus:ring-brand"
+                            className="w-64 rounded-control border border-brand-border px-2.5 py-1.5 text-small outline-none focus:ring-2 focus:ring-brand"
                           />
                           <button
                             onClick={() => void submitFolder()}
@@ -578,7 +578,7 @@ export function FilesView() {
                           </button>
                           <button
                             onClick={() => setCreating(false)}
-                            className="grid h-7 w-7 place-items-center rounded-control text-ink-3 hover:bg-canvas"
+                            className="grid h-7 w-7 place-items-center rounded-control text-ink-3 hover:bg-brand-soft"
                             aria-label="取消新建"
                           >
                             <X className="h-4 w-4" />
@@ -622,7 +622,7 @@ export function FilesView() {
                       return (
                         <tr
                           key={node.id}
-                          className="group border-b border-rule last:border-0 hover:bg-canvas"
+                          className="group border-b border-brand-border last:border-0 hover:bg-brand-soft"
                         >
                           <td className="px-5 py-3">
                             <div className="flex items-center gap-2.5">
@@ -644,7 +644,7 @@ export function FilesView() {
                                       if (e.key === "Escape") setRenaming(null);
                                     }}
                                     aria-label={`重命名 ${node.name}`}
-                                    className="w-64 rounded-control border border-rule-strong px-2.5 py-1.5 text-small outline-none focus:ring-2 focus:ring-brand"
+                                    className="w-64 rounded-control border border-brand-border px-2.5 py-1.5 text-small outline-none focus:ring-2 focus:ring-brand"
                                   />
                                   <button
                                     onClick={() => void submitRename()}
@@ -655,7 +655,7 @@ export function FilesView() {
                                   </button>
                                   <button
                                     onClick={() => setRenaming(null)}
-                                    className="grid h-7 w-7 place-items-center rounded-control text-ink-3 hover:bg-canvas"
+                                    className="grid h-7 w-7 place-items-center rounded-control text-ink-3 hover:bg-brand-soft"
                                     aria-label="取消重命名"
                                   >
                                     <X className="h-4 w-4" />
@@ -686,7 +686,7 @@ export function FilesView() {
                             </div>
                           </td>
                           <td className="px-3 py-3">
-                            <span className="rounded-control bg-canvas px-2 py-0.5 text-small text-ink-3">
+                            <span className="rounded-control bg-paper px-2 py-0.5 text-small text-ink-3">
                               {typeLabel(node)}
                             </span>
                           </td>
@@ -706,7 +706,7 @@ export function FilesView() {
                               {!node.is_dir && (
                                 <button
                                   onClick={() => openPreview(node)}
-                                  className="grid h-7 w-7 place-items-center rounded-control text-ink-3 transition hover:bg-canvas hover:text-brand"
+                                  className="grid h-7 w-7 place-items-center rounded-control text-ink-3 transition hover:bg-brand-soft hover:text-brand"
                                   title="预览"
                                   aria-label={`预览 ${node.name}`}
                                 >
@@ -717,7 +717,7 @@ export function FilesView() {
                                 <a
                                   href={fsDownloadUrl(node.id)}
                                   download={node.name}
-                                  className="grid h-7 w-7 place-items-center rounded-control text-ink-3 transition hover:bg-canvas hover:text-brand"
+                                  className="grid h-7 w-7 place-items-center rounded-control text-ink-3 transition hover:bg-brand-soft hover:text-brand"
                                   title="下载"
                                   aria-label={`下载 ${node.name}`}
                                 >
@@ -726,7 +726,7 @@ export function FilesView() {
                               )}
                               <button
                                 onClick={() => setRenaming({ id: node.id, value: node.name })}
-                                className="grid h-7 w-7 place-items-center rounded-control text-ink-3 transition hover:bg-canvas hover:text-ink-2"
+                                className="grid h-7 w-7 place-items-center rounded-control text-ink-3 transition hover:bg-brand-soft hover:text-brand-hover-2"
                                 title="重命名"
                                 aria-label={`重命名 ${node.name}`}
                               >
@@ -750,7 +750,7 @@ export function FilesView() {
               </table>
 
               {/* 列表页脚：给表格一个收口，避免内容少时下方出现"断崖式"空白 */}
-              <div className="flex flex-wrap items-center gap-x-5 gap-y-1.5 border-t border-rule bg-canvas px-5 py-3 text-small text-ink-3">
+              <div className="flex flex-wrap items-center gap-x-5 gap-y-1.5 border-t border-brand-border bg-paper px-5 py-3 text-small text-ink-3">
                 <span>
                   共 <span className="font-medium text-ink-2">{rows.length}</span> 项
                 </span>

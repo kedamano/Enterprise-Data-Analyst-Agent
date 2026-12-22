@@ -4,28 +4,19 @@
 /* ============================================================================
    设计令牌层
    ----------------------------------------------------------------------------
-   收敛前：字号 18 档 / 278 处，圆角 6 档，图标 8 档 —— 每处单独决定的产物。
-   收敛后：字号 6 档、圆角 2 档、间距 7 级，全部有名字，语义固定。
-
-   命名原则：令牌描述「用途」而不是「外观」。
-   bg-brand 而不是 bg-navy —— 这样换季改色不用改 300 处引用。
+   企业级视觉体系：靛蓝主品牌色 + 冷调浅灰底 + 三档柔和阴影 + 三档圆角。
+   令牌描述「用途」而非「外观」，换季改色只改此处。
    ========================================================================= */
 
 @theme {
-  /* ---- 字体 --------------------------------------------------------------
-     拉丁与数字用 IBM Plex（自托管，见 main.tsx 的 @fontsource 导入）；
-     CJK 交给系统 UI 字体 —— 中文网页字重 700+ 的完整字库动辄数 MB，
-     自托管的收益远低于代价，且中文用户对系统字体的字形更熟悉。
-     两类字体在同一行里协作：数字获得 Plex 的辨识度，汉字保持原生观感。 */
+  /* ---- 字体 -------------------------------------------------------------- */
   --font-sans: "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI",
     "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei",
     "Noto Sans CJK SC", sans-serif;
   --font-mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas,
     "Liberation Mono", monospace;
 
-  /* ---- 字号（6 档，替代原来挤在 10–13.5px 的 8 档） ----------------------
-     display 32 · title 22 · heading 17 · body 15 · small 13 · micro 11.5
-     行高按阅读场景配：长文本松（1.6），单行标签紧（1.35）。 */
+  /* ---- 字号（6 档） ------------------------------------------------------ */
   --text-display: 32px;
   --text-display--line-height: 1.2;
   --text-display--letter-spacing: -0.02em;
@@ -46,38 +37,44 @@
   --text-micro: 11.5px;
   --text-micro--line-height: 1.35;
 
-  /* ---- 圆角（2 档，替代原来用量相当的 6 档） ----------------------------
-     控件（按钮/输入/表格单元）与容器（卡片/弹窗/面板）分开。
-     胶囊形（rounded-full）仍在用，但只用于状态徽标，不用于容器。 */
-  --radius-control: 6px;
-  --radius-panel: 12px;
+  /* ---- 圆角（3 档） ------------------------------------------------------
+     控件 8px · 面板 14px · 卡片 16px —— 层级越高圆角越大，视觉上越柔和。 */
+  --radius-control: 8px;
+  --radius-panel: 14px;
+  --radius-card: 16px;
 
   /* ---- 色彩 --------------------------------------------------------------
-     ink 系（文字层级）· canvas/paper/rule（表面层级）· 语义色（只在表达含义时出现）
-     单一品牌色，不再用「靛蓝 + 紫罗兰」双色渐变。 */
-  --color-ink: #1a1a1a; /* 主文字、标题 */
-  --color-ink-2: #5c5c5c; /* 次要文字、说明 */
-  --color-ink-3: #9a9a9a; /* 元信息、占位、禁用 */
+     靛蓝主品牌色（#4f46e5）传达数据科技与专业感。
+     文字用深石板蓝替代纯黑，背景用冷调浅灰，整体偏冷色调。 */
+  --color-ink: #1e2433;            /* 主文字、标题 */
+  --color-ink-2: #5a6478;          /* 次要文字、说明 */
+  --color-ink-3: #98a1b3;          /* 元信息、占位、禁用 */
 
-  --color-canvas: #f7f7f8; /* 页面底色、侧栏底色 */
-  --color-paper: #ffffff; /* 卡片、输入框、表格 */
-  --color-rule: #ececec; /* 分隔线、边框 */
-  --color-rule-strong: #dcdcdc; /* 强调边框、hover 态 */
+  --color-canvas: #f4f5f8;         /* 页面底色、侧栏底色 */
+  --color-paper: #ffffff;          /* 卡片、输入框、表格 */
+  --color-rule: #e5e8ee;           /* 分隔线、边框 */
+  --color-rule-strong: #d1d7e3;    /* 强调边框、hover 态 */
 
-  --color-brand: #1a1a1a; /* 品牌色：主操作、当前选中、链接 */
-  --color-brand-hover: #000000;
-  --color-brand-soft: #efefef; /* 品牌色浅底（选中行、徽标底） */
+  --color-brand: #4f46e5;          /* 品牌色：主操作、当前选中、链接 */
+  --color-brand-hover: #4338ca;
+  --color-brand-soft: #eef0fb;     /* 品牌色浅底 */
+  --color-brand-border: #c7c9f5;
 
-  --color-verified: #1b7f5a; /* 成功、已完成、健康 */
-  --color-verified-soft: #e8f4ef;
-  --color-attention: #9a6700; /* 待办、进行中、需注意 */
-  --color-attention-soft: #fdf6e3;
-  --color-danger: #b3261e; /* 失败、错误、危险操作 */
-  --color-danger-soft: #fdecea;
+  --color-verified: #0f9d6e;       /* 成功、已完成、健康 */
+  --color-verified-soft: #e4f7f0;
+  --color-attention: #b8760a;      /* 待办、进行中、需注意 */
+  --color-attention-soft: #fef3e0;
+  --color-danger: #dc2626;         /* 失败、错误、危险操作 */
+  --color-danger-soft: #fde8e8;
 
-  /* ---- 动效 --------------------------------------------------------------
-     收敛前 108 处 transition 分散在每张卡片上。这里给出两档明确时长：
-     fast 用于 hover 反馈，slow 用于展开/收起这类结构性变化。 */
+  /* ---- 阴影（3 档） ------------------------------------------------------
+     card：卡片浮起 · hover：悬浮强调 · popover：弹层/下拉 */
+  --shadow-card: 0 1px 3px rgba(30, 36, 51, 0.06), 0 1px 2px rgba(30, 36, 51, 0.04);
+  --shadow-composer: 0 -1px 2px rgba(30, 36, 51, 0.04);
+  --shadow-hover: 0 4px 12px rgba(30, 36, 51, 0.08), 0 2px 4px rgba(30, 36, 51, 0.05);
+  --shadow-popover: 0 8px 24px rgba(30, 36, 51, 0.12), 0 2px 8px rgba(30, 36, 51, 0.06);
+
+  /* ---- 动效 -------------------------------------------------------------- */
   --default-transition-duration: 150ms;
   --default-transition-timing-function: cubic-bezier(0.2, 0, 0.2, 1);
 }
@@ -96,7 +93,7 @@ body,
 }
 
 body {
-  background-color: var(--color-paper);
+  background-color: var(--color-canvas);
   color: var(--color-ink);
   font-family: var(--font-sans);
   font-size: var(--text-body);
@@ -106,24 +103,20 @@ body {
   text-rendering: optimizeLegibility;
 }
 
-/* 数字对齐：凡是会逐行比较的数字列都用等宽数字，避免「列看起来在抖」。
-   这是排版惯例（Elements of Typographic Style），不是装饰。 */
+/* 数字对齐：等宽数字避免列抖动 */
 .tabular {
   font-variant-numeric: tabular-nums;
   font-feature-settings: "tnum" 1;
 }
 
-/* ---- 键盘焦点 --------------------------------------------------------------
-   此前只有约 5% 的可交互元素有 focus 样式。这里统一给所有可聚焦元素
-   一个清晰的、在任何底色上都可见的焦点环；鼠标点击不显示（:focus-visible）。 */
+/* ---- 键盘焦点 -------------------------------------------------------------- */
 .on-light :focus-visible,
 :focus-visible {
-  outline: 2px solid var(--color-rule-strong);
+  outline: 2px solid var(--color-brand);
   outline-offset: 2px;
   border-radius: var(--radius-control);
 }
 
-/* 深色底上的焦点环（品牌色徽标、用户气泡里） */
 .on-dark :focus-visible {
   outline-color: #ffffff;
 }
@@ -132,27 +125,74 @@ body {
    组件层
    ========================================================================= */
 
-/* 滚动条：细、低对比，不抢内容的注意力 */
+/* 滚动条：细、低对比，品牌色微调 */
 ::-webkit-scrollbar {
   width: 10px;
   height: 10px;
 }
 ::-webkit-scrollbar-thumb {
-  background: #c9d3de;
+  background: #c9d0e0;
   border-radius: 9999px;
   border: 3px solid transparent;
   background-clip: content-box;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: #a9b7c6;
+  background: #a8b4cc;
   background-clip: content-box;
 }
 ::-webkit-scrollbar-track {
   background: transparent;
 }
 
-/* 报告正文的排版（Markdown 渲染结果）
-   行宽上限 72 字符落在舒适阅读区间；表格允许横向滚动而不撑破容器。 */
+/* ---- 通用卡片浮起 ---------------------------------------------------------- */
+.da-card {
+  background: var(--color-paper);
+  border: 1px solid var(--color-rule);
+  border-radius: var(--radius-card);
+  box-shadow: var(--shadow-card);
+  transition: box-shadow 150ms cubic-bezier(0.2, 0, 0.2, 1),
+              border-color 150ms cubic-bezier(0.2, 0, 0.2, 1);
+}
+.da-card:hover {
+  box-shadow: var(--shadow-hover);
+  border-color: var(--color-brand-border);
+}
+
+/* ---- 品牌按钮悬浮 ---------------------------------------------------------- */
+.da-brand-btn {
+  background: var(--color-brand);
+  color: #fff;
+  border-radius: var(--radius-control);
+  transition: background-color 150ms cubic-bezier(0.2, 0, 0.2, 1),
+              box-shadow 150ms cubic-bezier(0.2, 0, 0.2, 1);
+}
+.da-brand-btn:hover:not(:disabled) {
+  background: var(--color-brand-hover);
+  box-shadow: var(--shadow-hover);
+}
+
+/* ---- 统一输入框 ------------------------------------------------------------ */
+.da-input {
+  width: 100%;
+  border-radius: var(--radius-control);
+  border: 1px solid var(--color-rule);
+  background: var(--color-paper);
+  padding: 0.625rem 0.75rem;
+  font-size: var(--text-body);
+  color: var(--color-ink);
+  outline: none;
+  transition: border-color 150ms cubic-bezier(0.2, 0, 0.2, 1),
+              box-shadow 150ms cubic-bezier(0.2, 0, 0.2, 1);
+}
+.da-input::placeholder {
+  color: var(--color-ink-3);
+}
+.da-input:focus {
+  border-color: var(--color-brand);
+  box-shadow: 0 0 0 3px var(--color-brand-soft);
+}
+
+/* 报告正文排版（Markdown 渲染结果） */
 .da-markdown {
   font-size: var(--text-body);
   line-height: 1.7;
@@ -170,12 +210,17 @@ body {
 }
 .da-markdown h1 {
   font-size: var(--text-heading);
+  color: var(--color-ink);
 }
 .da-markdown h2 {
   font-size: var(--text-heading);
+  color: var(--color-ink);
+  padding-bottom: 0.3em;
+  border-bottom: 1px solid var(--color-rule);
 }
 .da-markdown h3 {
   font-size: var(--text-body);
+  color: var(--color-ink);
 }
 .da-markdown ul,
 .da-markdown ol {
@@ -192,41 +237,60 @@ body {
 }
 .da-markdown code {
   font-family: var(--font-mono);
-  font-size: 0.9em;
-  background: var(--color-canvas);
-  border: 1px solid var(--color-rule);
+  font-size: 0.88em;
+  background: var(--color-brand-soft);
+  color: var(--color-brand-hover);
+  border: 1px solid var(--color-brand-border);
   border-radius: 4px;
   padding: 0.1em 0.35em;
 }
 .da-markdown pre {
-  background: var(--color-canvas);
-  border: 1px solid var(--color-rule);
+  background: #1e2433;
   border-radius: var(--radius-panel);
   padding: 0.9em 1em;
   overflow-x: auto;
+  border: 1px solid #2a3142;
 }
 .da-markdown pre code {
   background: none;
   border: 0;
   padding: 0;
+  color: #e0e4ee;
 }
 .da-markdown blockquote {
-  border-left: 3px solid var(--color-rule-strong);
-  padding-left: 0.9em;
+  border-left: 3px solid var(--color-brand);
+  background: var(--color-brand-soft);
+  padding: 0.5em 0.9em;
   color: var(--color-ink-2);
+  border-radius: 0 var(--radius-control) var(--radius-control) 0;
 }
 .da-markdown a {
   color: var(--color-brand);
   text-decoration: underline;
   text-underline-offset: 2px;
+  font-weight: 500;
+}
+.da-markdown table {
+  border-collapse: collapse;
+  width: 100%;
+  font-size: var(--text-small);
+}
+.da-markdown th,
+.da-markdown td {
+  border: 1px solid var(--color-rule);
+  padding: 0.5em 0.7em;
+  text-align: left;
+}
+.da-markdown th {
+  background: var(--color-brand-soft);
+  color: var(--color-ink);
+  font-weight: 600;
 }
 
 /* ============================================================================
    动效
    ========================================================================= */
 
-/* 一次性入场：基础态即为可见，动画只是锦上添花。
-   不用 fill-mode 把元素锁在 opacity:0 —— 无头截图 / 弱性能设备上会白屏。 */
 @keyframes daFadeUp {
   from {
     opacity: 0;
@@ -242,12 +306,36 @@ body {
   animation: daFadeUp 0.35s ease-out backwards;
 }
 
-/* 系统声明「减少动效」时，把一切动画与过渡归零。
-   此前只有 .da-fade-up 尊重该偏好，其余 108 处 transition 仍在跑。
+/* 脉冲点：智能体运行中的状态指示 */
+@keyframes daPulseDot {
+  0% {
+    box-shadow: 0 0 0 0 rgba(79, 70, 229, 0.4);
+  }
+  70% {
+    box-shadow: 0 0 0 8px rgba(79, 70, 229, 0);
+  }
+  100% {
+    box-shadow: 0 0 0 0 rgba(79, 70, 229, 0);
+  }
+}
 
-   应用内的「减少界面动效」开关（设置 → 体验）由 ExperiencePanel 在
-   <html> 上写 data-reduce-motion="1"，所以必须**同时**响应该属性——
-   否则那个开关只是改了个没人读的 DOM 属性（此前正是如此）。 */
+.da-pulse-dot {
+  animation: daPulseDot 1.6s infinite;
+}
+
+/* 渐变流动：品牌色装饰背景的缓慢流动效果 */
+@keyframes daGradientShift {
+  0% { background-position: 0% 50%; }
+  50% { background-position: 100% 50%; }
+  100% { background-position: 0% 50%; }
+}
+
+.da-gradient-flow {
+  background-size: 200% 200%;
+  animation: daGradientShift 8s ease infinite;
+}
+
+/* 尊重减少动效偏好 */
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

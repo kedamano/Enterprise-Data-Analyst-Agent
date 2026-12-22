@@ -3,21 +3,22 @@ import {
   SidebarBody,
 } from "@/components/ui/sidebar";
 import {
-  Plus,
-  BookOpen,
-  Settings,
-  FileText,
+  SquarePlus,
   Database,
-  FolderOpen,
+  Book,
+  FolderTree,
+  Flask,
+  Server,
+  Stack,
+  LayoutDashboard,
+  Lifebuoy,
+  Settings,
   LogIn,
-  Sparkles,
-  ServerCog,
-  BarChart3,
-  Boxes,
 } from "@/components/icons";
 import type { ReactNode } from "react";
 import { Avatar } from "@/components/Avatar";
 import { roleLabel, useAuth } from "@/lib/user";
+import { Logo } from "@/components/Logo";
 
 /**
  * 主区域视图标识。左侧细导航点击后**切换主区域内容**（而不是弹小窗）——
@@ -33,33 +34,6 @@ export type RailView =
   | "settings"
   | "analytics"
   | "providers";
-
-/** 应用 Logo：内联单色标记（不依赖外部 logo.png，与单色化设计语言一致）。 */
-function Logo() {
-  return (
-    <div
-      aria-label="企业数据分析智能体"
-      role="img"
-      className="grid h-9 w-9 select-none place-items-center rounded-panel border border-rule bg-white"
-    >
-      <svg
-        viewBox="0 0 24 24"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="2"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-        className="h-5 w-5 text-ink"
-        aria-hidden="true"
-      >
-        {/* 三根柱状条：数据分析的视觉记号 */}
-        <path d="M5 20V12" />
-        <path d="M12 20V5" />
-        <path d="M19 20V9" />
-      </svg>
-    </div>
-  );
-}
 
 /**
  * 图标按钮（图标-only 模式），tooltip 用原生 title 属性显示。
@@ -85,11 +59,11 @@ function RailLink({
       aria-current={active ? "page" : undefined}
       className={`grid h-10 w-10 place-items-center rounded-panel transition ${
         active
-          ? "bg-canvas text-ink"
-          : "text-ink-3 hover:bg-canvas hover:text-ink-2"
+          ? "bg-brand-soft text-brand"
+          : "text-ink-3 hover:bg-brand-soft hover:text-brand-hover"
       }`}
     >
-      {children}
+      <span className="transition [&_svg]:h-5 [&_svg]:w-5">{children}</span>
     </button>
   );
 }
@@ -111,7 +85,7 @@ function UserEntry({
   const { user, ready } = useAuth();
 
   if (!ready) {
-    return <span className="grid h-10 w-10 place-items-center rounded-full bg-canvas" />;
+    return <span className="grid h-10 w-10 place-items-center rounded-full bg-paper" />;
   }
 
   if (!user) {
@@ -121,7 +95,7 @@ function UserEntry({
         onClick={onClick}
         title="登录 / 注册"
         aria-label="登录 / 注册"
-      className="grid h-10 w-10 place-items-center rounded-panel text-ink-3 transition hover:bg-canvas hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand"
+      className="grid h-10 w-10 place-items-center rounded-panel text-ink-3 transition hover:bg-brand-soft hover:text-brand focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand"
       >
         <LogIn className="h-5 w-5" />
       </button>
@@ -137,7 +111,7 @@ function UserEntry({
       aria-label={`账号设置：${name}`}
       aria-current={active ? "page" : undefined}
       className={`grid h-10 w-10 place-items-center rounded-panel transition ${
-        active ? "bg-canvas" : "hover:bg-canvas"
+        active ? "bg-paper" : "hover:bg-paper"
       }`}
     >
       <Avatar user={user} size="xs" />
@@ -159,7 +133,7 @@ export function SideRail({
   return (
     <Sidebar open={false} setOpen={() => undefined} animate={false}>
       <SidebarBody
-        className="w-[68px] !w-[68px] shrink-0 flex-col items-center border-r border-rule bg-canvas px-2 py-4"
+        className="w-[68px] !w-[68px] shrink-0 flex-col items-center border-r border-brand-border bg-paper px-2 py-4"
         style={{ width: 68 }}
       >
         <Logo />
@@ -181,7 +155,7 @@ export function SideRail({
             title="新对话"
             active={view === "chat"}
           >
-            <Plus className="h-5 w-5" />
+            <SquarePlus />
           </RailLink>
 
           <span aria-hidden className="my-1 h-px w-7 shrink-0 bg-rule" />
@@ -195,7 +169,7 @@ export function SideRail({
             title="数据源"
             active={view === "datasources"}
           >
-            <Database className="h-5 w-5" />
+            <Database />
           </RailLink>
           <RailLink
             onClick={(e) => {
@@ -205,7 +179,7 @@ export function SideRail({
             title="知识库"
             active={view === "knowledge"}
           >
-            <BookOpen className="h-5 w-5" />
+            <Book />
           </RailLink>
           <RailLink
             onClick={(e) => {
@@ -215,7 +189,7 @@ export function SideRail({
             title="文件库"
             active={view === "files"}
           >
-            <FolderOpen className="h-5 w-5" />
+            <FolderTree />
           </RailLink>
 
           <span aria-hidden className="my-1 h-px w-7 shrink-0 bg-rule" />
@@ -229,7 +203,7 @@ export function SideRail({
             title="技能"
             active={view === "skills"}
           >
-            <Sparkles className="h-5 w-5" />
+            <Flask />
           </RailLink>
           <RailLink
             onClick={(e) => {
@@ -239,7 +213,7 @@ export function SideRail({
             title="MCP 服务器"
             active={view === "mcp"}
           >
-            <ServerCog className="h-5 w-5" />
+            <Server />
           </RailLink>
           <RailLink
             onClick={(e) => {
@@ -249,7 +223,7 @@ export function SideRail({
             title="模型供应商"
             active={view === "providers"}
           >
-            <Boxes className="h-5 w-5" />
+            <Stack />
           </RailLink>
           <RailLink
             onClick={(e) => {
@@ -259,7 +233,7 @@ export function SideRail({
             title="分析控制台"
             active={view === "analytics"}
           >
-            <BarChart3 className="h-5 w-5" />
+            <LayoutDashboard />
           </RailLink>
 
           <span aria-hidden className="my-1 h-px w-7 shrink-0 bg-rule" />
@@ -272,7 +246,7 @@ export function SideRail({
             }}
             title="使用文档"
           >
-            <FileText className="h-5 w-5" />
+            <Lifebuoy />
           </RailLink>
           <RailLink
             onClick={(e) => {
