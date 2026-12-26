@@ -4,10 +4,12 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
+from ...core.alma.rbac import require_editor
 from ...core.data_quality.profiler import check_schema_drift, profile_csv, profile_rows, profile_sqlite
+from ...core.security.auth import Principal, current_principal
 
 router = APIRouter(prefix="/data-quality", tags=["data-quality"])
 
@@ -29,7 +31,8 @@ def dialects():
 
 
 @router.post("/profile")
-def profile(body: ProfileIn):
+def profile(body: ProfileIn, principal: Principal = Depends(current_principal)):
+    require_editor(principal, "data_quality.profile")
     try:
         if body.rows is not None:
             return profile_rows(body.rows, table=body.table or "")

@@ -2,6 +2,33 @@
 
 注：每一条都能在 `docs/progress/pending-real.md` 或 `docs/progress/eval-*.md` 中找到对应的真跑证据。**没有具体数字的条目标 🟡。**
 
+## D77 (2026-12-26) — Alma P0/P1/P2 收口：SQLite / RBAC / 适配器 / 调度 / 沙箱 / 报告 / OTel / 协作
+
+### 后端
+
+- **SQLite 持久化**：新增 `app/core/alma/sqlite_store.py`，Board/Lead/Review/Swarm/Plugin/Team/Semantic/Quality/Insights/Reports/Rearview 全部迁移；旧 JSON/JSONL 首次打开自动导入并备份 `*.bak`。
+- **RBAC/租户/审计**：所有 Alma 新 API 接入 `current_principal`、`require_editor`/`require_admin`、`scope_tenant` 与 `audit_action`；`PermissionError` 统一 403。
+- **数据源适配器**：新增 `app/core/tools/adapters.py`，DuckDB / Excel / ClickHouse 真实执行并接入 `sql_tool`、`schema_tool`。
+- **洞察调度与通知**：新增 `insights/notifications.py`（in-app/webhook/SMTP）与 `insights/scheduler.py`，新增 `/insights/scheduler/*`、`/insights/notifications`。
+- **质量闭环接评测**：`QualityStore.run_eval_regression` 调用 `app.eval.runner.evaluate`，新增 `/quality/regression/eval`、`/quality/eval-set/export`。
+- **语义治理闭环**：版本历史/回滚/SQL AST 校验/影响面，新增 validate/history/rollback/impact 路由。
+- **插件沙箱**：新增 `plugins/sandbox.py` + `_sandbox_runner.py`，子进程 `python -I` + 审计钩子拦截网络/子进程/越界写入，仅签名插件可执行 `file:*.py`。
+- **报告增强**：版本保存/列表/diff、HTML/CSV 导出、PPTX 多页；`ShareBar` 新增 HTML 与存版本。
+- **OTel**：Alma span 完成时推送 `otel_trace.emit_span`，observability 返回 `otel_enabled`。
+- **多用户协作**：Team 活动流、评论、负责人分配、在线心跳与 SSE；新增 `/team/workspaces/{id}/stream|activity|comments|assign|heartbeat`。
+- **方法参考文件**：补齐 12 个方法参考文件，修复 `test_catalog_disclosure.py` 11 个既有失败。
+
+### 前端
+
+- `GovernanceView` 新增指标校验/历史/影响面、语义包导入导出、评测回归、调度与通知。
+- `TeamView` 新增 SSE 实时刷新、协作动态、评论、负责人分配与在线状态。
+- `ShareBar` 新增 HTML 导出与版本保存。
+
+### 验证
+
+- 新增 `tests/test_alma_p0_p1_p2.py` **12 passed**；后端定向 + 相关既有 **358 passed**。
+- 前端全量 **33 files / 197 tests passed**；E2E **9 passed**；`npm run build` 通过。
+
 ## D76 (2026-12-26) — Alma 治理与优化：Support Bot / 语义治理 / 质量闭环 / 洞察 / 数据质量 / 性能 / 报告交付
 
 ### 后端

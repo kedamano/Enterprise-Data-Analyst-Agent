@@ -24,8 +24,9 @@ from typing import Any, Optional
 from pydantic import BaseModel, Field
 
 from ..alma.common import append_jsonl, atomic_write_json, new_id, now
+from ..alma.sqlite_store import SqliteJsonStore
 
-_DEFAULT_PATH = Path("data") / "rearview" / "footprints.jsonl"
+_DEFAULT_PATH = Path("data") / "alma.db"
 _FREEZE_DIR = Path("data") / "rearview" / "freezes"
 
 # Closed vocabulary. Anything outside this set is dropped (fail-closed).
@@ -65,6 +66,7 @@ class Footprint(BaseModel):
     kind: str = "turn"
     thread_id: str = ""
     session_id: str = ""
+    tenant: str = ""
     created_at: float = Field(default_factory=now)
 
 
@@ -87,6 +89,19 @@ class RearviewStore:
         self.path = Path(path) if path else _DEFAULT_PATH
         self.freeze_dir = Path(freeze_dir) if freeze_dir else _FREEZE_DIR
         self._lock = threading.RLock()
+        self._db = SqliteJsonStore(self.path, namespace="rearview")
+
+    def _rows(self) -> list[Footprint]:
+        raw = self._db.load([])
+        if not isinstance(raw, list):
+            return []
+        rows: list[Footprint] = []
+        for item in raw:
+            try:
+                rows.append(Footprint.model_validate(item))
+            except Exception:
+                continue
+        return rows
 
     def record(
         self,
@@ -96,6 +111,7 @@ class RearviewStore:
         kind: str = "turn",
         thread_id: str = "",
         session_id: str = "",
+        tenant: str = "",
         at: float | None = None,
     ) -> Optional[Footprint]:
         clean_chain = [str(w) for w in (chain or []) if str(w) in WAYPOINTS]
@@ -111,9 +127,12 @@ class RearviewStore:
             kind=str(kind or "turn")[:40],
             thread_id=str(thread_id or "")[:120],
             session_id=str(session_id or "")[:120],
+            tenant=str(tenant or "")[:80],
         )
         with self._lock:
-            append_jsonl(self.path, fp.model_dump())
+            rows = self._rows()
+            rows.append(fp)
+            self._db.save([r.model_dump() for r in rows[-100000:]])
         return fp
 
     def list(
@@ -123,34 +142,25 @@ class RearviewStore:
         mark: str | None = None,
         kind: str | None = None,
         waypoint: str | None = None,
+        tenant: str | None = None,
     ) -> list[Footprint]:
         with self._lock:
-            if not self.path.exists():
-                return []
             rows: list[Footprint] = []
-            try:
-                for line in self.path.read_text(encoding="utf-8").splitlines():
-                    line = line.strip()
-                    if not line:
-                        continue
-                    try:
-                        fp = Footprint.model_validate(json.loads(line))
-                    except Exception:
-                        continue
-                    if mark and fp.mark != mark:
-                        continue
-                    if kind and fp.kind != kind:
-                        continue
-                    if waypoint and waypoint not in fp.chain:
-                        continue
-                    rows.append(fp)
-            except Exception:
-                return []
+            for fp in self._rows():
+                if mark and fp.mark != mark:
+                    continue
+                if kind and fp.kind != kind:
+                    continue
+                if waypoint and waypoint not in fp.chain:
+                    continue
+                if tenant and (fp.tenant or "default") != tenant:
+                    continue
+                rows.append(fp)
         rows.reverse()
         return rows[: max(1, min(1000, int(limit or 100)))]
 
-    def stats(self) -> dict[str, Any]:
-        rows = self.list(limit=1000)
+    def stats(self, tenant: str | None = None) -> dict[str, Any]:
+        rows = self.list(limit=1000, tenant=tenant)
         by_mark = {"✓": 0, "!": 0, "?": 0}
         by_kind: dict[str, int] = {}
         by_waypoint: dict[str, int] = {}
@@ -186,11 +196,7 @@ class RearviewStore:
             if max_rows is not None and max_rows >= 0:
                 kept = kept[:max_rows]
             kept = list(reversed(kept))
-            self.path.parent.mkdir(parents=True, exist_ok=True)
-            content = "\n".join(json.dumps(r.model_dump(), ensure_ascii=False) for r in kept)
-            if content:
-                content += "\n"
-            self.path.write_text(content, encoding="utf-8")
+            self._db.save([r.model_dump() for r in kept])
             return {"before": original, "after": len(kept), "removed": original - len(kept)}
 
     def freeze(self) -> dict[str, Any]:

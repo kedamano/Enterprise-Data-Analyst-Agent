@@ -9,8 +9,9 @@ from typing import Any, Optional
 from pydantic import BaseModel, Field
 
 from ..alma.common import atomic_write_json, new_id, now
+from ..alma.sqlite_store import SqliteJsonStore
 
-_DEFAULT_PATH = Path("data") / "insights" / "insights.json"
+_DEFAULT_PATH = Path("data") / "alma.db"
 
 
 class AlertRule(BaseModel):
@@ -20,6 +21,7 @@ class AlertRule(BaseModel):
     condition: str = "change_pct_gt"  # gt | lt | change_pct_gt | change_pct_lt
     threshold: float = 10.0
     enabled: bool = True
+    tenant: str = ""
     created_at: float = Field(default_factory=now)
 
 
@@ -34,6 +36,7 @@ class Insight(BaseModel):
     previous: float = 0.0
     change_pct: float = 0.0
     status: str = "open"
+    tenant: str = ""
     created_at: float = Field(default_factory=now)
 
 
@@ -41,28 +44,29 @@ class InsightStore:
     def __init__(self, path: str | Path | None = None) -> None:
         self.path = Path(path) if path else _DEFAULT_PATH
         self._lock = threading.RLock()
+        self._db = SqliteJsonStore(self.path, namespace="insights")
 
     def _load(self) -> dict[str, Any]:
-        if not self.path.exists():
-            return {"rules": [], "insights": []}
         try:
-            raw = self.path.read_text(encoding="utf-8").strip()
-            if not raw:
-                return {"rules": [], "insights": []}
-            data = json.loads(raw)
+            data = self._db.load({"rules": [], "insights": []})
             return {"rules": list(data.get("rules") or []), "insights": list(data.get("insights") or [])}
         except Exception:
             return {"rules": [], "insights": []}
 
     def _save(self, state: dict[str, Any]) -> None:
-        atomic_write_json(self.path, {"version": 1, **state})
+        self._db.save({"version": 1, **state})
 
-    def list_rules(self) -> list[AlertRule]:
+    def list_rules(self, tenant: str | None = None) -> list[AlertRule]:
         with self._lock:
-            return [AlertRule.model_validate(r) for r in self._load()["rules"]]
+            rows = [AlertRule.model_validate(r) for r in self._load()["rules"]]
+        if tenant:
+            rows = [r for r in rows if (r.tenant or "default") == tenant]
+        return rows
 
-    def add_rule(self, data: dict[str, Any]) -> AlertRule:
+    def add_rule(self, data: dict[str, Any], *, tenant: str = "") -> AlertRule:
         rule = AlertRule.model_validate(data)
+        if tenant and not rule.tenant:
+            rule.tenant = tenant
         if not rule.id:
             rule.id = new_id("rule")
         if rule.condition not in ("gt", "lt", "change_pct_gt", "change_pct_lt"):
@@ -73,28 +77,35 @@ class InsightStore:
             self._save(state)
         return rule
 
-    def delete_rule(self, rule_id: str) -> bool:
+    def delete_rule(self, rule_id: str, tenant: str | None = None) -> bool:
         with self._lock:
             state = self._load()
             before = len(state["rules"])
-            state["rules"] = [r for r in state["rules"] if r.get("id") != rule_id]
+            state["rules"] = [
+                r for r in state["rules"]
+                if r.get("id") != rule_id or (tenant and (r.get("tenant") or "default") != tenant)
+            ]
             if len(state["rules"]) == before:
                 return False
             self._save(state)
             return True
 
-    def list_insights(self, status: str | None = None) -> list[Insight]:
+    def list_insights(self, status: str | None = None, tenant: str | None = None) -> list[Insight]:
         with self._lock:
             rows = [Insight.model_validate(x) for x in self._load()["insights"]]
         if status:
             rows = [r for r in rows if r.status == status]
+        if tenant:
+            rows = [r for r in rows if (r.tenant or "default") == tenant]
         return rows
 
-    def acknowledge(self, insight_id: str) -> Optional[Insight]:
+    def acknowledge(self, insight_id: str, tenant: str | None = None) -> Optional[Insight]:
         with self._lock:
             state = self._load()
             for i, raw in enumerate(state["insights"]):
                 if raw.get("id") != insight_id:
+                    continue
+                if tenant and (raw.get("tenant") or "default") != tenant:
                     continue
                 raw["status"] = "acknowledged"
                 state["insights"][i] = raw
@@ -102,8 +113,8 @@ class InsightStore:
                 return Insight.model_validate(raw)
             return None
 
-    def scan(self, series: dict[str, list[float]]) -> list[Insight]:
-        rules = self.list_rules()
+    def scan(self, series: dict[str, list[float]], *, tenant: str = "") -> list[Insight]:
+        rules = self.list_rules(tenant=tenant or None)
         created: list[Insight] = []
         for rule in rules:
             if not rule.enabled:
@@ -136,6 +147,7 @@ class InsightStore:
                 value=current,
                 previous=previous,
                 change_pct=round(change_pct, 2),
+                tenant=rule.tenant or tenant or "",
             )
             created.append(insight)
         if created:
@@ -145,8 +157,8 @@ class InsightStore:
                 self._save(state)
         return created
 
-    def digest(self) -> dict[str, Any]:
-        rows = self.list_insights(status="open")
+    def digest(self, tenant: str | None = None) -> dict[str, Any]:
+        rows = self.list_insights(status="open", tenant=tenant)
         by_severity: dict[str, int] = {}
         for r in rows:
             by_severity[r.severity] = by_severity.get(r.severity, 0) + 1

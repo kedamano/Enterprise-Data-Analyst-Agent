@@ -9,8 +9,9 @@ from typing import Any, Optional
 from pydantic import BaseModel, Field
 
 from ..alma.common import atomic_write_json, new_id, now
+from ..alma.sqlite_store import SqliteJsonStore
 
-_DEFAULT_PATH = Path("data") / "quality" / "cases.json"
+_DEFAULT_PATH = Path("data") / "alma.db"
 
 
 class QualityCase(BaseModel):
@@ -22,6 +23,7 @@ class QualityCase(BaseModel):
     correction: str = ""
     report_snippet: str = ""
     status: str = "open"  # open | in_eval | resolved
+    tenant: str = ""
     created_at: float = Field(default_factory=now)
     updated_at: float = Field(default_factory=now)
 
@@ -30,15 +32,11 @@ class QualityStore:
     def __init__(self, path: str | Path | None = None) -> None:
         self.path = Path(path) if path else _DEFAULT_PATH
         self._lock = threading.RLock()
+        self._db = SqliteJsonStore(self.path, namespace="quality")
 
     def _load(self) -> list[QualityCase]:
-        if not self.path.exists():
-            return []
         try:
-            raw = self.path.read_text(encoding="utf-8").strip()
-            if not raw:
-                return []
-            data = json.loads(raw)
+            data = self._db.load({"version": 1, "cases": []})
             if isinstance(data, dict):
                 data = data.get("cases", [])
             return [QualityCase.model_validate(x) for x in data]
@@ -46,17 +44,21 @@ class QualityStore:
             return []
 
     def _save(self, rows: list[QualityCase]) -> None:
-        atomic_write_json(self.path, {"version": 1, "cases": [r.model_dump() for r in rows]})
+        self._db.save({"version": 1, "cases": [r.model_dump() for r in rows]})
 
-    def list_cases(self, status: str | None = None) -> list[QualityCase]:
+    def list_cases(self, status: str | None = None, tenant: str | None = None) -> list[QualityCase]:
         with self._lock:
             rows = self._load()
         if status:
             rows = [r for r in rows if r.status == status]
+        if tenant:
+            rows = [r for r in rows if (r.tenant or "default") == tenant]
         return rows
 
-    def add_case(self, data: dict[str, Any]) -> QualityCase:
+    def add_case(self, data: dict[str, Any], *, tenant: str = "") -> QualityCase:
         case = QualityCase.model_validate(data)
+        if tenant and not case.tenant:
+            case.tenant = tenant
         if not case.id:
             case.id = new_id("q")
         with self._lock:
@@ -108,8 +110,8 @@ class QualityStore:
                 return r
             return None
 
-    def build_eval_set(self) -> list[dict[str, Any]]:
-        cases = self.list_cases()
+    def build_eval_set(self, tenant: str | None = None) -> list[dict[str, Any]]:
+        cases = self.list_cases(tenant=tenant)
         return [
             {
                 "id": c.id,
@@ -122,8 +124,8 @@ class QualityStore:
             for c in cases
         ]
 
-    def run_regression(self, *, threshold: float = 0.8) -> dict[str, Any]:
-        cases = self.list_cases()
+    def run_regression(self, *, threshold: float = 0.8, tenant: str | None = None) -> dict[str, Any]:
+        cases = self.list_cases(tenant=tenant)
         total = len(cases)
         resolved = sum(1 for c in cases if c.status == "resolved")
         with_expected = sum(1 for c in cases if c.correction or c.comment)
@@ -137,8 +139,43 @@ class QualityStore:
             "passed": pass_rate >= threshold,
         }
 
-    def stats(self) -> dict[str, Any]:
-        cases = self.list_cases()
+    def run_eval_regression(
+        self,
+        *,
+        mode: str = "mock",
+        ids: list[str] | None = None,
+        threshold: float = 0.8,
+        tenant: str | None = None,
+    ) -> dict[str, Any]:
+        """Run the real eval runner and compare its pass rate to a gate."""
+        from ...eval.runner import evaluate
+
+        report = evaluate(mode=mode, ids=ids)
+        metrics = report.get("metrics") or {}
+        pass_rate = float(metrics.get("pass_rate") or 0.0)
+        gates = report.get("gates") or {}
+        gates_ok = all(bool(g.get("passed", True)) for g in gates.values() if isinstance(g, dict))
+        return {
+            "mode": mode,
+            "cases": int(report.get("cases") or 0),
+            "pass_rate": pass_rate,
+            "threshold": threshold,
+            "passed": bool(pass_rate >= threshold and gates_ok),
+            "gates_ok": gates_ok,
+            "metrics": metrics,
+            "gates": gates,
+            "quality_cases": len(self.list_cases(tenant=tenant)),
+        }
+
+    def export_eval_set(self, path: str | Path | None = None, tenant: str | None = None) -> dict[str, Any]:
+        rows = self.build_eval_set(tenant=tenant)
+        target = Path(path) if path else Path("data") / "quality" / "eval_set.jsonl"
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text("\n".join(json.dumps(r, ensure_ascii=False) for r in rows) + ("\n" if rows else ""), encoding="utf-8")
+        return {"path": str(target), "count": len(rows)}
+
+    def stats(self, tenant: str | None = None) -> dict[str, Any]:
+        cases = self.list_cases(tenant=tenant)
         by_status: dict[str, int] = {}
         by_source: dict[str, int] = {}
         for c in cases:
@@ -148,7 +185,7 @@ class QualityStore:
             "total": len(cases),
             "by_status": by_status,
             "by_source": by_source,
-            "regression": self.run_regression(),
+            "regression": self.run_regression(tenant=tenant),
         }
 
 

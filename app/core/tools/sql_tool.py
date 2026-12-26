@@ -176,6 +176,15 @@ def run(params: dict[str, Any]) -> dict[str, Any]:
         db_url, _dialect = resolve_source(params.get("source"))
     except KeyError as exc:
         return {"ok": False, "error": str(exc).strip("'"), "rows": []}
+    limit = settings.sql_max_rows
+    try:
+        from .adapters import execute_query
+
+        adapted = execute_query(db_url, _dialect, sql, timeout_s=timeout_s, max_rows=limit)
+        if adapted is not None:
+            return adapted
+    except Exception as exc:
+        return {"ok": False, "error": f"数据源适配器失败: {exc}", "rows": []}
     engine = _get_engine(db_url, timeout_s)
 
     # ATTACH/01：若该 session 有用户上传的附件表，把边车库挂到连接的 ``upload`` 库。
@@ -188,7 +197,6 @@ def run(params: dict[str, Any]) -> dict[str, Any]:
     except Exception:
         attach_sql = ""
 
-    limit = settings.sql_max_rows
     lowered = sql.rstrip().rstrip(";").lower()
     if "limit" not in lowered:
         sql = f"{sql.rstrip().rstrip(';')} LIMIT {limit}"

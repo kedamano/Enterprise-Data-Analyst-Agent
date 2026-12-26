@@ -50,6 +50,21 @@ def run(params: dict[str, Any]) -> dict[str, Any]:
         db_url, _dialect = resolve_source(requested)
     except KeyError as exc:
         return {"ok": False, "error": str(exc).strip(chr(39)), "tables": []}
+    try:
+        from .adapters import list_tables
+
+        adapted_tables = list_tables(db_url, _dialect)
+    except Exception:
+        adapted_tables = None
+    if adapted_tables is not None:
+        results = []
+        for t in adapted_tables:
+            blob = f"{t['table']} " + " ".join(c["name"] for c in t.get("columns") or [])
+            if _hit(blob.lower(), keyword):
+                results.append({**t, "source": requested})
+        if not results and keyword:
+            results = [{**t, "source": requested, "match": "keyword_fallback"} for t in adapted_tables[:8]]
+        return {"ok": True, "tables": results}
     _is_sqlite = db_url.startswith("sqlite")
     engine = create_engine(
         db_url,

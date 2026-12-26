@@ -1604,6 +1604,13 @@ export interface TeamMember {
   joined_at: number;
 }
 
+export interface SubmissionComment {
+  id: string;
+  author: string;
+  text: string;
+  created_at: number;
+}
+
 export interface Submission {
   id: string;
   author: string;
@@ -1613,6 +1620,9 @@ export interface Submission {
   status: string;
   reviewer: string;
   note: string;
+  assignee?: string;
+  due_at?: number;
+  comments?: SubmissionComment[];
   created_at: number;
   updated_at: number;
 }
@@ -1623,6 +1633,8 @@ export interface TeamWorkspace {
   description: string;
   members: TeamMember[];
   submissions: Submission[];
+  activities?: TeamActivity[];
+  presence?: Record<string, number>;
   created_at: number;
   updated_at: number;
 }
@@ -2266,4 +2278,153 @@ export async function exportReportPptx(title: string, lines: string[]): Promise<
   });
   if (!res.ok) throw new Error(`导出 PPTX 失败 HTTP ${res.status}`);
   return res.blob();
+}
+
+// ---------------------------------------------------------------- Governance extras
+export async function validateGovernanceMetric(metric: string): Promise<{ ok: boolean; violations: Record<string, unknown>[]; detail?: string }> {
+  return requestJson(`/api/v1/semantic-governance/metrics/${encodeURIComponent(metric)}/validate`, { method: "POST" });
+}
+
+export async function fetchGovernanceHistory(metric: string): Promise<{ metric: string; history: { version: string; at: string; actor: string }[] }> {
+  return requestJson(`/api/v1/semantic-governance/metrics/${encodeURIComponent(metric)}/history`);
+}
+
+export async function rollbackGovernanceMetric(metric: string, version: string): Promise<{ metric: GovernanceMetric }> {
+  return requestJson(`/api/v1/semantic-governance/metrics/${encodeURIComponent(metric)}/rollback`, { method: "POST", body: JSON.stringify({ version }) });
+}
+
+export async function fetchGovernanceImpact(metric: string): Promise<{ metric: string; upstream: string[]; downstream: string[] }> {
+  return requestJson(`/api/v1/semantic-governance/metrics/${encodeURIComponent(metric)}/impact`);
+}
+
+export async function exportGovernancePack(): Promise<{ version: number; metrics: GovernanceMetric[] }> {
+  return requestJson("/api/v1/semantic-governance/export");
+}
+
+export async function importGovernancePack(metrics: Record<string, unknown>[]): Promise<{ imported: number }> {
+  return requestJson("/api/v1/semantic-governance/import", { method: "POST", body: JSON.stringify({ metrics }) });
+}
+
+// ---------------------------------------------------------------- Quality extras
+export async function runQualityEvalRegression(mode = "mock", threshold = 0.8): Promise<{ mode: string; cases: number; pass_rate: number; threshold: number; passed: boolean; gates_ok: boolean }> {
+  return requestJson(`/api/v1/quality/regression/eval?mode=${encodeURIComponent(mode)}&threshold=${threshold}`, { method: "POST" });
+}
+
+export async function exportQualityEvalSet(): Promise<{ path: string; count: number }> {
+  return requestJson("/api/v1/quality/eval-set/export", { method: "POST" });
+}
+
+// ---------------------------------------------------------------- Insight scheduler & notifications
+export interface InsightNotification {
+  id: string;
+  insight_id: string;
+  channel: string;
+  target: string;
+  title: string;
+  body: string;
+  status: string;
+  error: string;
+  read_at: number;
+  created_at: number;
+}
+
+export async function fetchInsightSchedulerStatus(): Promise<{ running: boolean; interval_s: number; channels: string[]; runs: number; last_run_at: number }> {
+  return requestJson("/api/v1/insights/scheduler/status");
+}
+
+export async function startInsightScheduler(payload: { interval_s?: number; channels?: string[]; webhook_url?: string; email_to?: string }): Promise<{ running: boolean; interval_s: number }> {
+  return requestJson("/api/v1/insights/scheduler/start", { method: "POST", body: JSON.stringify(payload) });
+}
+
+export async function stopInsightScheduler(): Promise<{ running: boolean }> {
+  return requestJson("/api/v1/insights/scheduler/stop", { method: "POST" });
+}
+
+export async function runInsightScheduler(series?: Record<string, number[]>): Promise<{ created: number; notifications: InsightNotification[] }> {
+  return requestJson("/api/v1/insights/scheduler/run", { method: "POST", body: JSON.stringify(series ? { series } : {}) });
+}
+
+export async function fetchInsightNotifications(unreadOnly = false): Promise<{ notifications: InsightNotification[] }> {
+  return requestJson(`/api/v1/insights/notifications?unread_only=${unreadOnly}`);
+}
+
+export async function readInsightNotification(id: string): Promise<{ notification: InsightNotification }> {
+  return requestJson(`/api/v1/insights/notifications/${encodeURIComponent(id)}/read`, { method: "POST" });
+}
+
+// ---------------------------------------------------------------- Report extras
+export interface ReportVersion {
+  id: string;
+  session_id: string;
+  version: number;
+  report: string;
+  author: string;
+  note: string;
+  created_at: number;
+}
+
+export async function exportReportHtml(report: string, title = "分析报告", annotations: string[] = []): Promise<Blob> {
+  const res = await fetch("/api/v1/reports/export/html", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...authHeaders() },
+    body: JSON.stringify({ report, title, annotations }),
+  });
+  if (!res.ok) throw new Error(`导出 HTML 失败 HTTP ${res.status}`);
+  return res.blob();
+}
+
+export async function exportReportCsv(tables: Record<string, unknown>[]): Promise<Blob> {
+  const res = await fetch("/api/v1/reports/export/csv", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...authHeaders() },
+    body: JSON.stringify({ tables }),
+  });
+  if (!res.ok) throw new Error(`导出 CSV 失败 HTTP ${res.status}`);
+  return res.blob();
+}
+
+export async function saveReportVersion(sessionId: string, report: string, note = ""): Promise<{ version: ReportVersion }> {
+  return requestJson("/api/v1/reports/versions", { method: "POST", body: JSON.stringify({ session_id: sessionId, report, note }) });
+}
+
+export async function fetchReportVersions(sessionId: string): Promise<{ versions: ReportVersion[] }> {
+  return requestJson(`/api/v1/reports/versions?session_id=${encodeURIComponent(sessionId)}`);
+}
+
+export async function diffReportVersions(versionA: string, versionB: string): Promise<{ diff: string }> {
+  return requestJson("/api/v1/reports/versions/diff", { method: "POST", body: JSON.stringify({ version_a: versionA, version_b: versionB }) });
+}
+
+// ---------------------------------------------------------------- Team collaboration extras
+export interface TeamActivity {
+  id: string;
+  actor: string;
+  action: string;
+  detail: string;
+  created_at: number;
+}
+
+export async function fetchTeamActivity(workspaceId: string, limit = 50): Promise<{ activity: TeamActivity[] }> {
+  return requestJson(`/api/v1/team/workspaces/${encodeURIComponent(workspaceId)}/activity?limit=${limit}`);
+}
+
+export async function addTeamComment(workspaceId: string, submissionId: string, author: string, text: string): Promise<{ comment: { id: string; author: string; text: string; created_at: number } }> {
+  return requestJson(`/api/v1/team/workspaces/${encodeURIComponent(workspaceId)}/submissions/${encodeURIComponent(submissionId)}/comments`, {
+    method: "POST",
+    body: JSON.stringify({ author, text }),
+  });
+}
+
+export async function assignTeamSubmission(workspaceId: string, submissionId: string, assignee: string, actor = ""): Promise<{ submission: Submission }> {
+  return requestJson(`/api/v1/team/workspaces/${encodeURIComponent(workspaceId)}/submissions/${encodeURIComponent(submissionId)}/assign`, {
+    method: "POST",
+    body: JSON.stringify({ assignee, actor }),
+  });
+}
+
+export async function teamHeartbeat(workspaceId: string, member: string): Promise<{ presence: Record<string, number> }> {
+  return requestJson(`/api/v1/team/workspaces/${encodeURIComponent(workspaceId)}/heartbeat`, {
+    method: "POST",
+    body: JSON.stringify({ member }),
+  });
 }

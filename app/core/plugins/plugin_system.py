@@ -21,8 +21,9 @@ from typing import Any, Optional
 from pydantic import BaseModel, Field
 
 from ..alma.common import atomic_write_json, now
+from ..alma.sqlite_store import SqliteJsonStore
 
-_DEFAULT_PATH = Path("data") / "plugins" / "plugins.json"
+_DEFAULT_PATH = Path("data") / "alma.db"
 _ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{1,40}$")
 _TYPES = ("datasource", "skill", "semantic", "chart", "tool")
 _ALLOWED_PERMISSIONS = {"analysis:read", "datasource:read", "render:chart", "semantic:read"}
@@ -43,6 +44,7 @@ class PluginManifest(BaseModel):
     path: str = ""
     signature: str = ""
     verified: bool = False
+    tenant: str = ""
     created_at: float = Field(default_factory=now)
     updated_at: float = Field(default_factory=now)
 
@@ -153,15 +155,11 @@ class PluginStore:
     def __init__(self, path: str | Path | None = None) -> None:
         self.path = Path(path) if path else _DEFAULT_PATH
         self._lock = threading.RLock()
+        self._db = SqliteJsonStore(self.path, namespace="plugins")
 
     def _load_state(self) -> dict[str, Any]:
-        if not self.path.exists():
-            return {"plugins": [], "overrides": {}}
         try:
-            raw = self.path.read_text(encoding="utf-8").strip()
-            if not raw:
-                return {"plugins": [], "overrides": {}}
-            data = json.loads(raw)
+            data = self._db.load({"plugins": [], "overrides": {}})
             if isinstance(data, list):
                 return {"plugins": data, "overrides": {}}
             return {
@@ -172,9 +170,9 @@ class PluginStore:
             return {"plugins": [], "overrides": {}}
 
     def _save_state(self, state: dict[str, Any]) -> None:
-        atomic_write_json(self.path, {"version": 1, **state})
+        self._db.save({"version": 1, **state})
 
-    def list_plugins(self) -> list[PluginManifest]:
+    def list_plugins(self, tenant: str | None = None) -> list[PluginManifest]:
         with self._lock:
             state = self._load_state()
             overrides = state.get("overrides") or {}
@@ -188,16 +186,21 @@ class PluginStore:
                     local.append(PluginManifest.model_validate(raw))
                 except Exception:
                     continue
-            return [*builtins, *local]
+            rows = [*builtins, *local]
+        if tenant:
+            rows = [p for p in rows if p.source == "builtin" or (p.tenant or "default") == tenant]
+        return rows
 
-    def get_plugin(self, plugin_id: str) -> Optional[PluginManifest]:
-        for p in self.list_plugins():
+    def get_plugin(self, plugin_id: str, tenant: str | None = None) -> Optional[PluginManifest]:
+        for p in self.list_plugins(tenant=tenant):
             if p.id == plugin_id:
                 return p
         return None
 
-    def install_plugin(self, data: dict[str, Any]) -> PluginManifest:
+    def install_plugin(self, data: dict[str, Any], *, tenant: str = "") -> PluginManifest:
         manifest = PluginManifest.model_validate(data)
+        if tenant and not manifest.tenant:
+            manifest.tenant = tenant
         manifest.id = (manifest.id or "").strip().lower()
         manifest.name = (manifest.name or "").strip()
         manifest.type = (manifest.type or "").strip().lower()
@@ -287,6 +290,8 @@ class PluginStore:
                 "context": ctx.capabilities(),
             }
         entry = plugin.entry
+        if plugin.source == "local" and plugin.verified and (entry.startswith("file:") or entry.endswith(".py")):
+            return self._invoke_sandbox(plugin, payload, ctx)
         if entry in ("builtin:diagnostic", "builtin:forecast"):
             ctx.require_permission("analysis:read")
         elif entry == "builtin:sqlite":
@@ -298,6 +303,34 @@ class PluginStore:
         result = self._execute(entry, plugin, payload, ctx)
         self._record("✓", plugin.id)
         return result
+
+    def _invoke_sandbox(self, plugin: PluginManifest, payload: dict[str, Any], ctx: PluginContext) -> dict[str, Any]:
+        from .sandbox import run_plugin_code
+
+        base = Path(plugin.path).resolve() if plugin.path else (Path("data") / "plugins" / plugin.id).resolve()
+        rel = plugin.entry[5:] if plugin.entry.startswith("file:") else plugin.entry
+        target = (base / rel).resolve()
+        if base != target and base not in target.parents:
+            raise ValueError("plugin entry escapes plugin directory")
+        if not target.is_file():
+            raise ValueError(f"plugin entry not found: {rel}")
+        code = target.read_text(encoding="utf-8", errors="replace")
+        timeout_s = float(plugin.config.get("timeout_s", 5) or 5)
+        result = run_plugin_code(
+            code,
+            filename=target.name,
+            payload=payload,
+            permissions=list(plugin.permissions),
+            plugin_dir=base,
+            timeout_s=timeout_s,
+        )
+        self._record("✓" if result.get("ok") else "!", plugin.id)
+        return {
+            "plugin": plugin.id,
+            "type": plugin.type,
+            "result": result,
+            "context": ctx.capabilities(),
+        }
 
     def _execute(self, entry: str, plugin: PluginManifest, payload: dict[str, Any], ctx: PluginContext) -> dict[str, Any]:
         if entry == "builtin:diagnostic":

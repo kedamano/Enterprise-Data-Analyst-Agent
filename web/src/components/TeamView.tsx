@@ -10,15 +10,21 @@ import {
   XCircle,
 } from "@/components/icons";
 import {
+  addTeamComment,
   addTeamMember,
+  assignTeamSubmission,
   createWorkspace,
   deleteWorkspace,
+  fetchTeamActivity,
   fetchWorkspaces,
   removeTeamMember,
   reviewTeamSubmission,
   submitTeam,
+  teamHeartbeat,
+  type TeamActivity,
   type TeamWorkspace,
 } from "@/lib/api";
+import { subscribeJson } from "@/lib/sse";
 
 const KIND_LABEL: Record<string, string> = {
   analysis: "分析",
@@ -48,12 +54,19 @@ export function TeamView() {
   const [subTitle, setSubTitle] = useState("");
   const [subContent, setSubContent] = useState("");
   const [reviewer, setReviewer] = useState("");
+  const [activity, setActivity] = useState<TeamActivity[]>([]);
+  const [commentDrafts, setCommentDrafts] = useState<Record<string, string>>({});
+  const [assignee, setAssignee] = useState("");
 
   const loadWorkspaces = useCallback(async () => {
     try {
       const res = await fetchWorkspaces();
       setWorkspaces(res.workspaces);
-      setWorkspaceId((prev) => (prev && res.workspaces.some((w) => w.id === prev) ? prev : res.workspaces[0]?.id ?? ""));
+      setWorkspaceId((prev) => {
+        const next = prev && res.workspaces.some((w) => w.id === prev) ? prev : res.workspaces[0]?.id ?? "";
+        setWorkspace(res.workspaces.find((w) => w.id === next) ?? null);
+        return next;
+      });
       if (res.workspaces.length === 0) setLoading(false);
     } catch (e) {
       setError(e instanceof Error ? e.message : "加载团队工作区失败");
@@ -71,8 +84,42 @@ export function TeamView() {
     if (found) {
       setReviewer((prev) => prev || found.members[0]?.name || "");
       setAuthor((prev) => prev || found.members[1]?.name || found.members[0]?.name || "");
+      setAssignee((prev) => prev || found.members[1]?.name || found.members[0]?.name || "");
     }
   }, [workspaceId, workspaces]);
+
+  useEffect(() => {
+    if (!workspaceId) return;
+    let cancelled = false;
+    const loadActivity = async () => {
+      if (typeof fetchTeamActivity !== "function") return;
+      try {
+        const res = await fetchTeamActivity(workspaceId);
+        if (!cancelled) setActivity(res.activity);
+      } catch {
+        /* activity is best-effort */
+      }
+    };
+    void loadActivity();
+    const unsubscribe = subscribeJson<{ workspace: TeamWorkspace; activity: TeamActivity[] }>(
+      `/api/v1/team/workspaces/${encodeURIComponent(workspaceId)}/stream`,
+      (payload) => {
+        if (cancelled) return;
+        if (payload.workspace) setWorkspace(payload.workspace);
+        if (payload.activity) setActivity(payload.activity);
+      },
+    );
+    const timer = window.setInterval(() => {
+      if (typeof teamHeartbeat === "function" && author.trim()) {
+        void teamHeartbeat(workspaceId, author.trim()).catch(() => undefined);
+      }
+    }, 30000);
+    return () => {
+      cancelled = true;
+      unsubscribe?.();
+      window.clearInterval(timer);
+    };
+  }, [workspaceId, author]);
 
   const refresh = useCallback(async () => {
     await loadWorkspaces();
@@ -227,6 +274,7 @@ export function TeamView() {
                           className="inline-flex items-center gap-1 rounded-full border border-rule bg-canvas px-2 py-0.5 text-micro text-ink-2"
                         >
                           {m.name} · {m.role}
+                          {workspace.presence?.[m.name] ? <span className="text-verified" title="在线">●</span> : null}
                           {m.role !== "owner" && (
                             <button
                               type="button"
@@ -271,6 +319,17 @@ export function TeamView() {
                     </div>
                   </div>
 
+                  <div className="rounded-panel border border-rule bg-paper p-4 shadow-[var(--shadow-card)]">
+                    <h3 className="text-small font-semibold text-ink">协作动态</h3>
+                    {activity.length === 0 ? <p className="mt-2 text-micro text-ink-3">暂无动态</p> : (
+                      <ul className="mt-2 max-h-40 space-y-1 overflow-y-auto">
+                        {activity.slice().reverse().map((a) => (
+                          <li key={a.id} className="text-micro text-ink-2"><span className="font-medium">{a.actor || "系统"}</span> · {a.action} {a.detail}</li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
+
                   <div className="rounded-panel border border-rule bg-paper shadow-[var(--shadow-card)]">
                     <div className="flex items-center gap-2 border-b border-rule px-4 py-3">
                       <Send className="h-4 w-4 text-ink-3" />
@@ -294,6 +353,45 @@ export function TeamView() {
                               <span className="ml-auto text-micro text-ink-3">{sub.author}</span>
                             </div>
                             {sub.content && <p className="mt-1 whitespace-pre-wrap text-small text-ink-2">{sub.content}</p>}
+                            {sub.assignee && <p className="mt-1 text-micro text-ink-3">负责人：{sub.assignee}</p>}
+                            {(sub.comments ?? []).length > 0 && (
+                              <ul className="mt-2 space-y-1 border-l-2 border-rule pl-2">
+                                {(sub.comments ?? []).map((c) => (
+                                  <li key={c.id} className="text-micro text-ink-2"><span className="font-medium">{c.author}</span>：{c.text}</li>
+                                ))}
+                              </ul>
+                            )}
+                            <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                              <input
+                                value={commentDrafts[sub.id] ?? ""}
+                                onChange={(e) => setCommentDrafts((prev) => ({ ...prev, [sub.id]: e.target.value }))}
+                                placeholder="添加评论"
+                                aria-label={`评论 ${sub.title}`}
+                                className="h-7 flex-1 rounded-control border border-rule bg-paper px-2 text-micro outline-none focus:border-brand"
+                              />
+                              <button
+                                type="button"
+                                disabled={!author.trim() || !(commentDrafts[sub.id] ?? "").trim()}
+                                onClick={() => void act(async () => {
+                                  await addTeamComment(workspace.id, sub.id, author.trim(), (commentDrafts[sub.id] ?? "").trim());
+                                  setCommentDrafts((prev) => ({ ...prev, [sub.id]: "" }));
+                                })}
+                                className="da-btn-secondary h-7 px-2 text-micro disabled:opacity-50"
+                              >评论</button>
+                              <input
+                                value={assignee}
+                                onChange={(e) => setAssignee(e.target.value)}
+                                placeholder="负责人"
+                                aria-label={`负责人 ${sub.title}`}
+                                className="h-7 w-24 rounded-control border border-rule bg-paper px-2 text-micro outline-none focus:border-brand"
+                              />
+                              <button
+                                type="button"
+                                disabled={!assignee.trim()}
+                                onClick={() => void act(async () => { await assignTeamSubmission(workspace.id, sub.id, assignee.trim(), author.trim()); })}
+                                className="da-btn-secondary h-7 px-2 text-micro disabled:opacity-50"
+                              >分配</button>
+                            </div>
                             {sub.status === "pending" ? (
                               <div className="mt-2 flex flex-wrap items-center gap-1.5">
                                 <input

@@ -3,9 +3,11 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
+from ...core.alma.rbac import require_editor
+from ...core.security.auth import Principal, current_principal
 from ...core.skills.analytics_skills import SKILLS, run_skill
 
 router = APIRouter(prefix="/analytics-skills", tags=["analytics-skills"])
@@ -22,7 +24,8 @@ def list_skills():
 
 
 @router.post("/run")
-def run(body: SkillRun):
+def run(body: SkillRun, principal: Principal = Depends(current_principal)):
+    require_editor(principal, "analytics_skills.run")
     try:
         return run_skill(body.skill, body.payload)
     except ValueError as exc:

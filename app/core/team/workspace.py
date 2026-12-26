@@ -15,8 +15,9 @@ from typing import Any, Optional
 from pydantic import BaseModel, Field
 
 from ..alma.common import atomic_write_json, new_id, now
+from ..alma.sqlite_store import SqliteJsonStore
 
-_DEFAULT_PATH = Path("data") / "team" / "workspaces.json"
+_DEFAULT_PATH = Path("data") / "alma.db"
 _ROLES = ("owner", "editor", "viewer")
 _KINDS = ("analysis", "semantic", "report", "feedback")
 _DECISIONS = ("accepted", "rejected")
@@ -30,6 +31,21 @@ class TeamMember(BaseModel):
     joined_at: float = Field(default_factory=now)
 
 
+class SubmissionComment(BaseModel):
+    id: str
+    author: str
+    text: str
+    created_at: float = Field(default_factory=now)
+
+
+class TeamActivity(BaseModel):
+    id: str
+    actor: str = ""
+    action: str
+    detail: str = ""
+    created_at: float = Field(default_factory=now)
+
+
 class Submission(BaseModel):
     id: str
     author: str
@@ -39,6 +55,9 @@ class Submission(BaseModel):
     status: str = "pending"  # pending | accepted | rejected
     reviewer: str = ""
     note: str = ""
+    assignee: str = ""
+    due_at: float = 0.0
+    comments: list[SubmissionComment] = Field(default_factory=list)
     created_at: float = Field(default_factory=now)
     updated_at: float = Field(default_factory=now)
 
@@ -53,6 +72,8 @@ class TeamWorkspace(BaseModel):
     linked_boards: list[str] = Field(default_factory=list)
     linked_reports: list[str] = Field(default_factory=list)
     linked_semantic: list[str] = Field(default_factory=list)
+    activities: list[TeamActivity] = Field(default_factory=list)
+    presence: dict[str, float] = Field(default_factory=dict)
     created_at: float = Field(default_factory=now)
     updated_at: float = Field(default_factory=now)
 
@@ -61,15 +82,11 @@ class TeamStore:
     def __init__(self, path: str | Path | None = None) -> None:
         self.path = Path(path) if path else _DEFAULT_PATH
         self._lock = threading.RLock()
+        self._db = SqliteJsonStore(self.path, namespace="team")
 
     def _load(self) -> list[TeamWorkspace]:
-        if not self.path.exists():
-            return []
         try:
-            raw = self.path.read_text(encoding="utf-8").strip()
-            if not raw:
-                return []
-            data = json.loads(raw)
+            data = self._db.load({"version": 1, "workspaces": []})
             if isinstance(data, dict):
                 data = data.get("workspaces", [])
             return [TeamWorkspace.model_validate(x) for x in data]
@@ -77,7 +94,7 @@ class TeamStore:
             return []
 
     def _save(self, workspaces: list[TeamWorkspace]) -> None:
-        atomic_write_json(self.path, {"version": 1, "workspaces": [w.model_dump() for w in workspaces]})
+        self._db.save({"version": 1, "workspaces": [w.model_dump() for w in workspaces]})
 
     def list_workspaces(self, tenant: str | None = None) -> list[TeamWorkspace]:
         with self._lock:
@@ -138,6 +155,12 @@ class TeamStore:
             self._save(kept)
             return True
 
+    def _log(self, workspace: TeamWorkspace, actor: str, action: str, detail: str = "") -> None:
+        workspace.activities.append(
+            TeamActivity(id=new_id("act"), actor=actor or "", action=action, detail=detail[:500])
+        )
+        workspace.activities = workspace.activities[-200:]
+
     def _role_of(self, workspace: TeamWorkspace, name: str) -> str:
         for m in workspace.members:
             if m.name == name:
@@ -174,6 +197,7 @@ class TeamStore:
                     raise ValueError("member already exists")
                 member = TeamMember(id=new_id("m"), name=name, role=role, email=email or "")
                 w.members.append(member)
+                self._log(w, actor or "", "member.add", f"{name} ({role})")
                 w.updated_at = now()
                 self._save(workspaces)
                 return member
@@ -249,6 +273,7 @@ class TeamStore:
                     content=content or "",
                 )
                 w.submissions.append(sub)
+                self._log(w, author, "submission.create", f"{kind}: {title}")
                 w.updated_at = now()
                 self._save(workspaces)
                 self._record("?", "team", w.id)
@@ -282,6 +307,7 @@ class TeamStore:
                     s.reviewer = reviewer
                     s.note = note or ""
                     s.updated_at = now()
+                    self._log(w, reviewer, f"submission.{decision}", f"{s.title}: {note or ''}")
                     w.updated_at = now()
                     self._save(workspaces)
                     self._record("✓" if decision == "accepted" else "!", "team", w.id)
@@ -305,10 +331,96 @@ class TeamStore:
                 if ref not in values:
                     values.append(ref)
                 setattr(w, field, values)
+                self._log(w, actor or "", "link.add", f"{kind}: {ref}")
                 w.updated_at = now()
                 self._save(workspaces)
                 return w
             return None
+
+    def add_comment(
+        self,
+        workspace_id: str,
+        submission_id: str,
+        author: str,
+        text: str,
+    ) -> Optional[SubmissionComment]:
+        author = (author or "").strip()
+        text = (text or "").strip()
+        if not author or not text:
+            raise ValueError("author and text are required")
+        with self._lock:
+            workspaces = self._load()
+            for w in workspaces:
+                if w.id != workspace_id and w.name != workspace_id:
+                    continue
+                if not self._role_of(w, author):
+                    raise ValueError("author is not a workspace member")
+                for s in w.submissions:
+                    if s.id != submission_id:
+                        continue
+                    comment = SubmissionComment(id=new_id("cmt"), author=author, text=text[:2000])
+                    s.comments.append(comment)
+                    s.updated_at = now()
+                    self._log(w, author, "comment.add", f"{s.title}: {text[:120]}")
+                    w.updated_at = now()
+                    self._save(workspaces)
+                    return comment
+            return None
+
+    def assign_submission(
+        self,
+        workspace_id: str,
+        submission_id: str,
+        assignee: str,
+        actor: str | None = None,
+        due_at: float = 0.0,
+    ) -> Optional[Submission]:
+        assignee = (assignee or "").strip()
+        if not assignee:
+            raise ValueError("assignee is required")
+        with self._lock:
+            workspaces = self._load()
+            for w in workspaces:
+                if w.id != workspace_id and w.name != workspace_id:
+                    continue
+                self._check_actor(w, actor, ("owner", "editor"))
+                if not self._role_of(w, assignee):
+                    raise ValueError("assignee is not a workspace member")
+                for s in w.submissions:
+                    if s.id != submission_id:
+                        continue
+                    s.assignee = assignee
+                    if due_at:
+                        s.due_at = float(due_at)
+                    s.updated_at = now()
+                    self._log(w, actor or assignee, "submission.assign", f"{s.title} -> {assignee}")
+                    w.updated_at = now()
+                    self._save(workspaces)
+                    return s
+            return None
+
+    def heartbeat(self, workspace_id: str, member: str, ts: float | None = None) -> Optional[dict[str, float]]:
+        member = (member or "").strip()
+        if not member:
+            raise ValueError("member is required")
+        with self._lock:
+            workspaces = self._load()
+            for w in workspaces:
+                if w.id != workspace_id and w.name != workspace_id:
+                    continue
+                if not self._role_of(w, member):
+                    raise ValueError("member is not in workspace")
+                w.presence[member] = float(ts if ts is not None else now())
+                w.updated_at = now()
+                self._save(workspaces)
+                return dict(w.presence)
+            return None
+
+    def activity(self, workspace_id: str, limit: int = 50) -> list[TeamActivity]:
+        workspace = self.get_workspace(workspace_id)
+        if workspace is None:
+            return []
+        return list(workspace.activities[-max(1, min(200, int(limit or 50))):])
 
     def _record(self, mark: str, kind: str, thread_id: str) -> None:
         try:
@@ -339,6 +451,8 @@ def set_service(service: Optional[TeamStore]) -> None:
 
 __all__ = [
     "Submission",
+    "SubmissionComment",
+    "TeamActivity",
     "TeamMember",
     "TeamStore",
     "TeamWorkspace",

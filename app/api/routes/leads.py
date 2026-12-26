@@ -5,11 +5,13 @@ import asyncio
 import json
 from typing import Optional
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
+from ...core.alma.rbac import audit_action, require_editor, scope_tenant, tenant_of
 from ...core.lead.lead_service import get_service
+from ...core.security.auth import Principal, current_principal
 
 router = APIRouter(prefix="/leads", tags=["leads"])
 
@@ -33,13 +35,21 @@ class LeadConfirm(BaseModel):
     items: list[str] | None = None
 
 
+def _lead_or_404(svc, lead_id: str, principal: Principal):
+    lead = svc.get_lead(lead_id, tenant=scope_tenant(principal))
+    if lead is None:
+        raise HTTPException(status_code=404, detail="lead not found")
+    return lead
+
+
 @router.get("")
-def list_leads():
-    return {"leads": [x.model_dump() for x in get_service().list_leads()]}
+def list_leads(principal: Principal = Depends(current_principal)):
+    return {"leads": [x.model_dump() for x in get_service().list_leads(tenant=scope_tenant(principal))]}
 
 
 @router.post("", status_code=201)
-def create_lead(body: LeadCreate):
+def create_lead(body: LeadCreate, principal: Principal = Depends(current_principal)):
+    require_editor(principal, "leads.create")
     try:
         lead = get_service().create_lead(
             body.title,
@@ -50,22 +60,24 @@ def create_lead(body: LeadCreate):
             formation=body.formation,
             use_llm=body.use_llm,
             confirm=body.confirm,
+            tenant=tenant_of(principal),
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    audit_action(principal, "leads.create", "ALLOW", lead.id)
     return {"lead": lead.model_dump()}
 
 
 @router.get("/{lead_id}/stream")
-async def stream_lead(lead_id: str, max_events: int = Query(default=0, ge=0), interval: float = Query(default=0.5, ge=0.05, le=5.0)):
+async def stream_lead(lead_id: str, max_events: int = Query(default=0, ge=0), interval: float = Query(default=0.5, ge=0.05, le=5.0), principal: Principal = Depends(current_principal)):
     svc = get_service()
-    if svc.get_lead(lead_id) is None:
+    if svc.get_lead(lead_id, tenant=scope_tenant(principal)) is None:
         raise HTTPException(status_code=404, detail="lead not found")
 
     async def gen():
         sent = 0
         while max_events == 0 or sent < max_events:
-            lead = svc.get_lead(lead_id)
+            lead = svc.get_lead(lead_id, tenant=scope_tenant(principal))
             if lead is None:
                 yield "event: close\ndata: {}\n\n"
                 break
@@ -77,45 +89,59 @@ async def stream_lead(lead_id: str, max_events: int = Query(default=0, ge=0), in
 
 
 @router.get("/{lead_id}")
-def get_lead(lead_id: str):
-    lead = get_service().get_lead(lead_id)
-    if lead is None:
-        raise HTTPException(status_code=404, detail="lead not found")
+def get_lead(lead_id: str, principal: Principal = Depends(current_principal)):
+    lead = _lead_or_404(get_service(), lead_id, principal)
     return {"lead": lead.model_dump()}
 
 
 @router.post("/{lead_id}/confirm")
-def confirm_lead(lead_id: str, body: LeadConfirm | None = None):
+def confirm_lead(lead_id: str, body: LeadConfirm | None = None, principal: Principal = Depends(current_principal)):
+    require_editor(principal, "leads.confirm")
+    svc = get_service()
+    _lead_or_404(svc, lead_id, principal)
     try:
-        lead = get_service().confirm_lead(lead_id, body.items if body else None)
+        lead = svc.confirm_lead(lead_id, body.items if body else None)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     if lead is None:
         raise HTTPException(status_code=404, detail="lead not found")
+    audit_action(principal, "leads.confirm", "ALLOW", lead_id)
     return {"lead": lead.model_dump()}
 
 
 @router.post("/{lead_id}/threads/{card_id}/answer")
-def answer_thread(lead_id: str, card_id: str, body: LeadAnswer):
+def answer_thread(lead_id: str, card_id: str, body: LeadAnswer, principal: Principal = Depends(current_principal)):
+    require_editor(principal, "leads.answer")
+    svc = get_service()
+    _lead_or_404(svc, lead_id, principal)
     try:
-        lead = get_service().answer_thread(lead_id, card_id, body.answer)
+        lead = svc.answer_thread(lead_id, card_id, body.answer)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     if lead is None:
         raise HTTPException(status_code=404, detail="lead not found")
+    audit_action(principal, "leads.answer", "ALLOW", lead_id)
     return {"lead": lead.model_dump()}
 
 
 @router.post("/{lead_id}/threads/{card_id}/run")
-def run_thread(lead_id: str, card_id: str, wait: bool = Query(default=False)):
-    lead = get_service().run_thread(lead_id, card_id, wait=wait)
+def run_thread(lead_id: str, card_id: str, wait: bool = Query(default=False), principal: Principal = Depends(current_principal)):
+    require_editor(principal, "leads.run")
+    svc = get_service()
+    _lead_or_404(svc, lead_id, principal)
+    lead = svc.run_thread(lead_id, card_id, wait=wait)
     if lead is None:
         raise HTTPException(status_code=404, detail="lead not found")
+    audit_action(principal, "leads.run", "ALLOW", lead_id)
     return {"lead": lead.model_dump()}
 
 
 @router.delete("/{lead_id}")
-def delete_lead(lead_id: str):
-    if not get_service().delete_lead(lead_id):
+def delete_lead(lead_id: str, principal: Principal = Depends(current_principal)):
+    require_editor(principal, "leads.delete")
+    svc = get_service()
+    _lead_or_404(svc, lead_id, principal)
+    if not svc.delete_lead(lead_id):
         raise HTTPException(status_code=404, detail="lead not found")
+    audit_action(principal, "leads.delete", "ALLOW", lead_id)
     return {"ok": True}

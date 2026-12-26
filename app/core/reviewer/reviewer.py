@@ -16,8 +16,9 @@ from typing import Any, Optional
 from pydantic import BaseModel, Field
 
 from ..alma.common import atomic_write_json, new_id, now
+from ..alma.sqlite_store import SqliteJsonStore
 
-_DEFAULT_PATH = Path("data") / "reviews" / "reviews.json"
+_DEFAULT_PATH = Path("data") / "alma.db"
 
 _EVIDENCE_RE = re.compile(r"(\d|%|SELECT\b|来源|证据|数据|图表|表\s*\||\|.*\|)", re.IGNORECASE)
 _CONCLUSION_RE = re.compile(r"(结论|建议|因此|综上|判断|行动|风险|洞察|趋势)", re.IGNORECASE)
@@ -33,6 +34,7 @@ class ReviewRecord(BaseModel):
     checks: list[dict[str, Any]] = Field(default_factory=list)
     questions: list[str] = Field(default_factory=list)
     summary: str = ""
+    tenant: str = ""
     created_at: float = Field(default_factory=now)
 
 
@@ -40,15 +42,11 @@ class ReviewStore:
     def __init__(self, path: str | Path | None = None) -> None:
         self.path = Path(path) if path else _DEFAULT_PATH
         self._lock = threading.RLock()
+        self._db = SqliteJsonStore(self.path, namespace="reviews")
 
     def _load(self) -> list[ReviewRecord]:
-        if not self.path.exists():
-            return []
         try:
-            raw = self.path.read_text(encoding="utf-8").strip()
-            if not raw:
-                return []
-            data = json.loads(raw)
+            data = self._db.load({"version": 1, "reviews": []})
             if isinstance(data, dict):
                 data = data.get("reviews", [])
             return [ReviewRecord.model_validate(r) for r in data]
@@ -56,7 +54,7 @@ class ReviewStore:
             return []
 
     def _save(self, rows: list[ReviewRecord]) -> None:
-        atomic_write_json(self.path, {"version": 1, "reviews": [r.model_dump() for r in rows]})
+        self._db.save({"version": 1, "reviews": [r.model_dump() for r in rows]})
 
     def add(self, record: ReviewRecord | dict[str, Any]) -> ReviewRecord:
         rec = record if isinstance(record, ReviewRecord) else ReviewRecord.model_validate(record)
@@ -66,11 +64,13 @@ class ReviewStore:
             self._save(rows[-500:])
         return rec
 
-    def list(self, *, card_id: str | None = None, limit: int = 100) -> list[ReviewRecord]:
+    def list(self, *, card_id: str | None = None, limit: int = 100, tenant: str | None = None) -> list[ReviewRecord]:
         with self._lock:
             rows = self._load()
         if card_id:
             rows = [r for r in rows if r.card_id == card_id]
+        if tenant:
+            rows = [r for r in rows if (r.tenant or "default") == tenant]
         rows.reverse()
         return rows[: max(1, min(500, int(limit or 100)))]
 
@@ -78,8 +78,8 @@ class ReviewStore:
         rows = self.list(card_id=card_id, limit=1)
         return rows[0] if rows else None
 
-    def stats(self) -> dict[str, Any]:
-        rows = self.list(limit=500)
+    def stats(self, tenant: str | None = None) -> dict[str, Any]:
+        rows = self.list(limit=500, tenant=tenant)
         total = len(rows)
         passed = sum(1 for r in rows if r.passed)
         scores = [r.score for r in rows]

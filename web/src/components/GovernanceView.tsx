@@ -17,28 +17,43 @@ import {
   approveGovernanceMetric,
   checkSchemaDrift,
   createAlertRule,
+  exportGovernancePack,
+  exportQualityEvalSet,
   fetchAlertRules,
   fetchGovernanceConflicts,
+  fetchGovernanceHistory,
+  fetchGovernanceImpact,
   fetchGovernanceMetrics,
   fetchGovernanceStats,
   fetchInsightDigest,
+  fetchInsightNotifications,
+  fetchInsightSchedulerStatus,
   fetchObservability,
   fetchPerfBaseline,
   fetchQualityCases,
   fetchQualityStats,
   fetchWeeklyReport,
+  importGovernancePack,
   profileDataQuality,
+  readInsightNotification,
   rejectGovernanceMetric,
   resolveQualityCase,
+  rollbackGovernanceMetric,
+  runInsightScheduler,
+  runQualityEvalRegression,
   runQualityRegression,
   scanInsights,
+  startInsightScheduler,
+  stopInsightScheduler,
   submitGovernanceMetric,
   syncQualityCases,
   upsertGovernanceMetric,
+  validateGovernanceMetric,
   type AlertRule,
   type DataQualityProfile,
   type GovernanceMetric,
   type Insight,
+  type InsightNotification,
   type PerfBaseline,
   type QualityCase,
 } from "@/lib/api";
@@ -73,6 +88,11 @@ export function GovernanceView() {
   const [metrics, setMetrics] = useState<GovernanceMetric[]>([]);
   const [semStats, setSemStats] = useState<{ total: number; by_status: Record<string, number>; conflicts: number; owners: number } | null>(null);
   const [conflicts, setConflicts] = useState<{ metric_a: string; metric_b: string; reasons: string[] }[]>([]);
+  const [selectedMetric, setSelectedMetric] = useState<string | null>(null);
+  const [metricValidation, setMetricValidation] = useState<{ ok: boolean; detail?: string } | null>(null);
+  const [metricHistory, setMetricHistory] = useState<{ version: string; at: string; actor: string }[]>([]);
+  const [metricImpact, setMetricImpact] = useState<{ upstream: string[]; downstream: string[] } | null>(null);
+  const [packText, setPackText] = useState("");
   const [metric, setMetric] = useState("");
   const [displayName, setDisplayName] = useState("");
   const [sqlTemplate, setSqlTemplate] = useState("");
@@ -81,6 +101,7 @@ export function GovernanceView() {
 
   const [qStats, setQStats] = useState<{ total: number; by_status: Record<string, number>; regression: { total: number; resolved: number; pass_rate: number; passed: boolean } } | null>(null);
   const [qCases, setQCases] = useState<QualityCase[]>([]);
+  const [evalResult, setEvalResult] = useState<{ mode: string; cases: number; pass_rate: number; passed: boolean } | null>(null);
 
   const [rules, setRules] = useState<AlertRule[]>([]);
   const [digest, setDigest] = useState<{ open: number; text: string; insights: Insight[] } | null>(null);
@@ -90,6 +111,8 @@ export function GovernanceView() {
   const [ruleThreshold, setRuleThreshold] = useState(10);
   const [seriesText, setSeriesText] = useState('{"revenue": [100, 120, 150]}');
   const [weeklyText, setWeeklyText] = useState("");
+  const [scheduler, setScheduler] = useState<{ running: boolean; interval_s?: number; runs?: number } | null>(null);
+  const [notifications, setNotifications] = useState<InsightNotification[]>([]);
 
   const [profile, setProfile] = useState<DataQualityProfile | null>(null);
   const [rowsText, setRowsText] = useState('[{"id":1,"region":"华东","amount":100,"updated_at":"2026-12-25"}]');
@@ -128,9 +151,16 @@ export function GovernanceView() {
 
   const loadInsights = useCallback(async () => {
     try {
-      const [r, d] = await Promise.all([fetchAlertRules(), fetchInsightDigest()]);
+      const [r, d, s, n] = await Promise.all([
+        fetchAlertRules(),
+        fetchInsightDigest(),
+        fetchInsightSchedulerStatus(),
+        fetchInsightNotifications(),
+      ]);
       setRules(r.rules);
       setDigest(d);
+      setScheduler(s);
+      setNotifications(n.notifications);
       setError(null);
     } catch (e) {
       setError(e instanceof Error ? e.message : "加载主动洞察失败");
@@ -299,6 +329,7 @@ export function GovernanceView() {
                             <button type="button" onClick={() => void act(async () => { await rejectGovernanceMetric(m.metric, "reviewer", "需补充口径"); await loadSemantic(); })} className="da-btn-secondary inline-flex h-7 items-center gap-1 px-2 text-micro"><XCircle className="h-3 w-3" /> 驳回</button>
                           </>
                         )}
+                        <button type="button" onClick={() => void act(async () => { setSelectedMetric(m.metric); const [v, h, i] = await Promise.all([validateGovernanceMetric(m.metric), fetchGovernanceHistory(m.metric), fetchGovernanceImpact(m.metric)]); setMetricValidation(v); setMetricHistory(h.history); setMetricImpact(i); })} className="da-btn-secondary h-7 px-2 text-micro">校验/历史</button>
                       </li>
                     ))}
                   </ul>
@@ -314,6 +345,44 @@ export function GovernanceView() {
                   </ul>
                 </Panel>
               )}
+
+              {selectedMetric && (
+                <Panel title={`指标详情 · ${selectedMetric}`} right={<button type="button" onClick={() => setSelectedMetric(null)} className="da-btn-secondary h-7 px-2 text-micro">关闭</button>}>
+                  <div className="grid gap-3 md:grid-cols-3">
+                    <div className="rounded-control border border-rule bg-canvas/50 p-3 text-micro">
+                      <p className="font-semibold text-ink-2">SQL 校验</p>
+                      <p className={`mt-1 ${metricValidation?.ok ? "text-verified" : "text-danger"}`}>{metricValidation ? (metricValidation.ok ? "通过" : `未通过：${metricValidation.detail ?? "存在违规"}`) : "—"}</p>
+                    </div>
+                    <div className="rounded-control border border-rule bg-canvas/50 p-3 text-micro">
+                      <p className="font-semibold text-ink-2">影响面</p>
+                      <p className="mt-1 text-ink-3">上游：{metricImpact?.upstream.join("、") || "无"}</p>
+                      <p className="text-ink-3">下游：{metricImpact?.downstream.join("、") || "无"}</p>
+                    </div>
+                    <div className="rounded-control border border-rule bg-canvas/50 p-3 text-micro">
+                      <p className="font-semibold text-ink-2">版本历史</p>
+                      {metricHistory.length === 0 ? <p className="mt-1 text-ink-3">暂无历史版本</p> : (
+                        <ul className="mt-1 space-y-1">
+                          {metricHistory.map((h) => (
+                            <li key={`${h.version}-${h.at}`} className="flex items-center gap-1.5 text-ink-3">
+                              <span>v{h.version} · {h.actor || "—"}</span>
+                              <button type="button" onClick={() => void act(async () => { await rollbackGovernanceMetric(selectedMetric, h.version); await loadSemantic(); })} className="text-brand hover:underline">回滚</button>
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                    </div>
+                  </div>
+                </Panel>
+              )}
+
+              <Panel title="语义包导入 / 导出" right={
+                <div className="flex gap-2">
+                  <button type="button" onClick={() => void act(async () => { const pack = await exportGovernancePack(); setPackText(JSON.stringify(pack, null, 2)); })} className="da-btn-secondary h-7 px-2 text-micro">导出 JSON</button>
+                  <button type="button" disabled={!packText.trim()} onClick={() => void act(async () => { const parsed = JSON.parse(packText) as { metrics?: Record<string, unknown>[] }; await importGovernancePack(parsed.metrics ?? []); await loadSemantic(); })} className="da-brand-btn h-7 px-2 text-micro font-medium disabled:opacity-50">导入</button>
+                </div>
+              }>
+                <textarea value={packText} onChange={(e) => setPackText(e.target.value)} rows={4} placeholder="语义包 JSON" aria-label="语义包 JSON" className="w-full resize-none rounded-control border border-rule bg-paper px-2.5 py-2 font-mono text-micro outline-none focus:border-brand" />
+              </Panel>
             </div>
           )}
 
@@ -335,12 +404,19 @@ export function GovernanceView() {
               <Panel
                 title="反馈案例"
                 right={
-                  <div className="flex gap-2">
+                  <div className="flex flex-wrap gap-2">
                     <button type="button" onClick={() => void act(async () => { await syncQualityCases(); await loadQuality(); })} className="da-btn-secondary h-8 px-2.5 text-micro">同步反馈</button>
                     <button type="button" onClick={() => void act(async () => { await runQualityRegression(); await loadQuality(); })} className="da-brand-btn h-8 px-2.5 text-micro font-medium">跑回归门禁</button>
+                    <button type="button" onClick={() => void act(async () => { setEvalResult(await runQualityEvalRegression()); })} className="da-btn-secondary h-8 px-2.5 text-micro">评测回归</button>
+                    <button type="button" onClick={() => void act(async () => { await exportQualityEvalSet(); })} className="da-btn-secondary h-8 px-2.5 text-micro">导出评测集</button>
                   </div>
                 }
               >
+                {evalResult && (
+                  <p className={`mb-3 rounded-control border px-3 py-2 text-micro ${evalResult.passed ? "border-verified/30 bg-verified-soft text-verified" : "border-danger/30 bg-danger-soft text-danger"}`}>
+                    评测回归（{evalResult.mode}）：{evalResult.cases} 用例 · 通过率 {Math.round(evalResult.pass_rate * 100)}% · {evalResult.passed ? "通过" : "未通过"}
+                  </p>
+                )}
                 {qCases.length === 0 ? (
                   <p className="py-6 text-center text-small text-ink-3">暂无反馈案例。点踩或口径纠正后点「同步反馈」。</p>
                 ) : (
@@ -397,6 +473,26 @@ export function GovernanceView() {
                 {weeklyText && (
                   <pre className="mt-3 whitespace-pre-wrap rounded-control border border-rule bg-canvas/50 p-3 text-micro text-ink-2">{weeklyText}</pre>
                 )}
+              </Panel>
+              <Panel title="调度与通知" right={
+                <div className="flex gap-2">
+                  <button type="button" onClick={() => void act(async () => { setScheduler(await startInsightScheduler({ interval_s: 300, channels: ["in_app"] })); })} className="da-brand-btn h-7 px-2 text-micro font-medium">启动调度</button>
+                  <button type="button" onClick={() => void act(async () => { setScheduler(await stopInsightScheduler()); })} className="da-btn-secondary h-7 px-2 text-micro">停止</button>
+                  <button type="button" onClick={() => void act(async () => { const series = JSON.parse(seriesText) as Record<string, number[]>; await runInsightScheduler(series); await loadInsights(); })} className="da-btn-secondary h-7 px-2 text-micro">立即扫描</button>
+                </div>
+              }>
+                <p className="text-micro text-ink-3">
+                  调度状态：{scheduler?.running ? `运行中（每 ${scheduler.interval_s ?? 300}s，已跑 ${scheduler.runs ?? 0} 次）` : "已停止"}
+                </p>
+                <ul className="mt-2 space-y-1.5">
+                  {notifications.length === 0 ? <li className="text-micro text-ink-3">暂无通知</li> : notifications.map((n) => (
+                    <li key={n.id} className="flex items-center gap-2 rounded-control border border-rule bg-canvas/40 px-2.5 py-1.5 text-micro">
+                      <span className="font-medium text-ink-2">{n.title}</span>
+                      <span className="text-ink-3">{n.channel} · {n.status}</span>
+                      {!n.read_at && <button type="button" onClick={() => void act(async () => { await readInsightNotification(n.id); await loadInsights(); })} className="ml-auto text-brand hover:underline">标记已读</button>}
+                    </li>
+                  ))}
+                </ul>
               </Panel>
             </div>
           )}

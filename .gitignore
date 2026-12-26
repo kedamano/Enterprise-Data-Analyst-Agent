@@ -104,3 +104,10 @@ web/public/_logo_backup_*/
 demo_ws/
 # 临时测试输出
 _tmp_*.txt
+
+# Alma method references are part of the shipped skill catalog
+!app/core/prompts/data_analyst/skills/enterprise-data-analysis/references/
+!app/core/prompts/data_analyst/skills/enterprise-data-analysis/references/*.md
+
+# Local analysis run artifacts
+runs/

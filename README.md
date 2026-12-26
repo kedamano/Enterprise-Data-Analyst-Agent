@@ -40,6 +40,7 @@
 
 - **[2026.12]**: **DA Console UI 重构 + P0 分析闭环 + Alma 式协作与治理** — 可折叠标签侧栏、统一页面壳与报告/计划/假设账本；语义口径可解释/可纠正、点踩与口径纠正可回流评测、分析计划可编辑后通过 `plan_override` 重跑；新增 Alma 式四列分析任务板、分析主管（Lead）、审查官（Reviewer）、运行足迹（Rearview）、协作板（Swarm）、分析插件（Plugin System）与团队工作区（Team Workspace）。
 - **[2026.12]**: **Alma 治理与优化** — 零权限支持助手（Support Bot）、治理中心（语义治理 / 质量闭环 / 主动洞察 / 数据质量 / 性能基线）、诊断与预测 Skills、报告分享/批注/XLSX/PPTX、Lead LLM 拆解与人工确认、Swarm↔Board/Lead 联动、插件签名与权限、Team RBAC/租户隔离、Rearview 保留策略；前端视图懒加载、任务板/主管/协作板 SSE、AuthCentre 测试修复。
+- **[2026.12]**: **Alma P0/P1/P2 收口** — 本地状态统一迁 SQLite（旧 JSON 自动导入备份）；全部 Alma API 接入 RBAC/租户隔离/审计；DuckDB / Excel / ClickHouse 真实执行适配器；主动洞察调度与 in-app/webhook/SMTP 通知；质量闭环接评测 Runner；语义治理版本历史/回滚/SQL 校验/影响面；签名插件子进程沙箱；报告版本/diff/HTML/CSV/多页 PPTX；OTel span 导出；团队活动流/评论/分配/在线状态与 SSE。
 - **[2026.12]**: **Harness 2.0** — the model-driven loop now runs on the full analyst methodology (`system.md` + `loop.md`), executes independent tool calls in parallel, compacts/archives long tool history with `read_archive` read-back, tracks long tasks with `update_todo`, loads skills progressively with `load_skill`, delegates isolated sub-tasks with `delegate_task`, and runs an independent Goal Judge before delivery. The console shows the live todo checklist.
 - **[2026.12]**: DeepAnalyze-inspired tools landed — `data_prep` (autonomous data preparation) and `parse_semi_structured` (JSON / XML / YAML → tables), plus PDF report export (`weasyprint` / `xhtml2pdf` dual backends).
 - **[2026.12]**: Model-driven **agent loop** is now the default entry — the LLM picks the next tool each step; the fixed six-node pipeline remains as a compatible fallback.
@@ -236,12 +237,12 @@ full analysis harness:
 | **审查官 Reviewer** | `app/core/reviewer/reviewer.py` | 独立审查证据、溯源、结论与统计严谨性；不通过打回 doing 并附问题；支持 relay / pincer / race / cover 编队 |
 | **运行足迹 Rearview** | `app/core/rearview/ledger.py` | 封闭词表 + 诚实回执 `✓ / ! / ?`；只存链与标记，不存提示词/结果；导出仅公开列，无上传通道 |
 | **协作板 Swarm** | `app/core/swarm/swarm.py` | 共享帖子、`@成员` 唤醒、`#频道`、`[done]` 标记、停滞监控（stall monitor） |
-| **分析插件 Plugin System** | `app/core/plugins/plugin_system.py` | manifest 注册、启用/停用、内置诊断/预测 Skill 与连接器/图表/口径包 |
-| **团队工作区 Team Workspace** | `app/core/team/workspace.py` | 成员角色（owner/editor/viewer）、租户隔离、提交协议（analysis/semantic/report/feedback → accepted/rejected）与资源联动 |
+| **分析插件 Plugin System** | `app/core/plugins/plugin_system.py`、`sandbox.py` | manifest 注册、启用/停用、权限白名单、HMAC 签名；签名本地插件在 `python -I` 子进程沙箱执行（拦截网络/子进程/越界写入） |
+| **团队工作区 Team Workspace** | `app/core/team/workspace.py` | 成员角色（owner/editor/viewer）、租户隔离、提交协议、活动流、评论、负责人分配、在线心跳与 SSE 实时刷新 |
 | **零权限支持助手 Support Bot** | `app/core/support/support_bot.py` | 空工具集、30 分钟内存会话、确定性入站/出站拦截、证据手动确认 |
-| **治理中心 Governance** | `app/core/semantic_governance/`、`quality/`、`insights/`、`data_quality/`、`perf/` | 指标目录审批/血缘/冲突、反馈→评测集→回归门禁、告警规则/周报、数据画像/schema drift、性能基线与 span |
+| **治理中心 Governance** | `app/core/semantic_governance/`、`quality/`、`insights/`、`data_quality/`、`perf/` | 指标目录审批/血缘/冲突/版本/回滚/SQL 校验/影响面、反馈→评测集→回归门禁（接 eval runner）、告警规则/调度/通知/周报、数据画像/schema drift、性能基线与 OTel span |
 | **诊断/预测 Skills** | `app/core/skills/analytics_skills.py` | 异常检测（z-score/IQR）、贡献度拆解、cohort 留存、趋势预测与置信区间、DiD、PSM |
-| **报告交付** | `app/core/reports/delivery.py` | 只读分享链接、批注、报告模板、XLSX/PPTX 导出 |
+| **报告交付** | `app/core/reports/delivery.py` | 只读分享链接、批注、报告模板、版本历史/diff、XLSX/CSV/HTML/多页 PPTX 导出 |
 
 前端侧栏新增「分析主管」「治理中心」「协作板」「团队工作区」「分析插件」「运行足迹」「支持助手」入口，对应 `#view=leads` / `#view=governance` / `#view=swarms` / `#view=team` / `#view=plugins` / `#view=rearview` / `#view=support`。
 
@@ -584,6 +585,7 @@ This project borrows architecture ideas openly and credits the sources; it does 
 - [x] DeepAnalyze-inspired tools (data_prep / parse_semi_structured / PDF export)
 - [x] Alma-inspired collaboration & governance (analysis board, Lead, Reviewer, Rearview, Swarm, Plugins, Team workspace)
 - [x] Alma governance & optimization (Support Bot, semantic governance, quality loop, insights, data quality, perf baseline, report delivery, SSE, lazy views)
+- [x] Alma P0/P1/P2 completion (SQLite stores, RBAC/tenant/audit, DuckDB/Excel/ClickHouse adapters, insight scheduler & notifications, eval regression, semantic versioning, plugin sandbox, report versions/HTML/CSV/multi-slide PPTX, OTel, team collaboration SSE)
 
 ### In Progress
 

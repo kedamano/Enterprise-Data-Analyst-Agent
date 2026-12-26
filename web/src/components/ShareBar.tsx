@@ -3,9 +3,11 @@ import { Download, MessageSquare, Share2, ShieldCheck } from "@/components/icons
 import {
   addAnnotation,
   createShareLink,
+  exportReportHtml,
   exportReportPptx,
   exportReportXlsx,
   fetchAnnotations,
+  saveReportVersion,
   type ReportAnnotation,
 } from "@/lib/api";
 
@@ -109,6 +111,35 @@ export function ShareBar({ sessionId }: { sessionId: string | null }) {
     }
   };
 
+  const exportHtml = async () => {
+    if (!sessionId) return;
+    setBusy(true);
+    try {
+      const report = await fetchReport();
+      const blob = await exportReportHtml(report, "分析报告", annotations.map((a) => a.text));
+      downloadBlob(blob, `analysis-${sessionId}.html`);
+      setNote("HTML 已导出");
+    } catch (e) {
+      setNote(e instanceof Error ? e.message : "导出 HTML 失败");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const saveVersion = async () => {
+    if (!sessionId) return;
+    setBusy(true);
+    try {
+      const report = await fetchReport();
+      const res = await saveReportVersion(sessionId, report, "手动保存");
+      setNote(`已保存版本 v${res.version.version}`);
+    } catch (e) {
+      setNote(e instanceof Error ? e.message : "保存版本失败");
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const permission = () => setNote("数据权限：接 #1 Principal 范围（allowed_tables / row_filters）");
 
   const btn =
@@ -127,6 +158,12 @@ export function ShareBar({ sessionId }: { sessionId: string | null }) {
       </button>
       <button onClick={() => void exportPptx()} disabled={busy} className={btn} aria-label="导出 PPT">
         <Download className="h-4 w-4" /> PPT
+      </button>
+      <button onClick={() => void exportHtml()} disabled={busy} className={btn} aria-label="导出 HTML">
+        <Download className="h-4 w-4" /> HTML
+      </button>
+      <button onClick={() => void saveVersion()} disabled={busy} className={btn} aria-label="保存版本">
+        存版本
       </button>
       <button onClick={permission} className={btn} aria-label="权限">
         <ShieldCheck className="h-4 w-4" /> 权限

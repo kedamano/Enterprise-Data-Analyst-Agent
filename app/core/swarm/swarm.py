@@ -18,8 +18,9 @@ from typing import Any, Optional
 from pydantic import BaseModel, Field
 
 from ..alma.common import atomic_write_json, new_id, now
+from ..alma.sqlite_store import SqliteJsonStore
 
-_DEFAULT_PATH = Path("data") / "swarms" / "swarms.json"
+_DEFAULT_PATH = Path("data") / "alma.db"
 _MENTION_RE = re.compile(r"@([A-Za-z0-9_\-\u4e00-\u9fff]+)")
 _CHANNEL_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,30}$")
 _ROLES = ("coordinator", "worker", "helper", "you", "monitor")
@@ -63,6 +64,7 @@ class Swarm(BaseModel):
     posts: list[SwarmPost] = Field(default_factory=list)
     plan: dict[str, Any] = Field(default_factory=dict)
     lead_id: str = ""
+    tenant: str = ""
     stall_count: int = 0
     last_stall_at: float = 0.0
     created_at: float = Field(default_factory=now)
@@ -73,15 +75,11 @@ class SwarmStore:
     def __init__(self, path: str | Path | None = None) -> None:
         self.path = Path(path) if path else _DEFAULT_PATH
         self._lock = threading.RLock()
+        self._db = SqliteJsonStore(self.path, namespace="swarms")
 
     def _load(self) -> list[Swarm]:
-        if not self.path.exists():
-            return []
         try:
-            raw = self.path.read_text(encoding="utf-8").strip()
-            if not raw:
-                return []
-            data = json.loads(raw)
+            data = self._db.load({"version": 1, "swarms": []})
             if isinstance(data, dict):
                 data = data.get("swarms", [])
             return [Swarm.model_validate(x) for x in data]
@@ -89,20 +87,25 @@ class SwarmStore:
             return []
 
     def _save(self, swarms: list[Swarm]) -> None:
-        atomic_write_json(self.path, {"version": 1, "swarms": [x.model_dump() for x in swarms]})
+        self._db.save({"version": 1, "swarms": [x.model_dump() for x in swarms]})
 
-    def list_swarms(self) -> list[Swarm]:
+    def list_swarms(self, tenant: str | None = None) -> list[Swarm]:
         with self._lock:
-            return self._load()
+            rows = self._load()
+        if tenant:
+            rows = [s for s in rows if (s.tenant or "default") == tenant]
+        return rows
 
-    def get_swarm(self, swarm_id: str) -> Optional[Swarm]:
+    def get_swarm(self, swarm_id: str, tenant: str | None = None) -> Optional[Swarm]:
         with self._lock:
             for s in self._load():
                 if s.id == swarm_id or s.title == swarm_id:
+                    if tenant and (s.tenant or "default") != tenant:
+                        return None
                     return s
             return None
 
-    def create_swarm(self, title: str, task: str, coordinator: str = "coordinator") -> Swarm:
+    def create_swarm(self, title: str, task: str, coordinator: str = "coordinator", tenant: str = "") -> Swarm:
         title = (title or "").strip() or "分析协作"
         task = (task or "").strip()
         if not task:
@@ -117,6 +120,7 @@ class SwarmStore:
                 SwarmMember(name="you", role="you", status="idle"),
             ],
             plan={"goal": task, "steps": []},
+            tenant=tenant or "",
         )
         swarm.posts.append(
             SwarmPost(

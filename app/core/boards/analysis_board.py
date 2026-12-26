@@ -32,10 +32,11 @@ from typing import Any, Literal, Optional
 from pydantic import BaseModel, Field
 
 from ..safe_fs import purge_file
+from ..alma.sqlite_store import SqliteJsonStore
 
 logger = logging.getLogger("da.boards")
 
-_DEFAULT_PATH = Path("data") / "boards" / "boards.json"
+_DEFAULT_PATH = Path("data") / "alma.db"
 _COLUMNS = ("todo", "doing", "review", "done")
 _MAX_HISTORY = 40
 _MAX_REPORT_CHARS = 20000
@@ -93,6 +94,7 @@ class Board(BaseModel):
     formation: str = "relay"  # relay | pincer | race | cover
     review_mode: str = "none"  # none | final | step
     lead_id: str = ""
+    tenant: str = ""
     cards: list[BoardCard] = Field(default_factory=list)
     created_at: float = Field(default_factory=_now)
     updated_at: float = Field(default_factory=_now)
@@ -104,18 +106,14 @@ class BoardStore:
     def __init__(self, path: str | os.PathLike | None = None) -> None:
         self.path = Path(path) if path else _DEFAULT_PATH
         self._lock = threading.RLock()
+        self._db = SqliteJsonStore(self.path, namespace="boards")
         self._executor = ThreadPoolExecutor(max_workers=4, thread_name_prefix="da-board")
         self._running: set[str] = set()
 
     # -- persistence ------------------------------------------------------- #
     def _load(self) -> list[Board]:
-        if not self.path.exists():
-            return []
         try:
-            raw = self.path.read_text(encoding="utf-8").strip()
-            if not raw:
-                return []
-            data = json.loads(raw)
+            data = self._db.load({"version": 1, "boards": []})
             if isinstance(data, dict):
                 data = data.get("boards", [])
             return [Board.model_validate(b) for b in data]
@@ -124,30 +122,22 @@ class BoardStore:
             return []
 
     def _save(self, boards: list[Board]) -> None:
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        fd, tmp = tempfile.mkstemp(dir=str(self.path.parent), suffix=".tmp", prefix=".boards_")
-        try:
-            with os.fdopen(fd, "w", encoding="utf-8") as fh:
-                json.dump(
-                    {"version": 1, "boards": [b.model_dump() for b in boards]},
-                    fh,
-                    ensure_ascii=False,
-                    indent=2,
-                )
-            os.replace(tmp, self.path)
-        except Exception:
-            purge_file(tmp)
-            raise
+        self._db.save({"version": 1, "boards": [b.model_dump() for b in boards]})
 
     # -- boards ------------------------------------------------------------ #
-    def list_boards(self) -> list[Board]:
+    def list_boards(self, tenant: str | None = None) -> list[Board]:
         with self._lock:
-            return self._load()
+            rows = self._load()
+        if tenant:
+            rows = [b for b in rows if (b.tenant or "default") == tenant]
+        return rows
 
-    def get_board(self, board_id: str) -> Optional[Board]:
+    def get_board(self, board_id: str, tenant: str | None = None) -> Optional[Board]:
         with self._lock:
             for b in self._load():
                 if b.id == board_id or b.name == board_id:
+                    if tenant and (b.tenant or "default") != tenant:
+                        return None
                     return b
             return None
 
@@ -160,6 +150,7 @@ class BoardStore:
         formation: str = "relay",
         review_mode: str = "none",
         lead_id: str = "",
+        tenant: str = "",
     ) -> Board:
         name = (name or "").strip()
         if not name:
@@ -175,6 +166,7 @@ class BoardStore:
                 formation=formation if formation in ("relay", "pincer", "race", "cover") else "relay",
                 review_mode=review_mode if review_mode in ("none", "final", "step") else "none",
                 lead_id=lead_id or "",
+                tenant=tenant or "",
             )
             boards.append(board)
             self._save(boards)
@@ -513,6 +505,13 @@ class BoardStore:
             get_rearview().record(chain=chain, mark=mark, kind=kind, thread_id=thread_id)
         except Exception:  # noqa: BLE001 — audit ledger is fail-open
             logger.debug("rearview record skipped", exc_info=True)
+
+    def board_of_card(self, card_id: str) -> Optional[Board]:
+        with self._lock:
+            for b in self._load():
+                if any(c.id == card_id for c in b.cards):
+                    return b
+            return None
 
     def get_card(self, card_id: str) -> Optional[BoardCard]:
         with self._lock:

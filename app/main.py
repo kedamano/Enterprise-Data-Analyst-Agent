@@ -7,6 +7,7 @@ Mounts health / chat / documents routers and wires CORS + logging. Run with::
 from __future__ import annotations
 
 import logging
+import os
 import pathlib
 from contextlib import asynccontextmanager
 
@@ -128,6 +129,14 @@ async def _lifespan(_app: FastAPI):
             scheduler.start()
         except Exception as exc:
             logger.warning("Job scheduler init skipped: %s", exc)
+
+    if os.environ.get("INSIGHTS_SCHEDULER_ENABLED", "").lower() in ("1", "true", "yes"):
+        try:
+            from .core.insights.scheduler import get_scheduler as get_insight_scheduler
+
+            get_insight_scheduler().start()
+        except Exception as exc:
+            logger.warning("Insight scheduler init skipped: %s", exc)
     yield
 
     # teardown：flush LangFuse 遥测 → OTel exporter flush → 停调度
@@ -146,9 +155,21 @@ async def _lifespan(_app: FastAPI):
         _get_shutdown_scheduler().shutdown()
     except Exception:
         pass
+    try:
+        from .core.insights.scheduler import get_scheduler as _get_insight_scheduler
+        _get_insight_scheduler().stop()
+    except Exception:
+        pass
 
 
 app = FastAPI(title=settings.app_name, version="0.1.0", lifespan=_lifespan)
+
+
+@app.exception_handler(PermissionError)
+async def _permission_error_handler(_request: Request, exc: PermissionError):
+    from fastapi.responses import JSONResponse
+
+    return JSONResponse(status_code=403, content={"detail": str(exc) or "forbidden"})
 # CORS：默认生产环境收紧（从 env 读取 origins 列表）；dev 默认 `*` 保开发体验
 _cors_origins = settings.cors_origins if settings.cors_origins else (["*"] if settings.environment in ("development", "dev", "local", "test") else [])
 app.add_middleware(

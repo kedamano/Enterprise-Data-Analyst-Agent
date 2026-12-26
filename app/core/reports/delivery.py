@@ -1,6 +1,9 @@
 """Report delivery — share links, annotations, templates, XLSX/PPTX export."""
 from __future__ import annotations
 
+import csv
+import difflib
+import html
 import io
 import json
 import threading
@@ -12,8 +15,9 @@ from xml.sax.saxutils import escape
 from pydantic import BaseModel, Field
 
 from ..alma.common import atomic_write_json, new_id, now
+from ..alma.sqlite_store import SqliteJsonStore
 
-_DEFAULT_PATH = Path("data") / "reports" / "delivery.json"
+_DEFAULT_PATH = Path("data") / "alma.db"
 
 
 class ShareLink(BaseModel):
@@ -22,6 +26,7 @@ class ShareLink(BaseModel):
     created_by: str = ""
     expires_at: float
     revoked: bool = False
+    tenant: str = ""
     created_at: float = Field(default_factory=now)
 
 
@@ -31,6 +36,7 @@ class Annotation(BaseModel):
     author: str = ""
     text: str
     anchor: str = ""
+    tenant: str = ""
     created_at: float = Field(default_factory=now)
 
 
@@ -40,6 +46,17 @@ class ReportTemplate(BaseModel):
     description: str = ""
     sections: list[str] = Field(default_factory=list)
     builtin: bool = True
+
+
+class ReportVersion(BaseModel):
+    id: str
+    session_id: str
+    version: int = 1
+    report: str = ""
+    author: str = ""
+    note: str = ""
+    tenant: str = ""
+    created_at: float = Field(default_factory=now)
 
 
 _BUILTIN_TEMPLATES = [
@@ -68,23 +85,23 @@ class ReportDeliveryStore:
     def __init__(self, path: str | Path | None = None) -> None:
         self.path = Path(path) if path else _DEFAULT_PATH
         self._lock = threading.RLock()
+        self._db = SqliteJsonStore(self.path, namespace="reports")
 
     def _load(self) -> dict[str, Any]:
-        if not self.path.exists():
-            return {"shares": [], "annotations": []}
         try:
-            raw = self.path.read_text(encoding="utf-8").strip()
-            if not raw:
-                return {"shares": [], "annotations": []}
-            data = json.loads(raw)
-            return {"shares": list(data.get("shares") or []), "annotations": list(data.get("annotations") or [])}
+            data = self._db.load({"shares": [], "annotations": [], "versions": []})
+            return {
+                "shares": list(data.get("shares") or []),
+                "annotations": list(data.get("annotations") or []),
+                "versions": list(data.get("versions") or []),
+            }
         except Exception:
-            return {"shares": [], "annotations": []}
+            return {"shares": [], "annotations": [], "versions": []}
 
     def _save(self, state: dict[str, Any]) -> None:
-        atomic_write_json(self.path, {"version": 1, **state})
+        self._db.save({"version": 1, **state})
 
-    def create_share(self, session_id: str, *, created_by: str = "", ttl_hours: int = 72) -> ShareLink:
+    def create_share(self, session_id: str, *, created_by: str = "", ttl_hours: int = 72, tenant: str = "") -> ShareLink:
         if not session_id:
             raise ValueError("session_id is required")
         link = ShareLink(
@@ -92,6 +109,7 @@ class ReportDeliveryStore:
             session_id=session_id,
             created_by=created_by,
             expires_at=now() + max(1, int(ttl_hours)) * 3600,
+            tenant=tenant or "",
         )
         with self._lock:
             state = self._load()
@@ -119,26 +137,30 @@ class ReportDeliveryStore:
                     return True
             return False
 
-    def list_shares(self, session_id: str | None = None) -> list[ShareLink]:
+    def list_shares(self, session_id: str | None = None, tenant: str | None = None) -> list[ShareLink]:
         with self._lock:
             rows = [ShareLink.model_validate(x) for x in self._load()["shares"]]
         if session_id:
             rows = [r for r in rows if r.session_id == session_id]
+        if tenant:
+            rows = [r for r in rows if (r.tenant or "default") == tenant]
         return rows
 
-    def add_annotation(self, session_id: str, author: str, text: str, anchor: str = "") -> Annotation:
+    def add_annotation(self, session_id: str, author: str, text: str, anchor: str = "", tenant: str = "") -> Annotation:
         if not session_id or not text.strip():
             raise ValueError("session_id and text are required")
-        ann = Annotation(id=new_id("ann"), session_id=session_id, author=author or "", text=text.strip()[:2000], anchor=anchor or "")
+        ann = Annotation(id=new_id("ann"), session_id=session_id, author=author or "", text=text.strip()[:2000], anchor=anchor or "", tenant=tenant or "")
         with self._lock:
             state = self._load()
             state["annotations"].append(ann.model_dump())
             self._save(state)
         return ann
 
-    def list_annotations(self, session_id: str) -> list[Annotation]:
+    def list_annotations(self, session_id: str, tenant: str | None = None) -> list[Annotation]:
         with self._lock:
             rows = [Annotation.model_validate(x) for x in self._load()["annotations"] if x.get("session_id") == session_id]
+        if tenant:
+            rows = [r for r in rows if (r.tenant or "default") == tenant]
         return rows
 
     def delete_annotation(self, annotation_id: str) -> bool:
@@ -150,6 +172,52 @@ class ReportDeliveryStore:
                 return False
             self._save(state)
             return True
+
+    def save_version(self, session_id: str, report: str, *, author: str = "", note: str = "", tenant: str = "") -> ReportVersion:
+        if not session_id:
+            raise ValueError("session_id is required")
+        with self._lock:
+            state = self._load()
+            existing = [v for v in state["versions"] if v.get("session_id") == session_id]
+            version = max([int(v.get("version") or 0) for v in existing] or [0]) + 1
+            row = ReportVersion(
+                id=new_id("ver"),
+                session_id=session_id,
+                version=version,
+                report=report or "",
+                author=author or "",
+                note=note or "",
+                tenant=tenant or "",
+            )
+            state["versions"].append(row.model_dump())
+            self._save(state)
+        return row
+
+    def list_versions(self, session_id: str, *, tenant: str | None = None) -> list[ReportVersion]:
+        with self._lock:
+            rows = [ReportVersion.model_validate(v) for v in self._load()["versions"] if v.get("session_id") == session_id]
+        if tenant:
+            rows = [r for r in rows if (r.tenant or "default") == tenant]
+        rows.sort(key=lambda r: r.version, reverse=True)
+        return rows
+
+    def get_version(self, version_id: str) -> Optional[ReportVersion]:
+        with self._lock:
+            for raw in self._load()["versions"]:
+                if raw.get("id") == version_id:
+                    return ReportVersion.model_validate(raw)
+        return None
+
+    def diff_versions(self, version_a: str, version_b: str) -> dict[str, Any]:
+        a = self.get_version(version_a)
+        b = self.get_version(version_b)
+        if a is None or b is None:
+            raise ValueError("version not found")
+        diff = list(difflib.unified_diff(
+            a.report.splitlines(), b.report.splitlines(),
+            fromfile=f"v{a.version}", tofile=f"v{b.version}", lineterm="",
+        ))
+        return {"a": a.model_dump(), "b": b.model_dump(), "diff": "\n".join(diff)}
 
     def templates(self) -> list[ReportTemplate]:
         return list(_BUILTIN_TEMPLATES)
@@ -210,15 +278,23 @@ def _slide_xml(title: str, lines: list[str]) -> str:
 
 
 def export_pptx(title: str, lines: list[str]) -> bytes:
-    """Minimal single-slide PPTX (no python-pptx dependency)."""
-    slide = _slide_xml(title, lines)
+    """Multi-slide PPTX (12 lines per slide, no python-pptx dependency)."""
+    chunks = [lines[i:i + 12] for i in range(0, len(lines), 12)] or [[]]
+    slides = [
+        _slide_xml(title if i == 0 else f"{title}（续 {i + 1}）", chunk)
+        for i, chunk in enumerate(chunks)
+    ]
+    slide_overrides = "".join(
+        f'<Override PartName="/ppt/slides/slide{i + 1}.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slide+xml"/>'
+        for i in range(len(slides))
+    )
     content_types = (
         '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
         '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
         '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
         '<Default Extension="xml" ContentType="application/xml"/>'
         '<Override PartName="/ppt/presentation.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.presentation.main+xml"/>'
-        '<Override PartName="/ppt/slides/slide1.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slide+xml"/>'
+        f'{slide_overrides}'
         '<Override PartName="/ppt/slideLayouts/slideLayout1.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slideLayout+xml"/>'
         '<Override PartName="/ppt/slideMasters/slideMaster1.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slideMaster+xml"/>'
         '<Override PartName="/ppt/theme/theme1.xml" ContentType="application/vnd.openxmlformats-officedocument.theme+xml"/>'
@@ -236,7 +312,7 @@ def export_pptx(title: str, lines: list[str]) -> bytes:
         'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" '
         'xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main">'
         '<p:sldMasterIdLst><p:sldMasterId id="2147483648" r:id="rId1"/></p:sldMasterIdLst>'
-        '<p:sldIdLst><p:sldId id="256" r:id="rId2"/></p:sldIdLst>'
+        f'<p:sldIdLst>{"".join(f"<p:sldId id=\"{256 + i}\" r:id=\"rId{i + 2}\"/>" for i in range(len(slides)))}</p:sldIdLst>'
         '<p:sldSz cx="9144000" cy="6858000"/><p:notesSz cx="6858000" cy="9144000"/>'
         '</p:presentation>'
     )
@@ -244,8 +320,8 @@ def export_pptx(title: str, lines: list[str]) -> bytes:
         '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
         '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
         '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideMaster" Target="slideMasters/slideMaster1.xml"/>'
-        '<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide" Target="slides/slide1.xml"/>'
-        '<Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/theme" Target="theme/theme1.xml"/>'
+        f'{"".join(f"<Relationship Id=\"rId{i + 2}\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide\" Target=\"slides/slide{i + 1}.xml\"/>" for i in range(len(slides)))}'
+        f'<Relationship Id="rId{len(slides) + 2}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/theme" Target="theme/theme1.xml"/>'
         '</Relationships>'
     )
     slide_rels = (
@@ -313,14 +389,49 @@ def export_pptx(title: str, lines: list[str]) -> bytes:
         zf.writestr("_rels/.rels", rels)
         zf.writestr("ppt/presentation.xml", presentation)
         zf.writestr("ppt/_rels/presentation.xml.rels", pres_rels)
-        zf.writestr("ppt/slides/slide1.xml", slide)
-        zf.writestr("ppt/slides/_rels/slide1.xml.rels", slide_rels)
+        for i, slide in enumerate(slides, start=1):
+            zf.writestr(f"ppt/slides/slide{i}.xml", slide)
+            zf.writestr(f"ppt/slides/_rels/slide{i}.xml.rels", slide_rels)
         zf.writestr("ppt/slideLayouts/slideLayout1.xml", layout)
         zf.writestr("ppt/slideLayouts/_rels/slideLayout1.xml.rels", layout_rels)
         zf.writestr("ppt/slideMasters/slideMaster1.xml", master)
         zf.writestr("ppt/slideMasters/_rels/slideMaster1.xml.rels", master_rels)
         zf.writestr("ppt/theme/theme1.xml", theme)
     return buf.getvalue()
+
+
+def export_html(report: str, title: str = "分析报告", annotations: list[str] | None = None) -> str:
+    body = html.escape(report or "")
+    ann = ""
+    if annotations:
+        items = "".join(f"<li>{html.escape(str(a))}</li>" for a in annotations)
+        ann = f"<section><h2>批注</h2><ul>{items}</ul></section>"
+    return (
+        "<!doctype html><html lang=\"zh-CN\"><head><meta charset=\"utf-8\">"
+        f"<title>{html.escape(title)}</title>"
+        "<style>body{font-family:system-ui,-apple-system,'Segoe UI',sans-serif;max-width:920px;margin:40px auto;padding:0 24px;line-height:1.7;color:#1f2937}"
+        "pre{white-space:pre-wrap;word-break:break-word;background:#f8fafc;padding:20px;border-radius:12px;border:1px solid #e5e7eb}"
+        "h1{font-size:24px}section{margin-top:24px}li{margin:4px 0}</style></head><body>"
+        f"<h1>{html.escape(title)}</h1><pre>{body}</pre>{ann}</body></html>"
+    )
+
+
+def export_csv(tables: list[dict[str, Any]] | None = None) -> bytes:
+    rows: list[Any] = []
+    for table in tables or []:
+        candidate = table.get("rows") if isinstance(table, dict) else table
+        if isinstance(candidate, list) and candidate:
+            rows = candidate
+            break
+    if not rows:
+        return b""
+    headers = list(rows[0].keys()) if isinstance(rows[0], dict) else ["value"]
+    buf = io.StringIO()
+    writer = csv.DictWriter(buf, fieldnames=headers, extrasaction="ignore")
+    writer.writeheader()
+    for row in rows[:5000]:
+        writer.writerow(row if isinstance(row, dict) else {"value": row})
+    return buf.getvalue().encode("utf-8-sig")
 
 
 _service: Optional[ReportDeliveryStore] = None
@@ -346,6 +457,9 @@ __all__ = [
     "ReportDeliveryStore",
     "ReportTemplate",
     "ShareLink",
+    "ReportVersion",
+    "export_csv",
+    "export_html",
     "export_pptx",
     "export_xlsx",
     "get_service",

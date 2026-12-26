@@ -14,14 +14,17 @@ from ..agents.data_analyst.semantic_registry import (
     _default_registry,
 )
 from ..alma.common import atomic_write_json, now
+from ..alma.sqlite_store import SqliteJsonStore
 
-_DEFAULT_PATH = Path("data") / "semantic_governance" / "metrics.json"
+_DEFAULT_PATH = Path("data") / "alma.db"
 
 
 class MetricRecord(SemanticMetric):
     status: str = "draft"  # draft | pending | approved | rejected
     lineage: list[dict[str, str]] = Field(default_factory=list)
     review_note: str = ""
+    tenant: str = ""
+    history: list[dict[str, Any]] = Field(default_factory=list)
     created_at: float = Field(default_factory=now)
 
 
@@ -29,15 +32,11 @@ class SemanticGovernanceStore:
     def __init__(self, path: str | Path | None = None) -> None:
         self.path = Path(path) if path else _DEFAULT_PATH
         self._lock = threading.RLock()
+        self._db = SqliteJsonStore(self.path, namespace="semantic_governance")
 
     def _load(self) -> list[MetricRecord]:
-        if not self.path.exists():
-            return []
         try:
-            raw = self.path.read_text(encoding="utf-8").strip()
-            if not raw:
-                return []
-            data = json.loads(raw)
+            data = self._db.load({"version": 1, "metrics": []})
             if isinstance(data, dict):
                 data = data.get("metrics", [])
             return [MetricRecord.model_validate(x) for x in data]
@@ -45,27 +44,31 @@ class SemanticGovernanceStore:
             return []
 
     def _save(self, rows: list[MetricRecord]) -> None:
-        atomic_write_json(self.path, {"version": 1, "metrics": [r.model_dump() for r in rows]})
+        self._db.save({"version": 1, "metrics": [r.model_dump() for r in rows]})
 
-    def list_metrics(self, status: str | None = None) -> list[MetricRecord]:
+    def list_metrics(self, status: str | None = None, tenant: str | None = None) -> list[MetricRecord]:
         with self._lock:
             rows = self._load()
         if status:
             rows = [r for r in rows if r.status == status]
+        if tenant:
+            rows = [r for r in rows if (r.tenant or "default") == tenant]
         return rows
 
-    def get(self, metric: str) -> Optional[MetricRecord]:
-        for r in self.list_metrics():
+    def get(self, metric: str, tenant: str | None = None) -> Optional[MetricRecord]:
+        for r in self.list_metrics(tenant=tenant):
             if r.metric == metric:
                 return r
         return None
 
-    def upsert(self, data: dict[str, Any], *, actor: str = "") -> MetricRecord:
+    def upsert(self, data: dict[str, Any], *, actor: str = "", tenant: str = "") -> MetricRecord:
         record = MetricRecord.model_validate(data)
         if not record.metric or not record.sql_template:
             raise ValueError("metric and sql_template are required")
         if actor and not record.owner:
             record.owner = actor
+        if tenant and not record.tenant:
+            record.tenant = tenant
         record.updated_at = now_iso()
         with self._lock:
             rows = self._load()
@@ -73,6 +76,16 @@ class SemanticGovernanceStore:
             if existing is not None:
                 record.created_at = existing.created_at
                 record.status = existing.status if record.status == "draft" else record.status
+                record.history = list(existing.history)
+                if record.version == existing.version:
+                    record.version = _bump_version(existing.version)
+                record.history.append({
+                    "version": existing.version,
+                    "at": now_iso(),
+                    "actor": actor or existing.owner,
+                    "snapshot": existing.model_dump(exclude={"history"}),
+                })
+                record.history = record.history[-50:]
             rows = [r for r in rows if r.metric != record.metric]
             rows.append(record)
             self._save(rows)
@@ -118,8 +131,8 @@ class SemanticGovernanceStore:
             pass
         return True
 
-    def detect_conflicts(self) -> list[dict[str, Any]]:
-        rows = self.list_metrics()
+    def detect_conflicts(self, tenant: str | None = None) -> list[dict[str, Any]]:
+        rows = self.list_metrics(tenant=tenant)
         conflicts: list[dict[str, Any]] = []
         for i, a in enumerate(rows):
             for b in rows[i + 1:]:
@@ -146,10 +159,65 @@ class SemanticGovernanceStore:
                     nodes.append({"id": node_id, "label": node_id})
         return {"metric": metric, "nodes": nodes, "edges": edges}
 
-    def export_pack(self) -> dict[str, Any]:
-        return {"version": 1, "exported_at": now(), "metrics": [r.model_dump() for r in self.list_metrics()]}
+    def validate(self, metric: str) -> dict[str, Any]:
+        record = self.get(metric)
+        if record is None:
+            return {"ok": False, "error": "metric not found", "violations": []}
+        sql = record.sql_template
+        import re
 
-    def import_pack(self, pack: dict[str, Any], *, actor: str = "") -> dict[str, Any]:
+        sql = re.sub(r"\{\{[^}]+\}\}", "1", sql)
+        try:
+            from ..agents.data_analyst.sql_ast_guard import check_sql
+
+            ok, violations, detail = check_sql(sql, {}, engine="sqlite")
+        except Exception as exc:
+            return {"ok": False, "error": f"validator unavailable: {exc}", "violations": []}
+        return {"ok": bool(ok), "violations": violations, "detail": detail}
+
+    def history(self, metric: str) -> list[dict[str, Any]]:
+        record = self.get(metric)
+        return list(record.history) if record else []
+
+    def rollback(self, metric: str, version: str, *, actor: str = "") -> Optional[MetricRecord]:
+        record = self.get(metric)
+        if record is None:
+            return None
+        snapshot = next((h.get("snapshot") for h in record.history if str(h.get("version")) == str(version)), None)
+        if not snapshot:
+            return None
+        current = record.model_dump(exclude={"history"})
+        restored = MetricRecord.model_validate({**snapshot, "history": record.history + [{
+            "version": record.version,
+            "at": now_iso(),
+            "actor": actor or record.owner,
+            "snapshot": current,
+        }]})
+        restored.version = version
+        restored.updated_at = now_iso()
+        with self._lock:
+            rows = self._load()
+            rows = [r for r in rows if r.metric != metric]
+            rows.append(restored)
+            self._save(rows)
+        return restored
+
+    def impact(self, metric: str) -> dict[str, Any]:
+        rows = self.list_metrics()
+        upstream: list[str] = []
+        downstream: list[str] = []
+        for r in rows:
+            for edge in r.lineage:
+                if edge.get("from") == metric and r.metric != metric:
+                    downstream.append(r.metric)
+                if edge.get("to") == metric and r.metric != metric:
+                    upstream.append(r.metric)
+        return {"metric": metric, "upstream": sorted(set(upstream)), "downstream": sorted(set(downstream))}
+
+    def export_pack(self, tenant: str | None = None) -> dict[str, Any]:
+        return {"version": 1, "exported_at": now(), "metrics": [r.model_dump() for r in self.list_metrics(tenant=tenant)]}
+
+    def import_pack(self, pack: dict[str, Any], *, actor: str = "", tenant: str = "") -> dict[str, Any]:
         items = pack.get("metrics") if isinstance(pack, dict) else pack
         if not isinstance(items, list):
             raise ValueError("pack.metrics must be a list")
@@ -157,21 +225,34 @@ class SemanticGovernanceStore:
         for item in items:
             if not isinstance(item, dict):
                 continue
-            self.upsert(item, actor=actor)
+            self.upsert(item, actor=actor, tenant=tenant)
             imported += 1
         return {"imported": imported}
 
-    def stats(self) -> dict[str, Any]:
-        rows = self.list_metrics()
+    def stats(self, tenant: str | None = None) -> dict[str, Any]:
+        rows = self.list_metrics(tenant=tenant)
         by_status: dict[str, int] = {}
         for r in rows:
             by_status[r.status] = by_status.get(r.status, 0) + 1
         return {
             "total": len(rows),
             "by_status": by_status,
-            "conflicts": len(self.detect_conflicts()),
+            "conflicts": len(self.detect_conflicts(tenant=tenant)),
             "owners": len({r.owner for r in rows if r.owner}),
         }
+
+
+def _bump_version(version: str) -> str:
+    parts = str(version or "1.0").split(".")
+    try:
+        nums = [int(p) for p in parts]
+    except ValueError:
+        return "1.1"
+    if len(nums) == 1:
+        nums.append(1)
+    else:
+        nums[-1] += 1
+    return ".".join(str(n) for n in nums)
 
 
 def now_iso() -> str:

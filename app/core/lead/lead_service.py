@@ -22,8 +22,9 @@ from typing import Any, Optional
 from pydantic import BaseModel, Field
 
 from ..alma.common import atomic_write_json, new_id, now
+from ..alma.sqlite_store import SqliteJsonStore
 
-_DEFAULT_PATH = Path("data") / "leads" / "leads.json"
+_DEFAULT_PATH = Path("data") / "alma.db"
 
 
 class LeadThread(BaseModel):
@@ -49,6 +50,7 @@ class Lead(BaseModel):
     plan_source: str = "rules"  # rules | llm
     threads: list[LeadThread] = Field(default_factory=list)
     digest: str = ""
+    tenant: str = ""
     created_at: float = Field(default_factory=now)
     updated_at: float = Field(default_factory=now)
 
@@ -155,6 +157,7 @@ class LeadStore:
         self.path = Path(path) if path else _DEFAULT_PATH
         self._board_store = board_store
         self._lock = threading.RLock()
+        self._db = SqliteJsonStore(self.path, namespace="leads")
 
     @property
     def board_store(self):
@@ -165,13 +168,8 @@ class LeadStore:
         return self._board_store
 
     def _load(self) -> list[Lead]:
-        if not self.path.exists():
-            return []
         try:
-            raw = self.path.read_text(encoding="utf-8").strip()
-            if not raw:
-                return []
-            data = json.loads(raw)
+            data = self._db.load({"version": 1, "leads": []})
             if isinstance(data, dict):
                 data = data.get("leads", [])
             return [Lead.model_validate(x) for x in data]
@@ -179,7 +177,7 @@ class LeadStore:
             return []
 
     def _save(self, leads: list[Lead]) -> None:
-        atomic_write_json(self.path, {"version": 1, "leads": [x.model_dump() for x in leads]})
+        self._db.save({"version": 1, "leads": [x.model_dump() for x in leads]})
 
     def _sync(self, lead: Lead) -> Lead:
         board = self.board_store.get_board(lead.board_id) if lead.board_id else None
@@ -219,21 +217,25 @@ class LeadStore:
         lead.updated_at = now()
         return lead
 
-    def list_leads(self) -> list[Lead]:
+    def list_leads(self, tenant: str | None = None) -> list[Lead]:
         with self._lock:
             leads = self._load()
             for i, lead in enumerate(leads):
                 leads[i] = self._sync(lead)
             if leads:
                 self._save(leads)
+            if tenant:
+                leads = [x for x in leads if (x.tenant or "default") == tenant]
             return leads
 
-    def get_lead(self, lead_id: str) -> Optional[Lead]:
+    def get_lead(self, lead_id: str, tenant: str | None = None) -> Optional[Lead]:
         with self._lock:
             leads = self._load()
             for i, lead in enumerate(leads):
                 if lead.id != lead_id and lead.title != lead_id:
                     continue
+                if tenant and (lead.tenant or "default") != tenant:
+                    return None
                 lead = self._sync(lead)
                 leads[i] = lead
                 self._save(leads)
@@ -251,6 +253,7 @@ class LeadStore:
         formation: str = "pincer",
         use_llm: bool = True,
         confirm: bool = False,
+        tenant: str = "",
     ) -> Lead:
         title = (title or "").strip() or "分析主管"
         goal = (goal or "").strip()
@@ -269,6 +272,7 @@ class LeadStore:
             formation=formation,
             review_mode=review_mode,
             lead_id=lead_id,
+            tenant=tenant,
         )
         for item in items:
             self.board_store.add_card(board.id, item, body=f"来自主管目标：{goal}")
@@ -279,6 +283,7 @@ class LeadStore:
             board_id=board.id,
             plan_status="confirmed" if confirm else "draft",
             plan_source=source,
+            tenant=tenant,
         )
         lead = self._sync(lead)
         with self._lock:

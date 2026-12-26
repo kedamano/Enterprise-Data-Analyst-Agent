@@ -5,11 +5,13 @@ import asyncio
 import json
 from typing import Any, Optional
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
+from ...core.alma.rbac import audit_action, require_editor, scope_tenant, tenant_of
 from ...core.boards.analysis_board import get_service
+from ...core.security.auth import Principal, current_principal
 
 router = APIRouter(prefix="/boards", tags=["boards"])
 
@@ -60,15 +62,34 @@ def _view(board) -> dict[str, Any]:
     return {**board.model_dump(), "counts": svc.counts(board)}
 
 
+def _board_or_404(svc, board_id: str, principal: Principal):
+    board = svc.get_board(board_id, tenant=scope_tenant(principal))
+    if board is None:
+        raise HTTPException(status_code=404, detail="board not found")
+    return board
+
+
+def _card_or_404(svc, card_id: str, principal: Principal):
+    card = svc.get_card(card_id)
+    if card is None:
+        raise HTTPException(status_code=404, detail="card not found")
+    board = svc.board_of_card(card_id)
+    tenant = scope_tenant(principal)
+    if board is not None and tenant and (board.tenant or "default") != tenant:
+        raise HTTPException(status_code=404, detail="card not found")
+    return card
+
+
 @router.get("")
-def list_boards():
+def list_boards(principal: Principal = Depends(current_principal)):
     svc = get_service()
-    boards = svc.list_boards()
+    boards = svc.list_boards(tenant=scope_tenant(principal))
     return {"boards": [_view(b) for b in boards]}
 
 
 @router.post("", status_code=201)
-def create_board(body: BoardCreate):
+def create_board(body: BoardCreate, principal: Principal = Depends(current_principal)):
+    require_editor(principal, "boards.create")
     svc = get_service()
     try:
         board = svc.create_board(
@@ -79,22 +100,24 @@ def create_board(body: BoardCreate):
             formation=body.formation,
             review_mode=body.review_mode,
             lead_id=body.lead_id,
+            tenant=tenant_of(principal),
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    audit_action(principal, "boards.create", "ALLOW", board.id)
     return {"board": _view(board)}
 
 
 @router.get("/{board_id}/stream")
-async def stream_board(board_id: str, max_events: int = Query(default=0, ge=0), interval: float = Query(default=0.5, ge=0.05, le=5.0)):
+async def stream_board(board_id: str, max_events: int = Query(default=0, ge=0), interval: float = Query(default=0.5, ge=0.05, le=5.0), principal: Principal = Depends(current_principal)):
     svc = get_service()
-    if svc.get_board(board_id) is None:
+    if svc.get_board(board_id, tenant=scope_tenant(principal)) is None:
         raise HTTPException(status_code=404, detail="board not found")
 
     async def gen():
         sent = 0
         while max_events == 0 or sent < max_events:
-            board = svc.get_board(board_id)
+            board = svc.get_board(board_id, tenant=scope_tenant(principal))
             if board is None:
                 yield "event: close\ndata: {}\n\n"
                 break
@@ -107,34 +130,40 @@ async def stream_board(board_id: str, max_events: int = Query(default=0, ge=0), 
 
 
 @router.get("/{board_id}")
-def get_board(board_id: str):
+def get_board(board_id: str, principal: Principal = Depends(current_principal)):
     svc = get_service()
-    board = svc.get_board(board_id)
-    if board is None:
-        raise HTTPException(status_code=404, detail="board not found")
+    board = _board_or_404(svc, board_id, principal)
     return {"board": _view(board), "cards": [c.model_dump() for c in board.cards]}
 
 
 @router.patch("/{board_id}")
-def update_board(board_id: str, body: BoardUpdate):
+def update_board(board_id: str, body: BoardUpdate, principal: Principal = Depends(current_principal)):
+    require_editor(principal, "boards.update")
     svc = get_service()
+    _board_or_404(svc, board_id, principal)
     board = svc.update_board(board_id, **body.model_dump(exclude_none=True))
     if board is None:
         raise HTTPException(status_code=404, detail="board not found")
+    audit_action(principal, "boards.update", "ALLOW", board_id)
     return {"board": _view(board)}
 
 
 @router.delete("/{board_id}")
-def delete_board(board_id: str):
+def delete_board(board_id: str, principal: Principal = Depends(current_principal)):
+    require_editor(principal, "boards.delete")
     svc = get_service()
+    _board_or_404(svc, board_id, principal)
     if not svc.delete_board(board_id):
         raise HTTPException(status_code=404, detail="board not found")
+    audit_action(principal, "boards.delete", "ALLOW", board_id)
     return {"ok": True}
 
 
 @router.post("/{board_id}/cards", status_code=201)
-def add_card(board_id: str, body: CardCreate):
+def add_card(board_id: str, body: CardCreate, principal: Principal = Depends(current_principal)):
+    require_editor(principal, "boards.card.create")
     svc = get_service()
+    _board_or_404(svc, board_id, principal)
     try:
         card = svc.add_card(
             board_id,
@@ -148,38 +177,50 @@ def add_card(board_id: str, body: CardCreate):
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     if card is None:
         raise HTTPException(status_code=404, detail="board not found")
+    audit_action(principal, "boards.card.create", "ALLOW", card.id)
     return {"card": card.model_dump()}
 
 
 @router.patch("/cards/{card_id}")
-def update_card(card_id: str, body: CardUpdate):
+def update_card(card_id: str, body: CardUpdate, principal: Principal = Depends(current_principal)):
+    require_editor(principal, "boards.card.update")
     svc = get_service()
+    _card_or_404(svc, card_id, principal)
     card = svc.update_card(card_id, **body.model_dump(exclude_none=True))
     if card is None:
         raise HTTPException(status_code=404, detail="card not found")
+    audit_action(principal, "boards.card.update", "ALLOW", card_id)
     return {"card": card.model_dump()}
 
 
 @router.delete("/cards/{card_id}")
-def delete_card(card_id: str):
+def delete_card(card_id: str, principal: Principal = Depends(current_principal)):
+    require_editor(principal, "boards.card.delete")
     svc = get_service()
+    _card_or_404(svc, card_id, principal)
     if not svc.delete_card(card_id):
         raise HTTPException(status_code=404, detail="card not found")
+    audit_action(principal, "boards.card.delete", "ALLOW", card_id)
     return {"ok": True}
 
 
 @router.post("/cards/{card_id}/run")
-def run_card(card_id: str, wait: bool = Query(default=False)):
+def run_card(card_id: str, wait: bool = Query(default=False), principal: Principal = Depends(current_principal)):
+    require_editor(principal, "boards.card.run")
     svc = get_service()
+    _card_or_404(svc, card_id, principal)
     card = svc.run_card(card_id, wait=wait)
     if card is None:
         raise HTTPException(status_code=404, detail="card not found")
+    audit_action(principal, "boards.card.run", "ALLOW", card_id)
     return {"card": card.model_dump()}
 
 
 @router.post("/cards/{card_id}/answer")
-def answer_card(card_id: str, body: CardAnswer, wait: bool = Query(default=False)):
+def answer_card(card_id: str, body: CardAnswer, wait: bool = Query(default=False), principal: Principal = Depends(current_principal)):
+    require_editor(principal, "boards.card.answer")
     svc = get_service()
+    _card_or_404(svc, card_id, principal)
     try:
         card = svc.answer_card(card_id, body.answer)
     except ValueError as exc:

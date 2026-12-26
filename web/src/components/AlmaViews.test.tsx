@@ -57,6 +57,10 @@ vi.mock("@/lib/api", () => ({
   submitTeam: vi.fn(),
   reviewTeamSubmission: vi.fn(),
   deleteWorkspace: vi.fn(),
+  fetchTeamActivity: vi.fn(),
+  addTeamComment: vi.fn(),
+  assignTeamSubmission: vi.fn(),
+  teamHeartbeat: vi.fn(),
 }));
 
 const lead = {
@@ -212,7 +216,7 @@ describe("Alma views", () => {
 
   it("TeamView 渲染团队与成员", async () => {
     render(<TeamView />);
-    expect(await screen.findByText("经营分析团队")).toBeInTheDocument();
+    expect((await screen.findAllByText("经营分析团队")).length).toBeGreaterThan(0);
     expect(screen.getByText(/alice/)).toBeInTheDocument();
   });
 });

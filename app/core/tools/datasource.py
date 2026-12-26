@@ -65,6 +65,12 @@ def _parse_sources(raw: Any) -> dict[str, dict[str, str]]:
 def _guess_dialect(url: str) -> str:
     if url.startswith("sqlite"):
         return "sqlite"
+    if url.startswith("duckdb"):
+        return "duckdb"
+    if url.startswith("excel"):
+        return "excel"
+    if url.startswith("clickhouse"):
+        return "clickhouse"
     if url.startswith("postgres"):
         return "postgresql"
     if url.startswith("mysql"):

@@ -13,10 +13,14 @@ import {
   fetchInsightDigest,
   fetchObservability,
   fetchPerfBaseline,
+  fetchGovernanceHistory,
+  fetchGovernanceImpact,
   fetchQualityCases,
   fetchQualityStats,
+  runQualityEvalRegression,
   sendSupportMessage,
   startSupportSession,
+  validateGovernanceMetric,
 } from "@/lib/api";
 
 vi.mock("@/lib/api", () => ({
@@ -46,6 +50,20 @@ vi.mock("@/lib/api", () => ({
   checkSchemaDrift: vi.fn(),
   fetchPerfBaseline: vi.fn(),
   fetchObservability: vi.fn(),
+  validateGovernanceMetric: vi.fn(),
+  fetchGovernanceHistory: vi.fn(),
+  rollbackGovernanceMetric: vi.fn(),
+  fetchGovernanceImpact: vi.fn(),
+  exportGovernancePack: vi.fn(),
+  importGovernancePack: vi.fn(),
+  runQualityEvalRegression: vi.fn(),
+  exportQualityEvalSet: vi.fn(),
+  fetchInsightSchedulerStatus: vi.fn(),
+  startInsightScheduler: vi.fn(),
+  stopInsightScheduler: vi.fn(),
+  runInsightScheduler: vi.fn(),
+  fetchInsightNotifications: vi.fn(),
+  readInsightNotification: vi.fn(),
 }));
 
 const session = {
@@ -157,5 +175,27 @@ describe("GovernanceView", () => {
     fireEvent.click(screen.getByRole("button", { name: /质量闭环/ }));
     await waitFor(() => expect(fetchQualityStats).toHaveBeenCalled());
     expect((await screen.findAllByText("反馈案例")).length).toBeGreaterThan(0);
+  });
+
+  it("校验指标并展示历史与影响面", async () => {
+    vi.mocked(validateGovernanceMetric).mockResolvedValue({ ok: true, violations: [] });
+    vi.mocked(fetchGovernanceHistory).mockResolvedValue({ metric: "region_revenue", history: [{ version: "1.0", at: "2026-12-26", actor: "alice" }] });
+    vi.mocked(fetchGovernanceImpact).mockResolvedValue({ metric: "region_revenue", upstream: ["orders"], downstream: ["gmv"] });
+    render(<GovernanceView />);
+    await screen.findByText("区域营收");
+    fireEvent.click(screen.getByRole("button", { name: "校验/历史" }));
+    expect(await screen.findByText("SQL 校验")).toBeInTheDocument();
+    expect(await screen.findByText("v1.0 · alice")).toBeInTheDocument();
+    expect(screen.getByText(/下游：gmv/)).toBeInTheDocument();
+  });
+
+  it("质量闭环可跑评测回归", async () => {
+    vi.mocked(runQualityEvalRegression).mockResolvedValue({ mode: "mock", cases: 5, pass_rate: 1, threshold: 0.8, passed: true, gates_ok: true });
+    render(<GovernanceView />);
+    await screen.findByText("区域营收");
+    fireEvent.click(screen.getByRole("button", { name: /质量闭环/ }));
+    await screen.findAllByText("反馈案例");
+    fireEvent.click(screen.getByRole("button", { name: "评测回归" }));
+    expect(await screen.findByText(/评测回归（mock）/)).toBeInTheDocument();
   });
 });
