@@ -19,6 +19,7 @@ from .api.routes import (
     analytics,
     attachments,
     auth,
+    boards,
     budget,
     caliber,
     chat,
@@ -33,12 +34,18 @@ from .api.routes import (
     health,
     jobs,
     knowledge,
+    leads,
     mcp,
     mcp_servers,
+    plugins,
     providers,
+    rearview,
+    reviews,
     security,
     semantic,
     skills,
+    swarms,
+    team,
     ui,
 )
 from .config import get_settings
@@ -211,6 +218,13 @@ app.include_router(skills.router, prefix=settings.api_prefix)
 app.include_router(security.router, prefix=settings.api_prefix)
 app.include_router(budget.router, prefix=settings.api_prefix)
 app.include_router(analytics.router, prefix=settings.api_prefix)
+app.include_router(boards.router, prefix=settings.api_prefix)
+app.include_router(leads.router, prefix=settings.api_prefix)
+app.include_router(reviews.router, prefix=settings.api_prefix)
+app.include_router(rearview.router, prefix=settings.api_prefix)
+app.include_router(swarms.router, prefix=settings.api_prefix)
+app.include_router(plugins.router, prefix=settings.api_prefix)
+app.include_router(team.router, prefix=settings.api_prefix)
 app.include_router(feedback.router, prefix=settings.api_prefix)
 app.include_router(experts.router, prefix=settings.api_prefix)
 app.include_router(harness.router, prefix=settings.api_prefix)

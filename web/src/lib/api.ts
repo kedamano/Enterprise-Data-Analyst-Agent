@@ -1177,6 +1177,484 @@ export async function fetchAnalyticsStats(
   return requestJson<AnalyticsStats>(`/api/v1/analytics/stats?${params}`, { signal });
 }
 
+// ---------------------------------------------------------------- Analysis Boards
+
+export interface BoardCard {
+  id: string;
+  title: string;
+  body: string;
+  column: "todo" | "doing" | "review" | "done";
+  order: number;
+  session_id: string;
+  status: "idle" | "running" | "needs_you" | "done" | "error" | string;
+  needs_you: boolean;
+  ask?: { questions?: string[]; assumptions?: string[]; objective?: string | null; review?: ReviewRecord | null } | null;
+  last_reply: string;
+  report: string;
+  error: string;
+  review?: ReviewRecord | null;
+  review_status?: "" | "passed" | "failed" | string;
+  review_score?: number;
+  created_at: number;
+  updated_at: number;
+  started_at?: number | null;
+  finished_at?: number | null;
+  history?: { at: number; event: string; from?: string; to?: string; note?: string }[];
+}
+
+export interface Board {
+  id: string;
+  name: string;
+  description: string;
+  parallel: number;
+  auto_run: boolean;
+  formation?: "relay" | "pincer" | "race" | "cover" | string;
+  review_mode?: "none" | "final" | "step" | string;
+  lead_id?: string;
+  cards: BoardCard[];
+  counts: { todo: number; doing: number; review: number; done: number; needs_you: number };
+  created_at: number;
+  updated_at: number;
+}
+
+export async function fetchBoards(signal?: AbortSignal): Promise<{ boards: Board[] }> {
+  return requestJson<{ boards: Board[] }>("/api/v1/boards", { signal });
+}
+
+export async function createBoard(payload: {
+  name: string;
+  description?: string;
+  parallel?: number;
+  auto_run?: boolean;
+  formation?: string;
+  review_mode?: string;
+}): Promise<{ board: Board }> {
+  return requestJson<{ board: Board }>("/api/v1/boards", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function fetchBoard(boardId: string, signal?: AbortSignal): Promise<{ board: Board; cards: BoardCard[] }> {
+  return requestJson<{ board: Board; cards: BoardCard[] }>(
+    `/api/v1/boards/${encodeURIComponent(boardId)}`,
+    { signal },
+  );
+}
+
+export async function updateBoard(
+  boardId: string,
+  payload: { name?: string; description?: string; parallel?: number; auto_run?: boolean; formation?: string; review_mode?: string },
+): Promise<{ board: Board }> {
+  return requestJson<{ board: Board }>(`/api/v1/boards/${encodeURIComponent(boardId)}`, {
+    method: "PATCH",
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function deleteBoard(boardId: string): Promise<void> {
+  await requestJson(`/api/v1/boards/${encodeURIComponent(boardId)}`, { method: "DELETE" });
+}
+
+export async function createBoardCard(
+  boardId: string,
+  payload: { title: string; body?: string; column?: string },
+): Promise<{ card: BoardCard }> {
+  return requestJson<{ card: BoardCard }>(
+    `/api/v1/boards/${encodeURIComponent(boardId)}/cards`,
+    { method: "POST", body: JSON.stringify(payload) },
+  );
+}
+
+export async function updateBoardCard(
+  cardId: string,
+  payload: { title?: string; body?: string; column?: string; order?: number },
+): Promise<{ card: BoardCard }> {
+  return requestJson<{ card: BoardCard }>(
+    `/api/v1/boards/cards/${encodeURIComponent(cardId)}`,
+    { method: "PATCH", body: JSON.stringify(payload) },
+  );
+}
+
+export async function deleteBoardCard(cardId: string): Promise<void> {
+  await requestJson(`/api/v1/boards/cards/${encodeURIComponent(cardId)}`, { method: "DELETE" });
+}
+
+export async function runBoardCard(cardId: string): Promise<{ card: BoardCard }> {
+  return requestJson<{ card: BoardCard }>(
+    `/api/v1/boards/cards/${encodeURIComponent(cardId)}/run`,
+    { method: "POST" },
+  );
+}
+
+export async function answerBoardCard(cardId: string, answer: string): Promise<{ card: BoardCard }> {
+  return requestJson<{ card: BoardCard }>(
+    `/api/v1/boards/cards/${encodeURIComponent(cardId)}/answer`,
+    { method: "POST", body: JSON.stringify({ answer }) },
+  );
+}
+
+// ---------------------------------------------------------------- Reviewer
+
+export interface ReviewCheck {
+  name: string;
+  passed: boolean;
+  detail: string;
+  required?: boolean;
+}
+
+export interface ReviewRecord {
+  id: string;
+  card_id: string;
+  passed: boolean;
+  score: number;
+  checks: ReviewCheck[];
+  questions: string[];
+  summary: string;
+  created_at: number;
+}
+
+export async function reviewBoardCard(cardId: string, enforce = true): Promise<{ review: ReviewRecord }> {
+  return requestJson<{ review: ReviewRecord }>(
+    `/api/v1/reviews/cards/${encodeURIComponent(cardId)}`,
+    { method: "POST", body: JSON.stringify({ enforce }) },
+  );
+}
+
+export async function fetchLatestReview(cardId: string): Promise<{ review: ReviewRecord } | null> {
+  try {
+    return await requestJson<{ review: ReviewRecord }>(
+      `/api/v1/reviews/cards/${encodeURIComponent(cardId)}`,
+    );
+  } catch {
+    return null;
+  }
+}
+
+// ---------------------------------------------------------------- Lead
+
+export interface LeadThread {
+  card_id: string;
+  n: number;
+  title: string;
+  brief: string;
+  state: string;
+  last_reply: string;
+  needs_you: boolean;
+  error: string;
+  updated_at: number;
+}
+
+export interface Lead {
+  id: string;
+  title: string;
+  goal: string;
+  active: boolean;
+  board_id: string;
+  status: string;
+  threads: LeadThread[];
+  digest: string;
+  created_at: number;
+  updated_at: number;
+}
+
+export async function fetchLeads(signal?: AbortSignal): Promise<{ leads: Lead[] }> {
+  return requestJson<{ leads: Lead[] }>("/api/v1/leads", { signal });
+}
+
+export async function createLead(payload: {
+  title?: string;
+  goal: string;
+  parallel?: number;
+  auto_run?: boolean;
+  review_mode?: string;
+  formation?: string;
+}): Promise<{ lead: Lead }> {
+  return requestJson<{ lead: Lead }>("/api/v1/leads", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function fetchLead(leadId: string, signal?: AbortSignal): Promise<{ lead: Lead }> {
+  return requestJson<{ lead: Lead }>(`/api/v1/leads/${encodeURIComponent(leadId)}`, { signal });
+}
+
+export async function answerLeadThread(leadId: string, cardId: string, answer: string): Promise<{ lead: Lead }> {
+  return requestJson<{ lead: Lead }>(
+    `/api/v1/leads/${encodeURIComponent(leadId)}/threads/${encodeURIComponent(cardId)}/answer`,
+    { method: "POST", body: JSON.stringify({ answer }) },
+  );
+}
+
+export async function runLeadThread(leadId: string, cardId: string): Promise<{ lead: Lead }> {
+  return requestJson<{ lead: Lead }>(
+    `/api/v1/leads/${encodeURIComponent(leadId)}/threads/${encodeURIComponent(cardId)}/run`,
+    { method: "POST" },
+  );
+}
+
+export async function deleteLead(leadId: string): Promise<void> {
+  await requestJson(`/api/v1/leads/${encodeURIComponent(leadId)}`, { method: "DELETE" });
+}
+
+// ---------------------------------------------------------------- Rearview
+
+export interface Footprint {
+  id: string;
+  at: string;
+  chain: string[];
+  mark: "✓" | "!" | "?" | string;
+  kind?: string;
+  thread_id?: string;
+  session_id?: string;
+  created_at?: number;
+}
+
+export interface RearviewStats {
+  total: number;
+  by_mark: Record<string, number>;
+  by_kind: Record<string, number>;
+  by_waypoint: Record<string, number>;
+  recent: { id: string; at: string; chain: string[]; mark: string }[];
+}
+
+export async function fetchFootprints(params: { limit?: number; mark?: string; kind?: string } = {}): Promise<{ footprints: Footprint[] }> {
+  const q = new URLSearchParams();
+  if (params.limit) q.set("limit", String(params.limit));
+  if (params.mark) q.set("mark", params.mark);
+  if (params.kind) q.set("kind", params.kind);
+  const suffix = q.toString() ? `?${q}` : "";
+  return requestJson<{ footprints: Footprint[] }>(`/api/v1/rearview/footprints${suffix}`);
+}
+
+export async function fetchRearviewStats(signal?: AbortSignal): Promise<RearviewStats> {
+  return requestJson<RearviewStats>("/api/v1/rearview/stats", { signal });
+}
+
+export async function freezeRearview(): Promise<{ path: string; count: number; content: string }> {
+  return requestJson<{ path: string; count: number; content: string }>("/api/v1/rearview/freeze", { method: "POST" });
+}
+
+export async function exportRearview(): Promise<{ rows: { id: string; at: string; chain: string[]; mark: string }[]; count: number }> {
+  return requestJson<{ rows: { id: string; at: string; chain: string[]; mark: string }[]; count: number }>("/api/v1/rearview/export");
+}
+
+// ---------------------------------------------------------------- Swarm
+
+export interface SwarmMember {
+  name: string;
+  role: string;
+  status: string;
+  parent: string;
+  done: boolean;
+  last_seen: number;
+  joined_at: number;
+}
+
+export interface SwarmChannel {
+  name: string;
+  description: string;
+  archived: boolean;
+  created_at: number;
+}
+
+export interface SwarmPost {
+  seq: number;
+  agent: string;
+  text: string;
+  time: number;
+  channel: string;
+  to: string[];
+  all: boolean;
+  kind: string;
+  refs: string[];
+}
+
+export interface Swarm {
+  id: string;
+  title: string;
+  task: string;
+  channels: SwarmChannel[];
+  members: SwarmMember[];
+  posts: SwarmPost[];
+  plan: Record<string, unknown>;
+  stall_count: number;
+  last_stall_at: number;
+  created_at: number;
+  updated_at: number;
+}
+
+export async function fetchSwarms(signal?: AbortSignal): Promise<{ swarms: Swarm[] }> {
+  return requestJson<{ swarms: Swarm[] }>("/api/v1/swarms", { signal });
+}
+
+export async function createSwarm(payload: { title?: string; task: string; coordinator?: string }): Promise<{ swarm: Swarm }> {
+  return requestJson<{ swarm: Swarm }>("/api/v1/swarms", { method: "POST", body: JSON.stringify(payload) });
+}
+
+export async function fetchSwarm(swarmId: string, signal?: AbortSignal): Promise<{ swarm: Swarm }> {
+  return requestJson<{ swarm: Swarm }>(`/api/v1/swarms/${encodeURIComponent(swarmId)}`, { signal });
+}
+
+export async function addSwarmMember(swarmId: string, payload: { name: string; role?: string; parent?: string }): Promise<{ member: SwarmMember }> {
+  return requestJson<{ member: SwarmMember }>(`/api/v1/swarms/${encodeURIComponent(swarmId)}/members`, {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function createSwarmChannel(swarmId: string, payload: { name: string; description?: string }): Promise<{ channel: SwarmChannel }> {
+  return requestJson<{ channel: SwarmChannel }>(`/api/v1/swarms/${encodeURIComponent(swarmId)}/channels`, {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function postSwarm(swarmId: string, payload: { agent: string; text: string; channel?: string; to?: string[]; all?: boolean; kind?: string }): Promise<{ post: SwarmPost }> {
+  return requestJson<{ post: SwarmPost }>(`/api/v1/swarms/${encodeURIComponent(swarmId)}/posts`, {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function checkSwarmStall(swarmId: string): Promise<{ post: SwarmPost | null }> {
+  return requestJson<{ post: SwarmPost | null }>(`/api/v1/swarms/${encodeURIComponent(swarmId)}/stall-check`, {
+    method: "POST",
+    body: JSON.stringify({}),
+  });
+}
+
+export async function deleteSwarm(swarmId: string): Promise<void> {
+  await requestJson(`/api/v1/swarms/${encodeURIComponent(swarmId)}`, { method: "DELETE" });
+}
+
+// ---------------------------------------------------------------- Plugins
+
+export interface PluginManifest {
+  id: string;
+  name: string;
+  version: string;
+  description: string;
+  author: string;
+  type: string;
+  entry: string;
+  permissions: string[];
+  config: Record<string, unknown>;
+  enabled: boolean;
+  source: string;
+  path: string;
+  created_at: number;
+  updated_at: number;
+}
+
+export async function fetchPlugins(signal?: AbortSignal): Promise<{ plugins: PluginManifest[] }> {
+  return requestJson<{ plugins: PluginManifest[] }>("/api/v1/plugins", { signal });
+}
+
+export async function installPlugin(payload: {
+  id: string;
+  name: string;
+  version?: string;
+  description?: string;
+  author?: string;
+  type?: string;
+  entry: string;
+  permissions?: string[];
+  config?: Record<string, unknown>;
+  enabled?: boolean;
+}): Promise<{ plugin: PluginManifest }> {
+  return requestJson<{ plugin: PluginManifest }>("/api/v1/plugins", { method: "POST", body: JSON.stringify(payload) });
+}
+
+export async function togglePlugin(pluginId: string, enabled: boolean): Promise<{ plugin: PluginManifest }> {
+  return requestJson<{ plugin: PluginManifest }>(`/api/v1/plugins/${encodeURIComponent(pluginId)}`, {
+    method: "PATCH",
+    body: JSON.stringify({ enabled }),
+  });
+}
+
+export async function deletePlugin(pluginId: string): Promise<void> {
+  await requestJson(`/api/v1/plugins/${encodeURIComponent(pluginId)}`, { method: "DELETE" });
+}
+
+export async function invokePlugin(pluginId: string, payload: Record<string, unknown> = {}): Promise<{ plugin: string; type: string; result: Record<string, unknown>; context: Record<string, unknown> }> {
+  return requestJson(`/api/v1/plugins/${encodeURIComponent(pluginId)}/invoke`, {
+    method: "POST",
+    body: JSON.stringify({ payload }),
+  });
+}
+
+// ---------------------------------------------------------------- Team Workspace
+
+export interface TeamMember {
+  id: string;
+  name: string;
+  role: string;
+  email: string;
+  joined_at: number;
+}
+
+export interface Submission {
+  id: string;
+  author: string;
+  kind: string;
+  title: string;
+  content: string;
+  status: string;
+  reviewer: string;
+  note: string;
+  created_at: number;
+  updated_at: number;
+}
+
+export interface TeamWorkspace {
+  id: string;
+  name: string;
+  description: string;
+  members: TeamMember[];
+  submissions: Submission[];
+  created_at: number;
+  updated_at: number;
+}
+
+export async function fetchWorkspaces(signal?: AbortSignal): Promise<{ workspaces: TeamWorkspace[] }> {
+  return requestJson<{ workspaces: TeamWorkspace[] }>("/api/v1/team/workspaces", { signal });
+}
+
+export async function createWorkspace(payload: { name: string; owner?: string; description?: string }): Promise<{ workspace: TeamWorkspace }> {
+  return requestJson<{ workspace: TeamWorkspace }>("/api/v1/team/workspaces", { method: "POST", body: JSON.stringify(payload) });
+}
+
+export async function addTeamMember(workspaceId: string, payload: { name: string; role?: string; email?: string }): Promise<{ member: TeamMember }> {
+  return requestJson<{ member: TeamMember }>(`/api/v1/team/workspaces/${encodeURIComponent(workspaceId)}/members`, {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function removeTeamMember(workspaceId: string, memberId: string): Promise<void> {
+  await requestJson(`/api/v1/team/workspaces/${encodeURIComponent(workspaceId)}/members/${encodeURIComponent(memberId)}`, { method: "DELETE" });
+}
+
+export async function submitTeam(workspaceId: string, payload: { author: string; kind?: string; title: string; content?: string }): Promise<{ submission: Submission }> {
+  return requestJson<{ submission: Submission }>(`/api/v1/team/workspaces/${encodeURIComponent(workspaceId)}/submissions`, {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function reviewTeamSubmission(workspaceId: string, submissionId: string, payload: { reviewer: string; decision: string; note?: string }): Promise<{ submission: Submission }> {
+  return requestJson<{ submission: Submission }>(
+    `/api/v1/team/workspaces/${encodeURIComponent(workspaceId)}/submissions/${encodeURIComponent(submissionId)}`,
+    { method: "PATCH", body: JSON.stringify(payload) },
+  );
+}
+
+export async function deleteWorkspace(workspaceId: string): Promise<void> {
+  await requestJson(`/api/v1/team/workspaces/${encodeURIComponent(workspaceId)}`, { method: "DELETE" });
+}
+
 // ---------------------------------------------------------------- Feedback Loop
 
 export interface FeedbackPayload {

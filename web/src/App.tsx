@@ -29,6 +29,12 @@ import { SkillsView } from "@/components/SkillsView";
 import { McpView } from "@/components/McpView";
 import { SettingsView } from "@/components/SettingsView";
 import { AnalyticsView } from "@/components/AnalyticsView";
+import { BoardView } from "@/components/BoardView";
+import { LeadView } from "@/components/LeadView";
+import { RearviewView } from "@/components/RearviewView";
+import { SwarmView } from "@/components/SwarmView";
+import { PluginsView } from "@/components/PluginsView";
+import { TeamView } from "@/components/TeamView";
 import { ProvidersView } from "@/components/ProvidersView";
 import { BudgetBar } from "@/components/BudgetBar";
 import { refreshAuth, useAuth } from "@/lib/user";
@@ -46,7 +52,8 @@ function readViewFromHash(): RailView {
   if (!v) return "chat";
   const name = v.startsWith("view=") ? v.slice(5) : "";
   const allowed: RailView[] = [
-    "chat", "knowledge", "files", "datasources", "skills", "mcp", "settings", "analytics", "providers",
+    "chat", "boards", "leads", "swarms", "team", "rearview", "plugins",
+    "knowledge", "files", "datasources", "skills", "mcp", "settings", "analytics", "providers",
   ];
   return allowed.includes(name as RailView) ? (name as RailView) : "chat";
 }
@@ -594,6 +601,12 @@ export default function App() {
           <main className="relative flex min-w-0 flex-1 flex-col bg-paper md:rounded-l-[18px] md:border-l md:border-rule">
             {view !== "chat" ? (
               <div className="min-h-0 flex-1 overflow-hidden">
+                {view === "boards" && <BoardView />}
+                {view === "leads" && <LeadView />}
+                {view === "swarms" && <SwarmView />}
+                {view === "team" && <TeamView />}
+                {view === "rearview" && <RearviewView />}
+                {view === "plugins" && <PluginsView />}
                 {view === "knowledge" && <KnowledgeView />}
                 {view === "files" && <FilesView />}
                 {view === "datasources" && <DataSourcesView />}

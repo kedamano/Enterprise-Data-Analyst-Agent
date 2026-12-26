@@ -38,7 +38,7 @@
 
 ## 🔥 News
 
-- **[2026.12]**: **DA Console UI 重构 + P0 分析闭环** — 可折叠标签侧栏、统一页面壳与报告/计划/假设账本；语义口径可解释/可纠正、点踩与口径纠正可回流评测、分析计划可编辑后通过 `plan_override` 重跑。
+- **[2026.12]**: **DA Console UI 重构 + P0 分析闭环 + Alma 式协作与治理** — 可折叠标签侧栏、统一页面壳与报告/计划/假设账本；语义口径可解释/可纠正、点踩与口径纠正可回流评测、分析计划可编辑后通过 `plan_override` 重跑；新增 Alma 式四列分析任务板、分析主管（Lead）、审查官（Reviewer）、运行足迹（Rearview）、协作板（Swarm）、分析插件（Plugin System）与团队工作区（Team Workspace）。
 - **[2026.12]**: **Harness 2.0** — the model-driven loop now runs on the full analyst methodology (`system.md` + `loop.md`), executes independent tool calls in parallel, compacts/archives long tool history with `read_archive` read-back, tracks long tasks with `update_todo`, loads skills progressively with `load_skill`, delegates isolated sub-tasks with `delegate_task`, and runs an independent Goal Judge before delivery. The console shows the live todo checklist.
 - **[2026.12]**: DeepAnalyze-inspired tools landed — `data_prep` (autonomous data preparation) and `parse_semi_structured` (JSON / XML / YAML → tables), plus PDF report export (`weasyprint` / `xhtml2pdf` dual backends).
 - **[2026.12]**: Model-driven **agent loop** is now the default entry — the LLM picks the next tool each step; the fixed six-node pipeline remains as a compatible fallback.
@@ -93,10 +93,14 @@ Ask a business question; the agent plans, queries, analyzes, and delivers a grou
       <sub><b>分析控制台</b> — 运行统计、阶段耗时、工具调用分布与最近运行。</sub>
     </td>
     <td width="50%">
-      <sub>截图来自本地 mock 模型 + 示例 SQLite 数据源；真实模型与数据源接入后界面一致。</sub>
+      <img src="docs/assets/screenshots/07-boards.png" alt="分析任务板" />
+      <br />
+      <sub><b>分析任务板</b> — Alma 式四列看板：待办 / 进行中 / 待验收 / 完成，支持自动排队与人工验收。</sub>
     </td>
   </tr>
 </table>
+
+> 截图来自本地 mock 模型 + 示例 SQLite 数据源；真实模型与数据源接入后界面一致。
 
 - Clone this repo, configure any OpenAI-compatible endpoint, and run:
     ```bash
@@ -219,6 +223,22 @@ full analysis harness:
 | **Isolated delegation** | `delegate_task` exposes the sub-agent runtime as a loop tool, with a focused brief and evidence slice. |
 | **Goal Judge gate** | When enabled, an independent judge reviews goal coverage before `submit_report`; an unsatisfied verdict adds one bounded evidence round with explicit next objectives. |
 | **Structured delivery** | `submit_report` accepts optional `key_findings`, `limitations` and `confidence`, folded into `state.analysis` for grounding and the acceptance gate. |
+
+### Alma 式协作与治理
+
+参考 [yetone/alma](https://github.com/yetone/alma) 的 `docs/`，把多智能体协作、质量审查与运行审计落到数据分析场景：
+
+| 能力 | 模块 | 说明 |
+|---|---|---|
+| **分析任务板** | `app/core/boards/analysis_board.py` | 四列看板（待办 / 进行中 / 待验收 / 完成），自动排队、并行数、人工验收、CLARIFY 待确认 |
+| **分析主管 Lead** | `app/core/lead/lead_service.py` | 只拆目标、编排线程、汇总汇报，不直接查数；按 needs you / finished / running 生成 digest |
+| **审查官 Reviewer** | `app/core/reviewer/reviewer.py` | 独立审查证据、溯源、结论与统计严谨性；不通过打回 doing 并附问题；支持 relay / pincer / race / cover 编队 |
+| **运行足迹 Rearview** | `app/core/rearview/ledger.py` | 封闭词表 + 诚实回执 `✓ / ! / ?`；只存链与标记，不存提示词/结果；导出仅公开列，无上传通道 |
+| **协作板 Swarm** | `app/core/swarm/swarm.py` | 共享帖子、`@成员` 唤醒、`#频道`、`[done]` 标记、停滞监控（stall monitor） |
+| **分析插件 Plugin System** | `app/core/plugins/plugin_system.py` | manifest 注册、启用/停用、内置诊断/预测 Skill 与连接器/图表/口径包 |
+| **团队工作区 Team Workspace** | `app/core/team/workspace.py` | 成员角色（owner/editor/viewer）与提交协议（analysis/semantic/report/feedback → accepted/rejected） |
+
+前端侧栏新增「分析主管」「协作板」「团队工作区」「分析插件」「运行足迹」入口，对应 `#view=leads` / `#view=swarms` / `#view=team` / `#view=plugins` / `#view=rearview`。
 
 ### Enterprise Guardrails
 
@@ -557,6 +577,7 @@ This project borrows architecture ideas openly and credits the sources; it does 
 - [x] Vision routing fallback
 - [x] LLM-driven context compression
 - [x] DeepAnalyze-inspired tools (data_prep / parse_semi_structured / PDF export)
+- [x] Alma-inspired collaboration & governance (analysis board, Lead, Reviewer, Rearview, Swarm, Plugins, Team workspace)
 
 ### In Progress
 

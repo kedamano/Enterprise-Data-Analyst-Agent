@@ -2,6 +2,64 @@
 
 注：每一条都能在 `docs/progress/pending-real.md` 或 `docs/progress/eval-*.md` 中找到对应的真跑证据。**没有具体数字的条目标 🟡。**
 
+## D75 (2026-12-26) — 参考 Alma：Lead / Reviewer / Rearview / Swarm / Plugins / Team
+
+> 参考 `yetone/alma` 的 `docs/lead.md`、`docs/legion.md`、`docs/rearview-design.md`、
+> `docs/swarm.md`、`docs/plugin-system-design.md`、`docs/team-workspace-design.md`。
+
+### 后端
+
+- 新增 `app/core/lead/lead_service.py`：分析主管拆解目标为 3–5 个线程，按
+  needs you / finished / running 生成 digest；`/api/v1/leads`。
+- 新增 `app/core/reviewer/reviewer.py`：独立审查证据/溯源/结论/统计严谨性，
+  不通过打回 `doing` 并附问题；任务板新增 `formation` 与 `review_mode`；`/api/v1/reviews`。
+- 新增 `app/core/rearview/ledger.py`：封闭词表 + 诚实回执 `✓/!/?`，只存链与标记，
+  公开导出仅 `id/at/chain/mark`，无上传通道；`/api/v1/rearview`。
+- 新增 `app/core/swarm/swarm.py`：共享帖子、`@成员`、`#频道`、`[done]`、stall monitor；`/api/v1/swarms`。
+- 新增 `app/core/plugins/plugin_system.py`：manifest 注册、启用/停用、内置诊断/预测 Skill 与连接器/图表/口径包；`/api/v1/plugins`。
+- 新增 `app/core/team/workspace.py`：成员角色与提交协议（pending → accepted/rejected）；`/api/v1/team`。
+- 任务板运行、审查、插件调用、协作、团队提交自动写入 Rearview 足迹。
+
+### 前端
+
+- 新增 `LeadView`、`RearviewView`、`SwarmView`、`PluginsView`、`TeamView`。
+- `SideRail` 新增「分析主管」「协作板」「团队工作区」「分析插件」「运行足迹」入口；
+  `App` 支持 `#view=leads` / `swarms` / `team` / `plugins` / `rearview`。
+- 任务板新增编队/审查模式选择、审查结果徽标与「审查报告」按钮。
+
+### 验证
+
+- 后端 `tests/test_alma_features.py` + `tests/test_analysis_boards.py` + `tests/test_p0_analyst_loop.py` 共 **24 passed**。
+- 前端 `AlmaViews.test.tsx` + `BoardView.test.tsx` + `AssumptionLedger.test.tsx` + `PlanEditor.test.tsx` 共 **14 passed**。
+- `cd web && npm run build` 通过；本地重启后端后 6 组新 API 均返回 200。
+
+## D74 (2026-12-26) — 参考 Alma：分析任务板（四列看板 + 自动排队 + 人工验收）
+
+> 参考 `yetone/alma` 的 `docs/board.md`：卡片启动后由服务端跟踪状态，
+> `doing` 等待用户输入 → `needsYou`，分析完成 → `review`，人工验收后才进 `done`。
+
+### 后端
+
+- 新增 `app/core/boards/analysis_board.py`：`Board` / `BoardCard` / `BoardStore`，
+  JSON 原子写、线程安全、历史事件、后台运行 `run_analysis`。
+- 状态映射：`FINISH` → `review` + `last_reply` + 完整报告；`CLARIFY` → `doing`
+  + `needs_you` + 澄清问题；`ERROR/FAILED` → `doing` + `error`。
+- `auto_run` + `parallel` 自动启动下一张待办卡；`answer_card` 合并回答后重跑。
+- 新增 `/api/v1/boards` 全套 REST 路由并在 `app/main.py` 注册。
+
+### 前端
+
+- 新增 `BoardView`：四列看板（待办 / 进行中 / 待验收 / 完成）、任务卡、
+  状态徽标、报告展开、待确认回答、自动排队开关、并行数步进、新建任务板/任务卡。
+- `SideRail` 新增「分析任务板」入口，`App` 支持 `#view=boards`。
+- README 新增 `07-boards.png` 截图与说明。
+
+### 验证
+
+- 后端 `tests/test_analysis_boards.py` 3 用例通过。
+- 前端 `BoardView.test.tsx` 2 用例通过；`npm run build` 通过。
+- 本地实测：创建「周度经营分析」任务板并运行「各区域营收趋势」→ 自动进入待验收。
+
 ## D73 (2026-12-26) — P0 纵向切片：口径可纠正 + 反馈回流 + 可编辑分析计划
 
 > 按「最强数据分析师」路线图落地 P0 第一条闭环：让口径可解释/可纠正、

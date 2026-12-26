@@ -12,10 +12,16 @@ import {
   Stack,
   LayoutDashboard,
   Lifebuoy,
+  ListChecks,
   Settings,
   LogIn,
   PanelLeftClose,
   ChevronRight,
+  Users,
+  UserCog,
+  MessageSquare,
+  ShieldCheck,
+  Puzzle,
 } from "@/components/icons";
 import type { ReactNode } from "react";
 import { Avatar } from "@/components/Avatar";
@@ -28,6 +34,12 @@ import { Logo } from "@/components/Logo";
  */
 export type RailView =
   | "chat"
+  | "boards"
+  | "leads"
+  | "swarms"
+  | "team"
+  | "rearview"
+  | "plugins"
   | "knowledge"
   | "files"
   | "datasources"
@@ -50,7 +62,16 @@ const NAV_GROUPS: { label: string; items: NavItem[] }[] = [
     label: "工作台",
     items: [
       { key: "chat", label: "对话分析", icon: <SquarePlus />, view: "chat" },
+      { key: "boards", label: "分析任务板", icon: <ListChecks />, view: "boards" },
+      { key: "leads", label: "分析主管", icon: <Users />, view: "leads" },
       { key: "analytics", label: "分析控制台", icon: <LayoutDashboard />, view: "analytics" },
+    ],
+  },
+  {
+    label: "协作",
+    items: [
+      { key: "swarms", label: "协作板", icon: <MessageSquare />, view: "swarms" },
+      { key: "team", label: "团队工作区", icon: <UserCog />, view: "team" },
     ],
   },
   {
@@ -65,6 +86,7 @@ const NAV_GROUPS: { label: string; items: NavItem[] }[] = [
     label: "扩展能力",
     items: [
       { key: "skills", label: "技能", icon: <Flask />, view: "skills" },
+      { key: "plugins", label: "分析插件", icon: <Puzzle />, view: "plugins" },
       { key: "mcp", label: "MCP 服务器", icon: <Server />, view: "mcp" },
       { key: "providers", label: "模型供应商", icon: <Stack />, view: "providers" },
     ],
@@ -72,6 +94,7 @@ const NAV_GROUPS: { label: string; items: NavItem[] }[] = [
   {
     label: "系统",
     items: [
+      { key: "rearview", label: "运行足迹", icon: <ShieldCheck />, view: "rearview" },
       { key: "docs", label: "使用文档", icon: <Lifebuoy />, action: "docs" },
       { key: "settings", label: "设置", icon: <Settings />, view: "settings" },
     ],
