@@ -45,7 +45,7 @@ function Meter({
       <span className={`text-[11px] tabular-nums ${ratioTextColor(ratio)}`}>
         {formatTokens(used)} / {formatTokens(limit)}
       </span>
-      <span className="h-1 w-11 overflow-hidden rounded-full bg-paper">
+      <span className="h-1 w-11 overflow-hidden rounded-full bg-canvas ring-1 ring-rule">
         <span
           className={`block h-full rounded-full transition-all ${ratioColor(ratio)}`}
           style={{ width: `${Math.min(100, ratio * 100)}%` }}
@@ -77,7 +77,7 @@ export function BudgetBar() {
   // mock 模式（config.enabled=false 或 usage 有特定标记）或 loading 分支
   if (loading) {
     return (
-      <div className="flex items-center gap-4 border-b border-brand-border bg-paper px-4 py-2">
+      <div className="flex items-center gap-4 border-b border-rule bg-paper px-6 py-2">
         <SkeletonLine className="h-3 w-32" />
       </div>
     );
@@ -94,7 +94,7 @@ export function BudgetBar() {
   const monthlyExceeded = monthlyRatio >= 1.0;
 
   return (
-    <div className="flex shrink-0 items-center gap-4 border-b border-brand-border bg-paper px-4 py-1.5">
+    <div className="flex shrink-0 items-center gap-4 border-b border-rule bg-paper px-6 py-1.5">
       <span className="text-micro font-medium text-ink-2">用量</span>
       <Meter
         label="日"

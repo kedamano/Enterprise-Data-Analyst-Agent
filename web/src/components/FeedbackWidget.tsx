@@ -14,6 +14,7 @@ import { fetchFeedback, submitFeedback, type FeedbackPayload } from "@/lib/api";
 export function FeedbackWidget({ sessionId }: { sessionId: string }) {
   const [rating, setRating] = useState<1 | -1 | null>(null);
   const [comment, setComment] = useState("");
+  const [correction, setCorrection] = useState("");
   const [showCommentBox, setShowCommentBox] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [submitted, setSubmitted] = useState(false);
@@ -35,7 +36,11 @@ export function FeedbackWidget({ sessionId }: { sessionId: string }) {
     setSubmitting(true);
     setError(null);
     try {
-      const payload: FeedbackPayload = { rating: rate, comment: cmt };
+      const payload: FeedbackPayload = {
+        rating: rate,
+        comment: cmt,
+        ...(rate === -1 && correction.trim() ? { correction: correction.trim() } : {}),
+      };
       await submitFeedback(sessionId, payload);
       setSubmitted(true);
       setShowCommentBox(false);
@@ -62,6 +67,7 @@ export function FeedbackWidget({ sessionId }: { sessionId: string }) {
         if (fb) {
           setRating(fb.rating as 1 | -1);
           setComment(fb.comment ?? "");
+          setCorrection(fb.correction ?? "");
         }
       })
       .catch(() => {});
@@ -135,9 +141,28 @@ export function FeedbackWidget({ sessionId }: { sessionId: string }) {
             onChange={(e) => setComment(e.target.value)}
             maxLength={500}
             placeholder="说几句具体的（哪里好 / 哪里不准 / 缺什么）……"
-            className="w-full resize-none rounded-control da-card px-3 py-2 text-body text-ink-1 placeholder:text-ink-3 focus:border-brand focus:outline-none focus:ring-1 focus:ring-brand/30"
+            className="w-full resize-none rounded-control border border-rule bg-paper px-3 py-2 text-body text-ink placeholder:text-ink-3 focus:border-brand focus:outline-none focus:ring-2 focus:ring-brand/15"
             rows={3}
           />
+          {rating === -1 && (
+            <div className="mt-2">
+              <label
+                htmlFor="feedback-correction"
+                className="mb-1 block text-micro font-medium text-ink-2"
+              >
+                期望的答案或口径（可选，会回流到评测集）
+              </label>
+              <textarea
+                id="feedback-correction"
+                value={correction}
+                onChange={(e) => setCorrection(e.target.value)}
+                maxLength={1000}
+                placeholder="例如：营收应扣除退款；应对比去年同期而不是上月"
+                className="w-full resize-none rounded-control border border-rule bg-paper px-3 py-2 text-small text-ink placeholder:text-ink-3 focus:border-brand focus:outline-none focus:ring-2 focus:ring-brand/15"
+                rows={2}
+              />
+            </div>
+          )}
           <div className="mt-2 flex items-center justify-between">
             <span className="text-micro text-ink-3">
               {comment.length}/500

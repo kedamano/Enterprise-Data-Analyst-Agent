@@ -147,10 +147,12 @@ export function AnalyticsView() {
 
   if (loading && !data) {
     return (
-      <div className="min-h-0 flex-1 overflow-y-auto p-6">
+      <div className="min-h-0 flex-1 overflow-y-auto da-page">
         <div className="mb-6 flex items-center gap-3">
-          <BarChart3 className="h-6 w-6 text-brand" />
-          <h1 className="text-title font-semibold text-ink">分析控制台</h1>
+          <span className="grid h-9 w-9 place-items-center rounded-panel bg-brand-soft text-brand">
+            <BarChart3 className="h-5 w-5" />
+          </span>
+          <h1 className="text-title font-semibold tracking-tight text-ink">分析控制台</h1>
         </div>
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
           {Array.from({ length: 4 }).map((_, i) => (
@@ -167,10 +169,12 @@ export function AnalyticsView() {
 
   if (error === "需要管理员权限") {
     return (
-      <div className="min-h-0 flex-1 overflow-y-auto p-6">
+      <div className="min-h-0 flex-1 overflow-y-auto da-page">
         <div className="mb-6 flex items-center gap-3">
-          <BarChart3 className="h-6 w-6 text-brand" />
-          <h1 className="text-title font-semibold text-ink">分析控制台</h1>
+          <span className="grid h-9 w-9 place-items-center rounded-panel bg-brand-soft text-brand">
+            <BarChart3 className="h-5 w-5" />
+          </span>
+          <h1 className="text-title font-semibold tracking-tight text-ink">分析控制台</h1>
         </div>
         <div className="rounded-panel border border-attention bg-attention-soft p-4 text-small text-attention">
           需要管理员权限：当前账号没有 ``admin`` 角色，无法访问分析统计数据。请联系管理员授权。
@@ -181,10 +185,12 @@ export function AnalyticsView() {
 
   if (error) {
     return (
-      <div className="min-h-0 flex-1 overflow-y-auto p-6">
+      <div className="min-h-0 flex-1 overflow-y-auto da-page">
         <div className="mb-6 flex items-center gap-3">
-          <BarChart3 className="h-6 w-6 text-brand" />
-          <h1 className="text-title font-semibold text-ink">分析控制台</h1>
+          <span className="grid h-9 w-9 place-items-center rounded-panel bg-brand-soft text-brand">
+            <BarChart3 className="h-5 w-5" />
+          </span>
+          <h1 className="text-title font-semibold tracking-tight text-ink">分析控制台</h1>
         </div>
         <div className="rounded-panel border border-danger bg-danger-soft p-4 text-small text-danger">
           加载失败：{error}
@@ -201,14 +207,16 @@ export function AnalyticsView() {
   const toolMax = data.by_tool.reduce((m, s) => Math.max(m, s.count), 0);
 
   return (
-    <div className="min-h-0 flex-1 overflow-y-auto p-6">
+    <div className="min-h-0 flex-1 overflow-y-auto da-page">
       {/* Header + tabs + range switcher */}
       <div className="mb-6 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div className="flex items-center gap-3">
-          <BarChart3 className="h-6 w-6 text-brand" />
-          <h1 className="text-title font-semibold text-ink">分析控制台</h1>
+          <span className="grid h-9 w-9 place-items-center rounded-panel bg-brand-soft text-brand">
+            <BarChart3 className="h-5 w-5" />
+          </span>
+          <h1 className="text-title font-semibold tracking-tight text-ink">分析控制台</h1>
           {/* Tab bar */}
-          <div className="ml-4 flex items-center gap-1 rounded-control border border-brand-border bg-paper p-0.5">
+          <div className="ml-4 flex items-center gap-1 rounded-control border border-rule bg-canvas p-0.5">
             {(Object.keys(TAB_LABELS) as TabKey[]).map((k) => (
               <button
                 key={k}
@@ -226,7 +234,7 @@ export function AnalyticsView() {
           </div>
         </div>
         {/* Range switcher */}
-        <div className="flex items-center gap-1 rounded-control da-card p-0.5">
+        <div className="flex items-center gap-1 rounded-control border border-rule bg-canvas p-0.5">
           {(["24h", "7d", "30d"] as TimeRange[]).map((r) => (
             <button
               key={r}

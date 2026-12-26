@@ -12,7 +12,7 @@ from typing import Literal
 
 PromptName = Literal[
     "system", "context", "planner", "executor", "analyst", "reflection", "reporter", "reviewer",
-    "persona",
+    "persona", "loop",
 ]
 
 _PROMPT_DIR = pathlib.Path(__file__).parent / "data_analyst"
@@ -22,6 +22,8 @@ _VALID = {
     # 人设层：身份 / 判断准则 / 工作流程 / 交付标准。与 system.md 的分工见 persona.md §9。
     # 常驻注入（很短，~3.5k 字符），方法细节仍按需从 SKILL.md 的 references/ 加载。
     "persona",
+    # 模型驱动单循环的专属操作规则（工具协议 / 并行 / 上下文压缩 / 交付契约）。
+    "loop",
 }
 
 

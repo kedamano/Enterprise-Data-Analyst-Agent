@@ -38,6 +38,8 @@
 
 ## 🔥 News
 
+- **[2026.12]**: **DA Console UI 重构 + P0 分析闭环** — 可折叠标签侧栏、统一页面壳与报告/计划/假设账本；语义口径可解释/可纠正、点踩与口径纠正可回流评测、分析计划可编辑后通过 `plan_override` 重跑。
+- **[2026.12]**: **Harness 2.0** — the model-driven loop now runs on the full analyst methodology (`system.md` + `loop.md`), executes independent tool calls in parallel, compacts/archives long tool history with `read_archive` read-back, tracks long tasks with `update_todo`, loads skills progressively with `load_skill`, delegates isolated sub-tasks with `delegate_task`, and runs an independent Goal Judge before delivery. The console shows the live todo checklist.
 - **[2026.12]**: DeepAnalyze-inspired tools landed — `data_prep` (autonomous data preparation) and `parse_semi_structured` (JSON / XML / YAML → tables), plus PDF report export (`weasyprint` / `xhtml2pdf` dual backends).
 - **[2026.12]**: Model-driven **agent loop** is now the default entry — the LLM picks the next tool each step; the fixed six-node pipeline remains as a compatible fallback.
 - **[2026.12]**: **Tool registry + hook system** shipped. Adding a tool is a one-line registration; audit, DLP, and large-output trimming now live behind hook points instead of hard-coded nodes.
@@ -52,6 +54,49 @@
 <p align="center" width="100%">
 Ask a business question; the agent plans, queries, analyzes, and delivers a grounded report.
 </p>
+
+<p align="center">
+  <img src="docs/assets/screenshots/01-welcome.png" alt="DA Console 工作台首页：可折叠标签侧栏、能力卡、快速入口与示例问题" width="100%" />
+</p>
+
+**工作台首页** — 可折叠标签侧栏、能力卡、真实资产入口与示例问题；底部是支持附件、技能注入和快捷键的输入区。
+
+<table>
+  <tr>
+    <td width="50%">
+      <img src="docs/assets/screenshots/02-analysis-report.png" alt="分析报告、口径与假设账本" />
+      <br />
+      <sub><b>口径与假设账本</b> — 展示命中指标、单位/粒度/期间、维护人与版本，可内联纠正口径。</sub>
+    </td>
+    <td width="50%">
+      <img src="docs/assets/screenshots/03-plan-editor.png" alt="可编辑分析计划" />
+      <br />
+      <sub><b>可编辑分析计划</b> — 修改步骤目标/工具、增删步骤后按新计划重跑。</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%">
+      <img src="docs/assets/screenshots/04-datasources.png" alt="数据源管理页" />
+      <br />
+      <sub><b>数据源</b> — 只读接入业务数据库，统一页头、卡片与空态。</sub>
+    </td>
+    <td width="50%">
+      <img src="docs/assets/screenshots/05-knowledge.png" alt="知识库管理页" />
+      <br />
+      <sub><b>知识库</b> — 指标口径、业务规则与文档入库，供智能体检索取证。</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%">
+      <img src="docs/assets/screenshots/06-analytics.png" alt="分析控制台" />
+      <br />
+      <sub><b>分析控制台</b> — 运行统计、阶段耗时、工具调用分布与最近运行。</sub>
+    </td>
+    <td width="50%">
+      <sub>截图来自本地 mock 模型 + 示例 SQLite 数据源；真实模型与数据源接入后界面一致。</sub>
+    </td>
+  </tr>
+</table>
 
 - Clone this repo, configure any OpenAI-compatible endpoint, and run:
     ```bash
@@ -158,6 +203,22 @@ Tools and cross-cutting concerns are no longer scattered across nodes:
 - `app/core/harness/hooks.py` — hook events for audit, DLP, large-output trimming, etc.
 - `app/core/agents/data_analyst/goal_judge.py` — independent stop judge
 - `app/core/agents/data_analyst/subagent.py` — sub-agent delegation with isolated context
+
+### Harness 2.0 (Claude Code / Alma-inspired)
+
+`app/core/harness/loop_runtime.py` turns the loop from a thin tool dispatcher into a
+full analysis harness:
+
+| Capability | What changed |
+|---|---|
+| **Real analyst prompt** | The loop now runs on `system.md` + `loop.md` + security clause, plus compact context, selected skills, todo list and cross-session memory. It no longer relies on a one-paragraph instruction. |
+| **Parallel tool calls** | Independent data tools returned in one model turn run concurrently (`ThreadPoolExecutor`), while orchestration/control tools stay ordered and results are persisted in model order. |
+| **Context compaction + archive** | Old/large tool results become compact digests; full payloads are archived by content hash and can be read back with `read_archive`. Compaction is disclosed in the prompt and metadata. |
+| **Todo tracking** | `update_todo` maintains a visible checklist; plans seed it automatically. The console renders the live checklist above the report. |
+| **Progressive skills** | The system prompt lists available skills; `load_skill` loads a skill body on demand, avoiding full-catalog prompt bloat. |
+| **Isolated delegation** | `delegate_task` exposes the sub-agent runtime as a loop tool, with a focused brief and evidence slice. |
+| **Goal Judge gate** | When enabled, an independent judge reviews goal coverage before `submit_report`; an unsatisfied verdict adds one bounded evidence round with explicit next objectives. |
+| **Structured delivery** | `submit_report` accepts optional `key_findings`, `limitations` and `confidence`, folded into `state.analysis` for grounding and the acceptance gate. |
 
 ### Enterprise Guardrails
 
@@ -311,6 +372,10 @@ Selected flags from `app/config.py`:
 | Flag | Default | Description |
 |---|---|---|
 | `AGENT_LOOP_ENABLED` | `true` | Model-driven agent loop |
+| `AGENT_LOOP_PARALLEL_TOOLS_ENABLED` | `true` | Run independent tool calls from one turn concurrently |
+| `AGENT_LOOP_CONTEXT_COMPACT_ENABLED` | `true` | Compact/archive long tool history with `read_archive` |
+| `AGENT_LOOP_TODO_ENABLED` | `true` | Todo checklist (`update_todo`) for long analyses |
+| `AGENT_LOOP_SKILLS_ENABLED` | `true` | Progressive skill loading (`load_skill`) |
 | `HARNESS_HOOKS_ENABLED` | `false` | Hook system |
 | `TOOL_REGISTRY_EXTENSIONS_ENABLED` | `false` | Declarative tool registry extensions |
 | `GOAL_JUDGE_ENABLED` | `false` | Independent goal judge |
@@ -379,7 +444,8 @@ app/
 │   │   └── report_viz.py           # structured visualization reports
 │   ├── harness/
 │   │   ├── tool_registry.py        # declarative tool registry
-│   │   └── hooks.py                # hook system
+│   │   ├── hooks.py                # hook system
+│   │   └── loop_runtime.py         # loop prompt / compaction / todos / skills / delegation
 │   ├── grounding.py                # numeric grounding
 │   ├── tools/                      # SQL / Python / viz / data_prep / parse
 │   ├── security/                   # permissions / DLP / audit / HITL

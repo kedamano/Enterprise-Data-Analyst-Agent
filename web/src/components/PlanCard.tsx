@@ -82,12 +82,15 @@ export function PlanCard({
   const { done, finished } = progressOf(events, plan.workflow.length);
 
   return (
-    <div className="da-card px-3 py-2.5 text-small">
-      <div className="mb-2 flex flex-wrap items-center gap-2">
-        <span className="inline-flex items-center gap-1 text-brand">
-          <Bot className="h-4 w-4" /> 任务识别
+    <div className="mb-3 rounded-panel border border-rule bg-paper px-3.5 py-3 text-small shadow-[var(--shadow-card)]">
+      <div className="mb-2.5 flex flex-wrap items-center gap-2">
+        <span className="inline-flex items-center gap-1.5 font-medium text-ink-2">
+          <span className="grid h-6 w-6 place-items-center rounded-control bg-brand-soft text-brand">
+            <Bot className="h-3.5 w-3.5" />
+          </span>
+          任务识别
         </span>
-        <span className="rounded-control border border-brand-border-strong bg-brand-soft px-2 py-0.5 font-medium text-brand">
+        <span className="rounded-control border border-brand-border bg-brand-soft px-2 py-0.5 text-micro font-medium text-brand">
           {label}
         </span>
         <span className="ml-auto flex flex-wrap gap-1">

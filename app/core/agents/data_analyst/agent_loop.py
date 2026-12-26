@@ -25,16 +25,32 @@ hook、重试、审计、上下文裁剪全部生效。本模块只负责"让模
 """
 from __future__ import annotations
 
+import contextvars
 import logging
 import json
 import re
 import time
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Callable, Optional
 
 from ....config import get_settings
 from .state import AgentState
-from ..harness.capability import (
+from ...harness.capability import (
     RunTrajectory, validate_finish_reason, get_tool_registry,
+)
+from ...harness.loop_runtime import (
+    LOOP_CONTROL_TOOLS,
+    READ_ARCHIVE_TOOL,
+    build_loop_system_prompt,
+    compact_tool_history,
+    evidence_digest,
+    loop_control_schemas,
+    render_archive_reads,
+    render_loaded_skills,
+    render_subagent_results,
+    render_todos,
+    run_loop_control,
+    seed_todos_from_plan,
 )
 from ....core.context_engineering import (
     ContextBuilder, ArchiveStore, preview, archive_tool_result,
@@ -140,48 +156,72 @@ def _available_tools(state: AgentState) -> list[str]:
     return names
 
 
-def _openai_tools(tool_names: list[str]) -> list[dict[str, Any]]:
-    """把工具 spec + 编排工具转成协议层 ``tools=[...]``；末尾追加 submit_report。"""
+def _openai_tools(tool_names: list[str], *, include_delegate: bool = False) -> list[dict[str, Any]]:
+    """把工具 spec + 编排工具 + 循环控制工具转成协议层 ``tools=[...]``。"""
     from ....core.tools.specs import TOOL_SPECS
 
     out: list[dict[str, Any]] = []
+    seen: set[str] = set()
+
+    def _add(name: str, description: str, parameters: dict[str, Any]) -> None:
+        if name in seen:
+            return
+        seen.add(name)
+        out.append({
+            "type": "function",
+            "function": {
+                "name": name,
+                "description": description[:400],
+                "parameters": parameters,
+            },
+        })
+
     for name in tool_names:
         spec = TOOL_SPECS.get(name)
         if spec is None:
             continue
-        schema = spec.input_schema or {"type": "object", "properties": {}}
-        out.append({
-            "type": "function",
-            "function": {
-                "name": name,
-                "description": (spec.description or "")[:400],
-                "parameters": schema,
-            },
-        })
+        _add(name, spec.description or "", spec.input_schema or {"type": "object", "properties": {}})
+
     for name in ORCHESTRATION_TOOLS:
         sch = _ORCH_SCHEMAS[name]
-        out.append({
-            "type": "function",
-            "function": {
-                "name": name,
-                "description": sch["description"],
-                "parameters": sch["parameters"],
-            },
-        })
-    out.append({
-        "type": "function",
-        "function": {
-            "name": FINISH_TOOL,
-            "description": "交付最终分析报告并结束循环。所有工具调用完毕后必须调用本工具。",
-            "parameters": {
-                "type": "object",
-                "properties": {
-                    "report": {"type": "string", "description": "完整的中文 Markdown 分析报告"},
+        _add(name, sch["description"], sch["parameters"])
+
+    control_schemas = loop_control_schemas(include_delegate=include_delegate)
+    try:
+        _settings = get_settings()
+        if not getattr(_settings, "agent_loop_todo_enabled", True):
+            control_schemas.pop("update_todo", None)
+        if not getattr(_settings, "agent_loop_skills_enabled", True):
+            control_schemas.pop("load_skill", None)
+        if not getattr(_settings, "agent_loop_context_compact_enabled", True):
+            control_schemas.pop("read_archive", None)
+    except Exception:
+        pass
+    for name, sch in control_schemas.items():
+        _add(name, sch["description"], sch["parameters"])
+
+    _add(
+        FINISH_TOOL,
+        "交付最终分析报告并结束循环。所有工具调用完毕后必须调用本工具。",
+        {
+            "type": "object",
+            "properties": {
+                "report": {"type": "string", "description": "完整的中文 Markdown 分析报告"},
+                "key_findings": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "可选：关键发现短句列表，写入结构化分析供溯源与质量门禁使用",
                 },
-                "required": ["report"],
+                "limitations": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "可选：数据质量、口径与证据缺口",
+                },
+                "confidence": {"type": "number", "description": "可选：整体置信度 0-1"},
             },
+            "required": ["report"],
         },
-    })
+    )
     return out
 
 
@@ -252,6 +292,12 @@ def _run_orchestration(name: str, state: AgentState,
 
     if name == ORCH_PLAN:
         _graph.run_planner(state)
+        # HARNESS/02：计划生成后自动播种任务清单（模型可用 update_todo 更新）。
+        try:
+            if getattr(get_settings(), "agent_loop_todo_enabled", True):
+                seed_todos_from_plan(state)
+        except Exception:
+            pass
         # DELIVERY-GATE/01：REPLAN 被退回后重新规划 = 新一轮分析，旧的反思结论
         # 已过期。若不重置，交付门禁每轮读到同一份旧 REPLAN，循环空转到迭代耗尽。
         # replan_count 由 run_reflection 维护（额度），这里只清结论与编排轨迹。
@@ -696,6 +742,95 @@ def _note_reflection_gate(state: AgentState) -> None:
     state.status = "EXECUTE" if state.status == "FAILED" else state.status
 
 
+def _goal_judge_gate(state: AgentState) -> str:
+    """Independent goal judge before delivery (anti early-stopping).
+
+    Returns ``"proceed"`` or ``"replan"``.  Disabled by default; fail-open on
+    any judge error.  The judge sees only the goal + findings digest, never the
+    full report, so it cannot be talked into accepting a polished non-answer.
+    """
+    settings = get_settings()
+    if not getattr(settings, "goal_judge_enabled", False) or settings.use_mock_llm:
+        return "proceed"
+    try:
+        from .goal_judge import judge_goal, should_replan_from_judge
+
+        verdict = judge_goal(state)
+        if verdict is None:
+            return "proceed"
+        state.metadata["goal_judge_last"] = (
+            verdict.model_dump() if hasattr(verdict, "model_dump") else dict(verdict)
+        )
+        should, why = should_replan_from_judge(state, verdict)
+        if not should:
+            return "proceed"
+        used = int(state.metadata.get("goal_judge_replans", 0) or 0) + 1
+        state.metadata["goal_judge_replans"] = used
+        state.metadata["goal_judge_replan_reason"] = why
+        state.metadata["goal_judge_next_objectives"] = list(
+            getattr(verdict, "next_objectives", None) or []
+        )
+        logger.info("agent loop 交付前 Goal Judge 判未达成，追加第 %d 轮取证：%s", used, why)
+        return "replan"
+    except Exception as exc:  # noqa: BLE001 — judge failure must not block delivery
+        logger.warning("goal judge gate failed (fail-open): %s", exc)
+        state.metadata["goal_judge_error"] = str(exc)[:300]
+        return "proceed"
+
+
+def _apply_submit_metadata(state: AgentState, args: dict[str, Any]) -> None:
+    """Fold optional structured fields from submit_report into state.analysis.
+
+    The report remains the primary deliverable; these fields let the model
+    supply structured findings/limitations without a second analyst call, so
+    grounding and the acceptance gate see the same claims the report makes.
+    """
+    try:
+        from .state import AnalysisResult, Finding
+
+        analysis = state.analysis if state.analysis is not None else AnalysisResult()
+        existing = {str(f.finding) for f in analysis.findings}
+        raw_conf = args.get("confidence")
+        try:
+            confidence = max(0.0, min(1.0, float(raw_conf))) if raw_conf is not None else 0.7
+        except (TypeError, ValueError):
+            confidence = 0.7
+        for item in (args.get("key_findings") or []):
+            if isinstance(item, dict):
+                text = str(item.get("finding") or item.get("text") or "").strip()
+            else:
+                text = str(item or "").strip()
+            text = text[:300]
+            if text and text not in existing:
+                analysis.findings.append(Finding(finding=text, confidence=confidence))
+                existing.add(text)
+        for item in (args.get("limitations") or []):
+            text = str(item or "").strip()[:300]
+            if text and text not in analysis.limitations:
+                analysis.limitations.append(text)
+        state.analysis = analysis
+        if raw_conf is not None:
+            state.metadata["agent_loop_submit_confidence"] = confidence
+    except Exception as exc:  # noqa: BLE001 — structured fold is best-effort
+        logger.debug("submit_report structured fold failed (ignored): %s", exc)
+
+
+def _persist_ace_experience(state: AgentState, title: str) -> None:
+    """Best-effort self-evolving experience write (never blocks delivery)."""
+    try:
+        _ACE_STORE.add(
+            title=title,
+            content=state.report or "",
+            source_trace=[
+                tr.model_dump() if hasattr(tr, "model_dump") else tr
+                for tr in state.tool_results
+            ],
+            status="pending",
+        )
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("ACE 经验持久化异常（忽略）: %s", exc)
+
+
 def run_agent_loop(
     state: AgentState,
     on_step: Optional[Callable[[AgentState], None]] = None,
@@ -721,22 +856,42 @@ def run_agent_loop(
     if not hasattr(llm, "complete_with_tools"):
         return None
 
+    # HARNESS/02：用完整分析师方法论 + 循环操作规则组装 system prompt，
+    # 而不是一段极简指令。技能目录/上下文/任务清单/长期记忆按需附加（fail-open）。
+    try:
+        system_prompt = build_loop_system_prompt(state)
+    except Exception as exc:  # noqa: BLE001 — prompt assembly must never block analysis
+        logger.warning("loop system prompt assembly failed (fallback): %s", exc)
+        system_prompt = _SYSTEM
+    if not system_prompt or not system_prompt.strip():
+        system_prompt = _SYSTEM
+
     # 运行轨迹记录（agent-loop-run §I.5）：runs/<时间戳>/ 下保存 answer.md + messages.json
     trajectory = RunTrajectory() if _TRAJECTORY_ENABLED else None
     if trajectory is not None:
         trajectory.append({
             "role": "system",
-            "content": _SYSTEM,
+            "content": system_prompt,
             "ts": time.time(),
         })
 
+    try:
+        if getattr(settings, "agent_loop_todo_enabled", True):
+            seed_todos_from_plan(state)
+    except Exception:
+        pass
+
     tool_names = _available_tools(state)
-    tools = _openai_tools(tool_names)
+    include_delegate = bool(getattr(settings, "subagent_delegation_enabled", False))
+    tools = _openai_tools(tool_names, include_delegate=include_delegate)
     if not tools:
         return None
 
     max_iter = int(getattr(settings, "agent_loop_max_iterations", 24) or 24)
     repeat_guard = int(getattr(settings, "agent_loop_repeat_guard", _REPEAT_GUARD_DEFAULT) or 0)
+    parallel_enabled = bool(getattr(settings, "agent_loop_parallel_tools_enabled", True))
+    max_parallel = max(1, int(getattr(settings, "agent_loop_max_parallel_tools", 4) or 4))
+    compact_enabled = bool(getattr(settings, "agent_loop_context_compact_enabled", True))
     # PIPELINE-WALL/02：单循环同样受整条流水线墙钟总熔断约束。
     # 真实事故：qoder/auto 在 q_category_orders 上 reflection↔analyst 反复重跑，
     # 24 轮 × ~90s ≈ 36 分钟，远超 pipeline_wall_deadline_s(900)。graph 六节点路径
@@ -818,10 +973,23 @@ def run_agent_loop(
                         trajectory.persist()
                     return state
             state.metadata["agent_loop_iteration"] = i
+            # HARNESS/02：上下文压缩——旧/大工具结果压成摘要并归档，最近结果保留样本；
+            # 压缩诊断写入 metadata（降级可见），模型可用 read_archive 回读完整内容。
+            if compact_enabled:
+                try:
+                    tool_history, compaction_diag = compact_tool_history(state)
+                    state.metadata["agent_loop_context_compaction"] = compaction_diag
+                except Exception as exc:  # noqa: BLE001 — compaction failure falls back to raw
+                    logger.debug("tool history compaction failed (fallback): %s", exc)
+                    tool_history, compaction_diag = _render_history(state), None
+            else:
+                tool_history, compaction_diag = _render_history(state), None
             task_context = {
                 "goal": goal,
+                "objective": (getattr(state.context, "objective", "") if state.context else "")
+                or state.user_query,
                 "user_query": state.user_query,
-                "tool_history": _render_history(state),
+                "tool_history": tool_history,
                 # ORCH/01：编排工具调用轨迹（make_plan/execute_plan/... 已调过哪些）。
                 # 编排不进 tool_results，mock 脚本据此判断"下一档该挂哪个"。
                 "orch_history": _render_orch_history(state),
@@ -832,10 +1000,45 @@ def run_agent_loop(
                 "max_replans": int(getattr(state, "max_replans", 2) or 2),
                 "reflection_decision": _reflection_decision_value(state),
                 "instruction": (
-                    "根据历史工具结果，决定下一步：继续调用某个工具收集证据，"
+                    "根据历史工具结果，决定下一步：继续调用一个或多个工具收集证据，"
                     f"或调用 {FINISH_TOOL} 交付最终报告。"
                 ),
             }
+            # HARNESS/02：任务清单 / 已加载技能 / 子 agent 结论 / 证据摘要。
+            try:
+                todos_text = render_todos(state)
+                if todos_text:
+                    task_context["todos"] = todos_text
+                loaded_skills = render_loaded_skills(state)
+                if loaded_skills:
+                    task_context["loaded_skills"] = loaded_skills
+                subagent_text = render_subagent_results(state)
+                if subagent_text:
+                    task_context["subagent_results"] = subagent_text
+                archive_text = render_archive_reads(state)
+                if archive_text:
+                    task_context["archive_reads"] = archive_text
+                digest = evidence_digest(state)
+                if digest:
+                    task_context["evidence_digest"] = digest
+                    state.metadata["agent_loop_evidence_digest"] = digest
+                if compaction_diag and compaction_diag.get("compacted"):
+                    task_context["context_compaction"] = {
+                        "note": (
+                            "旧/大工具结果已压缩以适配上下文；完整内容可用 "
+                            f"{READ_ARCHIVE_TOOL} 按 archive_key 回读。"
+                        ),
+                        "omitted": compaction_diag.get("omitted", 0),
+                        "archived_keys": compaction_diag.get("archived_keys", []),
+                    }
+                if state.metadata.get("goal_judge_replan_reason"):
+                    task_context["goal_judge_feedback"] = {
+                        "reason": state.metadata.get("goal_judge_replan_reason"),
+                        "next_objectives": state.metadata.get("goal_judge_next_objectives") or [],
+                        "note": "独立目标判官认为证据尚未充分回答目标；请针对缺口补充取证后再交付。",
+                    }
+            except Exception as exc:  # noqa: BLE001 — context enrichment is best-effort
+                logger.debug("loop context enrichment failed (ignored): %s", exc)
             # 收敛护栏：上一轮刚触发重复工具提示 → 把纠偏指令与"该工具本轮不可用"
             # 注入上下文，明确告诉模型换路或直接交付（纯靠历史它没收敛）。
             if disabled_tool:
@@ -896,7 +1099,7 @@ def run_agent_loop(
             #    不静默丢弃依据。
             try:
                 essential_msgs = [
-                    {"role": "system", "content": _SYSTEM},
+                    {"role": "system", "content": system_prompt},
                     {"role": "system", "content": json.dumps(task_context, ensure_ascii=False)},
                     {"role": "user", "content": state.user_query},
                 ]
@@ -939,7 +1142,7 @@ def run_agent_loop(
                 state.metadata["agent_loop_convergence_tail"] = {
                     "iteration": i, "remaining": max_iter - i + 1}
                 logger.info("agent loop 第 %d 轮：临近上限且已有数据，收敛到分析/复核/交付", i)
-            result = _decide(_SYSTEM, user, turn_tools, iteration=i)
+            result = _decide(system_prompt, user, turn_tools, iteration=i)
             calls = result.get("tool_calls") or []
             content = result.get("content") or ""
             finish_reason = result.get("finish_reason")
@@ -986,6 +1189,10 @@ def run_agent_loop(
                         _note_reflection_gate(state)
                         state.metadata["agent_loop_content_held_for_replan"] = True
                         continue
+                    if _goal_judge_gate(state) == "replan":
+                        _note_reflection_gate(state)
+                        state.metadata["agent_loop_content_held_for_replan"] = True
+                        continue
                     state.report = content
                     state.status = "REPORT"
                     state.metadata["agent_loop"] = {"iterations": i, "ended": "content"}
@@ -1001,22 +1208,39 @@ def run_agent_loop(
                     trajectory.persist()
                 return state
 
-            # 每轮只执行第一个 tool_call（单循环语义：一步一决策）
-            call = calls[0]
-            name = call.get("name", "")
-            args = call.get("arguments") or {}
-            if not isinstance(args, dict):
-                args = {}
+            # HARNESS/02：一轮可返回多个 tool_call。独立数据工具并发执行（Claude Code
+            # 式并行读），编排/控制工具按序执行（它们原地改 state），submit_report 最后处理。
+            normalized: list[tuple[int, dict[str, Any], str, dict[str, Any]]] = []
+            for idx, raw_call in enumerate(calls):
+                if not isinstance(raw_call, dict):
+                    continue
+                cname = str(raw_call.get("name") or "")
+                cargs = raw_call.get("arguments") or {}
+                if not isinstance(cargs, dict):
+                    cargs = {}
+                normalized.append((idx, raw_call, cname, cargs))
 
-            if not name:
-                # 端点吞名且推断失败：不派发（否则记一条 "未知工具" 失败结果，污染
-                # 工具成功率并让模型以为工具坏了）。但必须让历史"变"——否则上下文
-                # 一字不差，模型会原地重复同一个空名调用直到迭代耗尽（真实 minimax
-                # 冒烟实测连续 5 次）。记一条编排历史标记 + 下一轮显式恢复提示。
+            named = [x for x in normalized if x[2]]
+            unnamed = [x for x in normalized if not x[2]]
+
+            if unnamed:
+                # 端点吞名且推断失败：不派发成失败工具；记录跳过并让下一轮提示可用工具。
                 available = [t["function"]["name"] for t in turn_tools]
-                # 熔断：推理模型偶发"空名 + 空 content"病态输出，每轮一次完整 LLM 调用
-                # （reasoning 慢，~40s/次）纯空转。连续 N 次即认定模型不可控地空转：
-                # 有真实数据行 → 立即 best-effort 交付，没数据 → FAILED，不再耗尽预算。
+                skipped = state.metadata.setdefault("agent_loop_skipped_unnamed", [])
+                skipped.append(i)
+                state.metadata.setdefault("agent_loop_orch_calls", []).append(
+                    f"skipped_unnamed_call#{i}"
+                )
+                state.metadata["agent_loop_unresolved_call"] = {
+                    "iteration": i, "available": available,
+                }
+                logger.info(
+                    "agent loop 第 %d 轮：%d 个 tool_call 无工具名，已跳过",
+                    i, len(unnamed),
+                )
+
+            if not named:
+                # 全部空名：沿用熔断逻辑（连续 N 次空转 → best-effort / FAILED）。
                 unnamed_streak = state.metadata.get("agent_loop_unnamed_streak", 0) + 1
                 state.metadata["agent_loop_unnamed_streak"] = unnamed_streak
                 breaker = int(getattr(settings, "agent_loop_unnamed_breaker", 3) or 0)
@@ -1047,97 +1271,131 @@ def run_agent_loop(
                         trajectory.set_final(state.report or "", "unnamed_breaker")
                         trajectory.persist()
                     return state
-                state.metadata["agent_loop_unresolved_call"] = {
-                    "iteration": i, "available": available,
-                }
-                skipped = state.metadata.setdefault("agent_loop_skipped_unnamed", [])
-                skipped.append(i)
-                state.metadata.setdefault("agent_loop_orch_calls", []).append(
-                    f"skipped_unnamed_call#{i}"
-                )
-                logger.info(
-                    "agent loop 第 %d 轮：tool_call 无工具名，已跳过并将在下一轮提示可用工具",
-                    i,
-                )
                 continue
 
             # 一旦拿到合法工具名，清空空转计数（熔断只针对"连续"空转）。
             state.metadata["agent_loop_unnamed_streak"] = 0
 
-            if name == FINISH_TOOL:
+            finish_item = next((x for x in named if x[2] == FINISH_TOOL), None)
+            non_finish = [x for x in named if x[2] != FINISH_TOOL]
+            control_items = [
+                x for x in non_finish
+                if _is_orchestration(x[2]) or x[2] in LOOP_CONTROL_TOOLS
+            ]
+            data_items = [
+                x for x in non_finish
+                if not (_is_orchestration(x[2]) or x[2] in LOOP_CONTROL_TOOLS)
+            ]
+
+            # 1) 编排/控制工具：按模型给出的顺序执行（原地改 state）。
+            for _idx, _call, cname, cargs in control_items:
+                if _is_orchestration(cname):
+                    _run_orchestration(cname, state, on_step=_notify)
+                    _orch_calls = state.metadata.setdefault("agent_loop_orch_calls", [])
+                    _orch_calls.append(cname)
+                    state.metadata["agent_loop_last_orch"] = cname
+                else:
+                    try:
+                        ctrl_result = run_loop_control(cname, cargs, state)
+                    except Exception as exc:  # noqa: BLE001 — control failure is feedback
+                        ctrl_result = {"ok": False, "error": str(exc)[:300]}
+                    state.metadata.setdefault("agent_loop_control_calls", []).append(
+                        {"iteration": i, "tool": cname, "ok": bool(ctrl_result.get("ok"))}
+                    )
+                    state.metadata.setdefault("agent_loop_orch_calls", []).append(cname)
+                    state.metadata["agent_loop_last_orch"] = cname
+
+            # 2) 真实数据工具：独立调用可并发；结果按模型给出的顺序落盘。
+            if data_items:
+                multi = len(data_items) > 1
+                step_ids = [
+                    f"loop_s{i}" if not multi else f"loop_s{i}_{j + 1}"
+                    for j in range(len(data_items))
+                ]
+                if parallel_enabled and multi:
+                    workers = min(max_parallel, len(data_items))
+                    state.metadata["agent_loop_parallel"] = {
+                        "iteration": i,
+                        "tools": [cname for _idx, _call, cname, _args in data_items],
+                        "workers": workers,
+                    }
+                    # 每个任务复制一份 contextvars（RBAC principal / trace 上下文），
+                    # 否则工作线程里 current_principal() 会丢身份，权限门禁误拒。
+                    contexts = [contextvars.copy_context() for _ in data_items]
+                    with ThreadPoolExecutor(max_workers=workers) as pool:
+                        futures = [
+                            pool.submit(
+                                ctx.run, execute_tool, sid, cname, cargs,
+                                session_id=state.session_id,
+                            )
+                            for ctx, sid, (_idx, _call, cname, cargs) in zip(
+                                contexts, step_ids, data_items)
+                        ]
+                        results = [fut.result() for fut in futures]
+                else:
+                    results = [
+                        execute_tool(sid, cname, cargs, session_id=state.session_id)
+                        for sid, (_idx, _call, cname, cargs) in zip(step_ids, data_items)
+                    ]
+
+                for (idx, raw_call, cname, cargs), step_id, tr in zip(
+                        data_items, step_ids, results):
+                    state.tool_results.append(tr)
+                    state.current_step_index = i
+
+                    # agent-loop-run §I.3：工具结果以 role:tool + tool_call_id 关联写回。
+                    call_id = raw_call.get("id") or raw_call.get("tool_call_id") or step_id
+                    if trajectory is not None:
+                        trajectory.append({
+                            "role": "tool",
+                            "tool_call_id": call_id,
+                            "content": json.dumps(
+                                {"status": tr.status, "output": tr.output, "error": tr.error},
+                                ensure_ascii=False,
+                            ),
+                            "tool": tr.tool,
+                            "iteration": i,
+                            "ts": time.time(),
+                        })
+
+                    # 收敛护栏：统计连续同名数据工具；达阈值则提示收敛 + 下一轮临时移除。
+                    if cname == consecutive_tool:
+                        consecutive_count += 1
+                    else:
+                        consecutive_tool, consecutive_count = cname, 1
+                    if repeat_guard > 0 and consecutive_count >= repeat_guard:
+                        disabled_tool = cname
+                        state.metadata["agent_loop_convergence_nudge"] = {
+                            "iteration": i, "tool": cname, "repeat": consecutive_count,
+                        }
+                        logger.info(
+                            "agent loop 第 %d 轮：%s 已连续调用 %d 次，提示收敛并临时禁用该工具",
+                            i, cname, consecutive_count,
+                        )
+                    _notify()
+
+            # 3) 交付：放在本轮其它工具执行之后，保证报告能看到最新证据。
+            if finish_item is not None:
+                _idx, _call, _cname, cargs = finish_item
+                _apply_submit_metadata(state, cargs)
                 if _delivery_reflection_gate(state) == "replan":
                     # 反思要求补证据：不交付半成品，回到循环让模型按 REPLAN 重新取证。
                     _note_reflection_gate(state)
                     logger.info("agent loop 第 %d 轮：交付前 Reflection 判 REPLAN，拦截交付", i)
                     continue
-                state.report = str(args.get("report") or content or "")
+                if _goal_judge_gate(state) == "replan":
+                    _note_reflection_gate(state)
+                    logger.info("agent loop 第 %d 轮：交付前 Goal Judge 判未达成，拦截交付", i)
+                    continue
+                state.report = str(cargs.get("report") or content or "")
                 state.status = "REPORT"
                 state.metadata["agent_loop"] = {"iterations": i, "ended": FINISH_TOOL}
                 if trajectory is not None:
                     trajectory.set_final(state.report, FINISH_TOOL)
                     trajectory.persist()
-                # --- Self-evolving Phase 6 增量：ACE 经验增量（fail-open）---
-                try:
-                    _ACE_STORE.add(
-                        title=f"agent_loop_finish_{state.session_id}_{i}",
-                        content=state.report,
-                        source_trace=[
-                            tr.model_dump() if hasattr(tr, "model_dump") else tr
-                            for tr in state.tool_results
-                        ],
-                        status="pending",
-                    )
-                except Exception as exc:  # noqa: BLE001 — fail-open
-                    logger.debug("ACE 经验持久化异常（忽略）: %s", exc)
-                # -----------------------------------------------------------
+                _persist_ace_experience(state, f"agent_loop_finish_{state.session_id}_{i}")
                 logger.info("agent loop 在第 %d 轮交付报告", i)
                 return state
-
-            if _is_orchestration(name):
-                # ORCH/01：编排工具直接分派到 node 函数（原地改 state）
-                _run_orchestration(name, state, on_step=_notify)
-                _orch_calls = state.metadata.setdefault("agent_loop_orch_calls", [])
-                _orch_calls.append(name)
-                state.metadata["agent_loop_last_orch"] = name
-                continue
-
-            # 真实数据工具调用：走 execute_tool，全部护栏生效
-            step_id = f"loop_s{i}"
-            tr = execute_tool(step_id, name, args, session_id=state.session_id)
-            state.tool_results.append(tr)
-            state.current_step_index = i
-
-            # agent-loop-run §I.3：工具结果以 role:tool + tool_call_id 关联写回，
-            # 供模型下一步决策使用（工具执行完成 ≠ 信息进入上下文，必须实际加入本轮输入）。
-            call_id = call.get("id") or call.get("tool_call_id") or step_id
-            if trajectory is not None:
-                trajectory.append({
-                    "role": "tool",
-                    "tool_call_id": call_id,
-                    "content": json.dumps(
-                        {"status": tr.status, "output": tr.output, "error": tr.error},
-                        ensure_ascii=False,
-                    ),
-                    "tool": tr.tool,
-                    "iteration": i,
-                    "ts": time.time(),
-                })
-
-            # 收敛护栏：统计连续同名数据工具；达阈值则提示收敛 + 下一轮临时移除该工具。
-            if name == consecutive_tool:
-                consecutive_count += 1
-            else:
-                consecutive_tool, consecutive_count = name, 1
-            if repeat_guard > 0 and consecutive_count >= repeat_guard:
-                disabled_tool = name
-                state.metadata["agent_loop_convergence_nudge"] = {
-                    "iteration": i, "tool": name, "repeat": consecutive_count,
-                }
-                logger.info(
-                    "agent loop 第 %d 轮：%s 已连续调用 %d 次，提示收敛并临时禁用该工具",
-                    i, name, consecutive_count,
-                )
-            _notify()
 
         # 迭代耗尽：有真实数据证据 → 兜底交付（分析 + 报告，降级但不"异常终止"）；
         # 完全没有数据证据才判 FAILED。

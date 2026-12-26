@@ -18,7 +18,7 @@ import { Composer } from "@/components/Composer";
 import { ChatMessage } from "@/components/ChatMessage";
 import { useLocalStorage, uid } from "@/lib/storage";
 import { streamAnalyze, isTerminal, uploadAttachments, fetchHealth, ConnectionLostError } from "@/lib/api";
-import type { AgentEvent, HealthInfo } from "@/lib/api";
+import type { AgentEvent, AnalysisPlan, HealthInfo } from "@/lib/api";
 import { AuthError } from "@/lib/api";
 import { AuthCentre } from "@/components/AuthCentre";
 import { useOidcCallbackListener } from "@/lib/oidc";
@@ -201,6 +201,7 @@ export default function App() {
   const [activeId, setActiveId] = useState<string | null>(readConvFromHash);
   // 会话列表默认收起：不再常驻左侧占位，由 rail 的「会话历史」按钮按需展开。
   const [showList, setShowList] = useState(false);
+  const [railCollapsed, setRailCollapsed] = useLocalStorage("da_rail_collapsed_v1", false);
   const [streaming, setStreaming] = useState(false);
   const [docsOpen, setDocsOpen] = useState(false);
   // UI 视图：SPA 单页内切换，与 URL hash 双向绑定（见 readViewFromHash / writeViewToHash）
@@ -266,7 +267,12 @@ export default function App() {
     setConversations([]);
     setActiveId(null);
   }, [setConversations]);
-  const pendingRef = useRef<{ text: string; attachments: Attachment[]; skillIds: string[] } | null>(null);
+  const pendingRef = useRef<{
+    text: string;
+    attachments: Attachment[];
+    skillIds: string[];
+    planOverride?: AnalysisPlan | null;
+  } | null>(null);
 
   const abortRef = useRef<AbortController | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
@@ -388,7 +394,12 @@ export default function App() {
   }, [activeId, conversations, setConversations]);
 
   const send = useCallback(
-    async (text: string, attachments: Attachment[] = [], skillIds: string[] = []) => {
+    async (
+      text: string,
+      attachments: Attachment[] = [],
+      skillIds: string[] = [],
+      planOverride?: AnalysisPlan | null,
+    ) => {
       const convId = ensureActive();
 
       // 清理 previewUrl —— 那是 blob URL，关掉页面就失效，存进 localStorage 也无意义
@@ -487,12 +498,13 @@ export default function App() {
           appendEvent,
           controller.signal,
           skillIds,
+          planOverride,
         );
       } catch (err) {
         if (err instanceof AuthError) {
           // 鉴权失败 → 存待重试参数，重新探一次登录态；未登录时派生门禁自动落到登录页，
           // 用户登录后由 handleAuthed 自动重试本轮（无「跳过」入口）。
-          pendingRef.current = { text, attachments, skillIds };
+          pendingRef.current = { text, attachments, skillIds, planOverride };
           void refreshAuth();
           patchMessage(convId, botMsg.id, (m) => ({
             ...m,
@@ -530,7 +542,7 @@ export default function App() {
   const handleAuthed = useCallback(() => {
     const p = pendingRef.current;
     pendingRef.current = null;
-    if (p) void send(p.text, p.attachments, p.skillIds);
+    if (p) void send(p.text, p.attachments, p.skillIds, p.planOverride);
   }, [send]);
 
   // OIDC callback 页在另一个 tab 写完 token 后通过 CustomEvent 通知主页面
@@ -547,12 +559,14 @@ export default function App() {
     <QueryClientProvider client={queryClient}>
     <ModalProvider>
       <SidebarProvider>
-        <div className="flex h-full w-full overflow-hidden bg-paper text-ink">
+        <div className="flex h-full w-full overflow-hidden bg-canvas text-ink">
           <SideRail
             view={view}
             onNavigate={setView}
             onNew={newConversation}
             onOpenDocs={() => setDocsOpen(true)}
+            collapsed={railCollapsed}
+            onToggleCollapse={() => setRailCollapsed((v) => !v)}
           />
 
           <ConversationList
@@ -577,7 +591,7 @@ export default function App() {
             runtime={runtimeState(health, healthFailed)}
           />
 
-          <main className="relative flex min-w-0 flex-1 flex-col bg-paper">
+          <main className="relative flex min-w-0 flex-1 flex-col bg-paper md:rounded-l-[18px] md:border-l md:border-rule">
             {view !== "chat" ? (
               <div className="min-h-0 flex-1 overflow-hidden">
                 {view === "knowledge" && <KnowledgeView />}
@@ -594,18 +608,21 @@ export default function App() {
             ) : (
               <>
                 {/* 顶部 header：白色 + 细线分隔（h-52px 与会话侧栏头部齐平） */}
-            <header className="flex h-[52px] shrink-0 items-center justify-between border-b border-brand-border bg-paper/80 px-4 backdrop-blur sm:px-5">
-              <div className="flex min-w-0 items-center gap-2.5">
+            <header className="flex h-14 shrink-0 items-center justify-between border-b border-rule bg-paper/90 px-4 backdrop-blur sm:px-6">
+              <div className="flex min-w-0 items-center gap-3">
+                <div className="hidden h-7 w-7 shrink-0 place-items-center rounded-control bg-brand-soft text-brand sm:grid">
+                  <MessagesSquare className="h-4 w-4" />
+                </div>
                 <div className="flex min-w-0 flex-col leading-tight">
-                  <span className="truncate text-body font-semibold text-ink">
+                  <span className="truncate text-small font-semibold text-ink">
                     {active?.title || "数据分析智能体"}
                   </span>
                   <span className="truncate text-micro text-ink-3">
-                    自然语言驱动的数据分析
+                    {active ? "对话分析 · 可追溯的取数与结论" : "自然语言驱动的数据分析"}
                   </span>
                 </div>
               </div>
-              <div className="flex shrink-0 items-center gap-2">
+              <div className="flex shrink-0 items-center gap-1.5">
                 <RuntimeBadge health={health} failed={healthFailed} />
                 {/* 会话历史入口：挂在顶部工具栏，按需展开左侧列表 */}
                 <button
@@ -613,23 +630,25 @@ export default function App() {
                   aria-label={showList ? "收起会话历史" : "会话历史"}
                   title={showList ? "收起会话历史" : "会话历史"}
                   aria-pressed={showList}
-                  className={`inline-flex items-center gap-1.5 rounded-control border px-3 py-1.5 text-small font-medium transition ${
+                  className={`inline-flex h-8 items-center gap-1.5 rounded-control px-2.5 text-small font-medium transition ${
                     showList
-                      ? "border-brand-border bg-paper text-ink"
-                      : "border-transparent bg-transparent text-ink-2 hover:bg-paper hover:text-ink"
+                      ? "bg-brand-soft text-brand-hover"
+                      : "text-ink-2 hover:bg-canvas hover:text-ink"
                   }`}
                 >
-                  <MessagesSquare className="h-4 w-4" /> 会话历史
+                  <MessagesSquare className="h-4 w-4" />
+                  <span className="hidden sm:inline">会话历史</span>
                 </button>
                 <button
                   onClick={newConversation}
-                  className="inline-flex items-center gap-1.5 rounded-control border border-transparent bg-ink px-3 py-1.5 text-small font-medium text-white transition hover:bg-brand-hover"
+                  className="da-btn-secondary h-8 px-3"
                 >
-                  <History className="h-4 w-4" /> 新对话
+                  <History className="h-4 w-4" />
+                  <span className="hidden sm:inline">新对话</span>
                 </button>
                 <button
                   onClick={() => setDocsOpen(true)}
-                  className="grid h-8 w-8 place-items-center rounded-control border border-brand-border bg-paper text-ink-3 transition hover:text-ink"
+                  className="grid h-8 w-8 place-items-center rounded-control text-ink-3 transition hover:bg-canvas hover:text-ink"
                   title="使用文档"
                   aria-label="使用文档"
                 >
@@ -657,30 +676,40 @@ export default function App() {
                     onDataSources={() => setView("datasources")}
                   />
                 ) : (
-                  <div className="mx-auto flex max-w-5xl flex-col gap-4 px-5 pb-8 pt-6">
-                    {active.messages.map((m) => (
-                      <ChatMessage
-                        key={m.id}
-                        message={m}
-                        sessionId={active.id}
-                        onAnswer={(answer) => {
-                          // CLARIFY/01：回答即发下一轮，后端会带着 pending 澄清继续跑
-                          patchMessage(active.id, m.id, (msg) => ({
-                            ...msg,
-                            answered: true,
-                          }));
-                          void send(answer);
-                        }}
-                      />
-                    ))}
+                  <div className="mx-auto flex max-w-4xl flex-col gap-5 px-4 pb-10 pt-7 sm:px-6">
+                    {active.messages.map((m, idx) => {
+                      const prevUser = [...active.messages.slice(0, idx)]
+                        .reverse()
+                        .find((x) => x.role === "user");
+                      return (
+                        <ChatMessage
+                          key={m.id}
+                          message={m}
+                          sessionId={active.id}
+                          question={prevUser?.text}
+                          onAnswer={(answer) => {
+                            // CLARIFY/01：回答即发下一轮，后端会带着 pending 澄清继续跑
+                            patchMessage(active.id, m.id, (msg) => ({
+                              ...msg,
+                              answered: true,
+                            }));
+                            void send(answer);
+                          }}
+                          onRerun={(plan) => {
+                            const q = prevUser?.text || active.title || "重新分析";
+                            void send(q, [], [], plan);
+                          }}
+                        />
+                      );
+                    })}
                   </div>
                 )}
               </div>
             </div>
 
             {/* 底部 composer —— 白底 + 阴影 + 顶部细线（宽度与消息流对齐，避免上下错位） */}
-            <div className="shrink-0 border-t border-brand-border bg-paper/80 px-4 pt-4 pb-3 backdrop-blur sm:px-5">
-              <div className="mx-auto max-w-5xl">
+            <div className="shrink-0 border-t border-rule/80 bg-paper/95 px-4 pb-4 pt-3 backdrop-blur sm:px-6">
+              <div className="mx-auto max-w-4xl">
                 <Composer onSubmit={send} onStop={stop} streaming={streaming} />
               </div>
             </div>

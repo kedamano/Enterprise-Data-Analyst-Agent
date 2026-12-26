@@ -95,10 +95,12 @@ export function DataSourcesView() {
   return (
     <div className="flex h-full min-h-0 flex-col bg-paper">
       {/* 页头 */}
-      <div className="flex h-14 shrink-0 items-center gap-2.5 border-b border-brand-border bg-paper px-6">
-        <Database className="h-5 w-5 text-verified" />
-        <h1 className="text-heading font-semibold text-ink">数据源</h1>
-        <span className="text-small text-ink-3">
+      <div className="da-page-header">
+        <span className="grid h-8 w-8 shrink-0 place-items-center rounded-control bg-verified-soft text-verified">
+          <Database className="h-4 w-4" />
+        </span>
+        <h1>数据源</h1>
+        <span className="hidden text-small text-ink-3 sm:inline">
           数据库连接 · 只读，不会产生写入
         </span>
         <div className="ml-auto flex items-center gap-2">
@@ -115,13 +117,13 @@ export function DataSourcesView() {
           )}
           <button
             onClick={() => setCreating(true)}
-            className="inline-flex items-center gap-1.5 rounded-control bg-brand px-3.5 py-2 text-small font-medium text-white transition hover:bg-brand/90"
+            className="da-brand-btn inline-flex h-9 items-center gap-1.5 px-3.5 text-small font-medium"
           >
             <Plus className="h-4 w-4" /> 新建连接
           </button>
           <button
             onClick={() => void load()}
-            className="grid h-9 w-9 place-items-center rounded-control border border-brand-border text-ink-3 transition hover:bg-brand-soft hover:text-brand-hover"
+            className="grid h-9 w-9 place-items-center rounded-control border border-rule bg-paper text-ink-3 transition hover:border-brand-border hover:bg-brand-soft hover:text-brand-hover"
             title="刷新"
             aria-label="刷新数据源"
           >
@@ -131,7 +133,7 @@ export function DataSourcesView() {
       </div>
 
       <div className="min-h-0 flex-1 overflow-y-auto">
-        <div className="mx-auto w-full max-w-[1200px] px-6 py-6">
+        <div className="da-page">
           {error && (
             <div className="mb-5 flex items-center gap-2.5 rounded-panel border border-danger bg-danger-soft px-4 py-3 text-small text-danger">
               <AlertCircle className="h-4 w-4 shrink-0" /> {error}
@@ -152,8 +154,10 @@ export function DataSourcesView() {
           </div>
 
           {(conns ?? []).length === 0 && !loading ? (
-            <div className="rounded-panel border border-dashed border-brand bg-brand-soft px-6 py-12 text-center">
-              <Plug className="mx-auto h-9 w-9 text-ink-3" />
+            <div className="rounded-panel border border-dashed border-rule-strong bg-canvas/60 px-6 py-14 text-center">
+              <span className="mx-auto grid h-12 w-12 place-items-center rounded-panel border border-rule bg-paper text-ink-3 shadow-[var(--shadow-card)]">
+                <Plug className="h-5 w-5" />
+              </span>
               <p className="mt-3 text-body font-medium text-ink-2">还没有数据源</p>
               <p className="mt-1.5 text-small text-ink-3">
                 点击右上角「新建连接」接入业务数据库（支持 MySQL / PostgreSQL / SQLite），

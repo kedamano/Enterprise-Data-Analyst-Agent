@@ -42,6 +42,9 @@ def _to_response(state) -> AnalyzeResponse:
         report=state.report,
         objective=state.context.objective,
         plan_steps=[s.objective for s in state.plan.steps],
+        plan=state.plan.model_dump() if state.plan and state.plan.steps else None,
+        semantic=(state.metadata or {}).get("semantic_constraint"),
+        assumptions=list(getattr(state.context, "assumptions", None) or []),
         tool_results=[r.model_dump() for r in state.tool_results],
         findings=findings,
         # D51：指标卡（REST 面与 SSE 用同一个归一化函数）
@@ -76,7 +79,7 @@ def _session_id_for(req: AnalyzeRequest) -> str:
 def analyze(req: AnalyzeRequest):
     state = run_analysis(_session_id_for(req), _effective_query(req), req.history,
                          force_full_rerun=req.force_full_rerun, skill_ids=req.skill_ids,
-                         expert_ids=req.expert_ids)
+                         expert_ids=req.expert_ids, plan_override=req.plan_override)
     _record_owner(state.session_id)
     return _to_response(state)
 
@@ -99,7 +102,7 @@ def analyze_async(req: AnalyzeRequest):
     _record_owner(sid)
     task_id = jobs.submit(sid, _effective_query(req), req.history,
                           force_full_rerun=req.force_full_rerun, skill_ids=req.skill_ids,
-                          expert_ids=req.expert_ids)
+                          expert_ids=req.expert_ids, plan_override=req.plan_override)
     return {"task_id": task_id, "session_id": sid, "status": "pending"}
 
 
@@ -233,7 +236,8 @@ def analyze_stream(req: AnalyzeRequest):
             for snap in stream_analysis(sid, _effective_query(req), req.history,
                                         force_full_rerun=req.force_full_rerun,
                                         skill_ids=req.skill_ids,
-                                        expert_ids=req.expert_ids):
+                                        expert_ids=req.expert_ids,
+                                        plan_override=req.plan_override):
                 if stop_event.is_set():
                     break
                 last = snap.tool_results[-1] if snap.tool_results else None
@@ -248,6 +252,13 @@ def analyze_stream(req: AnalyzeRequest):
                     "status": snap.status,
                     "message": _status_message(snap.status),
                     "objective": snap.context.objective,
+                    # P0-1：语义口径解析结果（命中指标/模板/治理元数据）
+                    "semantic": (snap.metadata or {}).get("semantic_constraint") or None,
+                    # P0-3：假设账本（已假设 / 待确认）
+                    "assumptions": list(getattr(snap.context, "assumptions", None) or []),
+                    # P0-3：结构化分析计划（可编辑后通过 plan_override 重跑）
+                    "plan": snap.plan.model_dump()
+                    if getattr(snap, "plan", None) and snap.plan.steps else None,
                     # ROUTE/02：初始阶段透出执行计划供 UI 可视化
                     "intent": snap.intent if snap.status in ("INIT", "UNDERSTAND") else None,
                     "mode": getattr(snap, "mode", None),
@@ -272,6 +283,15 @@ def analyze_stream(req: AnalyzeRequest):
                     # E4/04：质量门禁问题（REFLECT 起可见，FINISH 带全量）
                     "quality_issues": ((snap.metadata or {}).get("gate_issues") or [])
                     if snap.status in ("REFLECT", "REPLAN", "REPORT", "FINISH") else None,
+                    # HARNESS/02：循环任务清单（长任务进度可见）
+                    "todos": ((snap.metadata or {}).get("agent_loop_todos") or None),
+                    # HARNESS/02：上下文压缩诊断（降级可见）
+                    "context_compaction": (
+                        (snap.metadata or {}).get("agent_loop_context_compaction")
+                        if isinstance((snap.metadata or {}).get("agent_loop_context_compaction"), dict)
+                        and (snap.metadata or {}).get("agent_loop_context_compaction", {}).get("compacted")
+                        else None
+                    ),
                     # DEGRADE/01：降级发生时即刻可见（不等最后），FINISH 带明细
                     "degraded": bool((snap.metadata or {}).get("degraded")),
                     "llm_fallbacks": ((snap.metadata or {}).get("llm_fallbacks") or [])

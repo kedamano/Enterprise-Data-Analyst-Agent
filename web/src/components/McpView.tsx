@@ -137,22 +137,24 @@ export function McpView() {
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-paper">
-      <div className="flex h-14 shrink-0 items-center gap-2.5 border-b border-brand-border bg-paper px-6">
-        <ServerCog className="h-5 w-5 text-brand" />
-        <h1 className="text-heading font-semibold text-ink">MCP 服务器</h1>
-        <span className="text-small text-ink-3">
+      <div className="da-page-header">
+        <span className="grid h-8 w-8 shrink-0 place-items-center rounded-control bg-brand-soft text-brand">
+          <ServerCog className="h-4 w-4" />
+        </span>
+        <h1>MCP 服务器</h1>
+        <span className="hidden text-small text-ink-3 sm:inline">
           配置与管理外部 Model Context Protocol 服务器
         </span>
         <div className="ml-auto flex items-center gap-2">
           <button
             onClick={() => setEditing("new")}
-            className="inline-flex items-center gap-1.5 rounded-control bg-brand px-3.5 py-2 text-small font-medium text-white transition hover:bg-brand/90"
+            className="da-brand-btn inline-flex h-9 items-center gap-1.5 px-3.5 text-small font-medium"
           >
             <Plus className="h-4 w-4" /> 添加
           </button>
           <button
             onClick={() => void load()}
-            className="grid h-9 w-9 place-items-center rounded-control border border-brand-border text-ink-3 transition hover:bg-brand-soft hover:text-brand-hover"
+            className="grid h-9 w-9 place-items-center rounded-control border border-rule bg-paper text-ink-3 transition hover:border-brand-border hover:bg-brand-soft hover:text-brand-hover"
             title="刷新"
             aria-label="刷新 MCP 服务器列表"
           >
@@ -162,14 +164,14 @@ export function McpView() {
       </div>
 
       <div className="min-h-0 flex-1 overflow-y-auto">
-        <div className="mx-auto w-full max-w-[1000px] px-6 py-6">
+        <div className="da-page max-w-[1000px]">
           {error && (
             <div className="mb-5 flex items-center gap-2.5 rounded-panel border border-danger bg-danger-soft px-4 py-3 text-small text-danger">
               <AlertCircle className="h-4 w-4 shrink-0" /> {error}
             </div>
           )}
 
-          <div className="mb-5 rounded-panel da-card px-4 py-3 text-small leading-relaxed text-ink-3">
+          <div className="mb-5 rounded-panel border border-rule bg-canvas/60 px-4 py-3 text-small leading-relaxed text-ink-3">
             这里管理的是<b className="text-ink-2">要去连接的外部 MCP 服务器</b>
             （如 context7 / fetch / time）。添加后可「测试连接」并查看它们暴露的工具。
             <br />
@@ -184,8 +186,10 @@ export function McpView() {
           </div>
 
           {(servers ?? []).length === 0 && !loading ? (
-            <div className="rounded-panel border border-dashed border-brand bg-brand-soft px-6 py-12 text-center">
-              <ServerCog className="mx-auto h-9 w-9 text-ink-3" />
+            <div className="rounded-panel border border-dashed border-rule-strong bg-canvas/60 px-6 py-14 text-center">
+              <span className="mx-auto grid h-12 w-12 place-items-center rounded-panel border border-rule bg-paper text-ink-3 shadow-[var(--shadow-card)]">
+                <ServerCog className="h-5 w-5" />
+              </span>
               <p className="mt-3 text-body font-medium text-ink-2">还没有 MCP 服务器</p>
               <p className="mt-1.5 text-small text-ink-3">
                 点击右上角「添加」接入外部 MCP 服务器。stdio 传输需填写启动命令，

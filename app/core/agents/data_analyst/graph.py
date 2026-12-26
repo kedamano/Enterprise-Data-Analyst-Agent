@@ -155,7 +155,8 @@ def _check_budget(state: AgentState, estimated: int = 5000) -> None:
 def _new_state(session_id: str, user_query: str, history: list | None = None,
                force_full_rerun: bool = False,
                skill_ids: list[str] | None = None,
-               expert_ids: list[str] | None = None) -> AgentState:
+               expert_ids: list[str] | None = None,
+               plan_override: dict | None = None) -> AgentState:
     from ....core.attachments import get_attachment_store
     _sid = session_id or ""
     try:
@@ -187,7 +188,33 @@ def _new_state(session_id: str, user_query: str, history: list | None = None,
             state.metadata["expert_ids"] = valid_experts
     except Exception:
         pass  # 专家是增强项，故障不打断主流水线
+    if plan_override:
+        state.metadata["plan_override"] = plan_override
     return state
+
+
+def _apply_plan_override(state: AgentState) -> bool:
+    """P0-3：用户编辑后的计划直接生效，跳过 planner 首次规划。
+
+    只接受合法 PlanModel；解析失败 fail-open 回退正常 planner，并记录原因。
+    """
+    raw = state.metadata.get("plan_override")
+    if not raw:
+        return False
+    try:
+        from .state import PlanModel
+
+        plan = PlanModel.model_validate(raw)
+        if not plan.steps:
+            state.metadata["plan_override_error"] = "empty_plan"
+            return False
+        state.plan = plan
+        state.metadata["plan_override_applied"] = True
+        state.metadata["plan_override_pending"] = True
+        return True
+    except Exception as exc:
+        state.metadata["plan_override_error"] = str(exc)[:300]
+        return False
 
 
 def _attach_skills(state: AgentState, skill_ids: list[str] | None) -> None:
@@ -431,20 +458,22 @@ def _drive_sync(state: AgentState) -> AgentState:
         # CLARIFY/01：澄清是一次对话回合的终点——等用户回答，不进 planner
         return _attach_llm_fallbacks(state)
     _resolve_route(state)
+    _plan_override = _apply_plan_override(state)
     # E3/02：增量查询（"基于上一结果"）必须在单循环之前短路，否则 mode=full
     # 时 run_agent_loop 会抢占 _try_iteration 分支，导致迭代语义（增量执行、
     # 基线数据集演化、口径漂移检测）被模型自主循环吞掉。与 _stream_analysis_inner
     # 的既有顺序（先 _try_iteration 再单循环）保持一致。
-    _it = _try_iteration(state)
-    if _it is not None:
-        return _it
+    if not _plan_override:
+        _it = _try_iteration(state)
+        if _it is not None:
+            return _it
     # AGENTLOOP/01：模型驱动的单循环执行器（可选，默认关）。开启且非 mock 时由模型
     # 每步自主决定调哪个工具，循环到模型 submit_report 交付。关闭 / mock / 故障一律
     # 返回 None → 走下方固定流水线（零影响）。轻模式（sql_only/quick_answer）不抢，
     # 仍走既有轻终端路径。python_code 也是专用路由（模型真写码 → 沙箱验证 → 交付
     # ```python 块），交给 deliver_python_code 而非单循环的通用报告。单循环拥有的是
     # 「full」主分析路径——「模型决定下一步」的价值正是在多步骤业务分析里。
-    if state.mode == "full":
+    if state.mode == "full" and not _plan_override:
         try:
             from ....core.agents.data_analyst.agent_loop import run_agent_loop
             _loop = run_agent_loop(state)
@@ -484,7 +513,10 @@ def _drive_sync(state: AgentState) -> AgentState:
             if ContextCompressor.would_overflow(msgs_proxy, int(max_ctx * get_settings().context_compress_threshold)):
                 state, _ = _compress_context(state)
 
-        state = run_planner(state)
+        if state.metadata.pop("plan_override_pending", False):
+            state.metadata["plan_override_used"] = True
+        else:
+            state = run_planner(state)
         # Dxx Supervisor：复杂问题（>=3 steps / 多维度）尝试拆分并行分析
         # 仅在首次规划时（非 REPLAN）触发，避免重复拆分的开销
         if safety == 1 and _should_supervisor_proxy(state):
@@ -655,7 +687,8 @@ def run_analysis(session_id: str, user_query: str, history: list | None = None,
                  expert_ids: list[str] | None = None,
                  tool_overrides: dict[str, Callable] | None = None,
                  replay_mode: bool = False,
-                 trace_dir: str | pathlib.Path | None = None) -> AgentState:
+                 trace_dir: str | pathlib.Path | None = None,
+                 plan_override: dict | None = None) -> AgentState:
     """Run the full analysis pipeline, emitting a persisted structured trace.
 
     ``tool_overrides`` / ``replay_mode`` 由 replay 与测试工具注入：
@@ -693,14 +726,14 @@ def run_analysis(session_id: str, user_query: str, history: list | None = None,
 
     if _is_conversation:
         state = _new_state(session_id, user_query, history, force_full_rerun, skill_ids,
-                           expert_ids)
+                           expert_ids, plan_override)
         with trace_run(run_id=state.session_id):
             final = terminal_conversation(state)
         _attach_llm_fallbacks(final)
         checkpoint_save(final)  # 可回放/可续跑（best-effort）
         return final
 
-    if _cache_enabled() and not force_full_rerun and session_id and not _is_followup:
+    if _cache_enabled() and not force_full_rerun and session_id and not _is_followup and not plan_override:
         cached = get_cached(session_id, user_query)
         if cached:
             try:
@@ -712,14 +745,14 @@ def run_analysis(session_id: str, user_query: str, history: list | None = None,
                 pass  # 反序列化失败 → 当作未命中
 
     # ---- Semantic 缓存（exact-match 未命中时再走语义）----
-    if _semantic_enabled() and not force_full_rerun and session_id and not _skip_semantic:
+    if _semantic_enabled() and not force_full_rerun and session_id and not _skip_semantic and not plan_override:
         hit = get_semantic(session_id, user_query)
         if hit is not None:
             hit.metadata["cache_key"] = "semantic"
             return hit
 
     state = _new_state(session_id, user_query, history, force_full_rerun, skill_ids,
-                       expert_ids)
+                       expert_ids, plan_override)
     with trace_run(run_id=state.session_id):
         # HOOK/01：UserPromptSubmit 挂点（观测类，不改写 query）。默认关；hook 故障 fail-open。
         if getattr(get_settings(), "harness_hooks_enabled", False):
@@ -787,7 +820,8 @@ _TERMINAL_STATUSES = frozenset({"FINISH", "FAILED", "ERROR", "CLARIFY", "CONTEXT
 def stream_analysis(session_id: str, user_query: str, history: list | None = None,
                     force_full_rerun: bool = False,
                     skill_ids: list[str] | None = None,
-                    expert_ids: list[str] | None = None) -> Iterator[AgentState]:
+                    expert_ids: list[str] | None = None,
+                    plan_override: dict | None = None) -> Iterator[AgentState]:
     """Yield a state snapshot after each node, wrapped in a persisted trace run.
 
     EXPORT/01：流式路径同样必须在终端态落 checkpoint。此前 ``stream_analysis``
@@ -817,7 +851,7 @@ def stream_analysis(session_id: str, user_query: str, history: list | None = Non
     # 而非线程本地槽位。同步路径 ``run_analysis`` 无 yield 边界，本来就正常。
     ctx = contextvars.copy_context()
     inner = _stream_analysis_inner(session_id, user_query, history,
-                                   force_full_rerun, skill_ids, expert_ids)
+                                   force_full_rerun, skill_ids, expert_ids, plan_override)
     try:
         while True:
             try:
@@ -864,7 +898,8 @@ def stream_analysis(session_id: str, user_query: str, history: list | None = Non
 def _stream_analysis_inner(session_id: str, user_query: str, history: list | None = None,
                            force_full_rerun: bool = False,
                            skill_ids: list[str] | None = None,
-                           expert_ids: list[str] | None = None) -> Iterator[AgentState]:
+                           expert_ids: list[str] | None = None,
+                           plan_override: dict | None = None) -> Iterator[AgentState]:
     """Yield a state snapshot after each node, wrapped in a persisted trace run."""
     # 名字对齐同步路径（run_analysis）：本模块的开关叫 semantic_enabled，
     # 只有 response_cache 才叫 enabled。此处曾误写成 enabled → ImportError 直接
@@ -875,7 +910,7 @@ def _stream_analysis_inner(session_id: str, user_query: str, history: list | Non
     # 前端据此立即渲染"对话中"，随后 FINISH 帧带 report 落底。
     if is_conversation_query(user_query):
         state = _new_state(session_id, user_query, history, force_full_rerun, skill_ids,
-                           expert_ids)
+                           expert_ids, plan_override)
         state.status = "INIT"
         # 用独立快照发 INIT 帧：后面 terminal_conversation 会原地改同一个 state，
         # 共用引用会让首帧状态被终态覆盖（下游拿到的 INIT 帧其实已是 FINISH）。
@@ -885,7 +920,7 @@ def _stream_analysis_inner(session_id: str, user_query: str, history: list | Non
         return
 
     # ---- Semantic 缓存（流式入口同样要快）----
-    if _semantic_enabled() and not force_full_rerun and session_id:
+    if _semantic_enabled() and not force_full_rerun and session_id and not plan_override:
         hit = get_semantic(session_id, user_query)
         if hit is not None:
             hit.metadata["cache_key"] = "semantic"
@@ -893,7 +928,7 @@ def _stream_analysis_inner(session_id: str, user_query: str, history: list | Non
             return
 
     state = _new_state(session_id, user_query, history, force_full_rerun, skill_ids,
-                       expert_ids)
+                       expert_ids, plan_override)
     # PIPELINE-WALL/01：与 _drive_sync 一致，起点覆盖 context 段。
     _t0 = time.monotonic()
     with trace_run(run_id=state.session_id):
@@ -901,14 +936,16 @@ def _stream_analysis_inner(session_id: str, user_query: str, history: list | Non
         yield state
         state = run_context(state)
         _resolve_route(state)
+        _plan_override = _apply_plan_override(state)
         yield _attach_llm_fallbacks(state)
         if state.status in ("ERROR", "CLARIFY"):
             # 澄清帧同样要 attach（否则"降级后反问"时降级不可见）
             return
-        _it = _try_iteration(state)
-        if _it is not None:
-            yield _attach_llm_fallbacks(_it)
-            return
+        if not _plan_override:
+            _it = _try_iteration(state)
+            if _it is not None:
+                yield _attach_llm_fallbacks(_it)
+                return
 
         # AGENTLOOP/01：流式路径同样接入模型驱动单循环（与 _drive_sync 一致）。
         # 逐帧进度：run_agent_loop 每执行完一个真实工具回调 on_step，我们把状态
@@ -918,7 +955,7 @@ def _stream_analysis_inner(session_id: str, user_query: str, history: list | Non
         # 关闭 / mock / 故障返回 None → 回落下方固定流水线（零影响）。
         # 与 _drive_sync 同口径：仅 full 主分析路径走单循环。python_code/sql_only/
         # quick_answer 是专用确定性交付路由，不被单循环拦截。
-        if state.mode == "full":
+        if state.mode == "full" and not _plan_override:
             try:
                 from ....core.agents.data_analyst.agent_loop import run_agent_loop
                 import queue as _queue
@@ -996,7 +1033,10 @@ def _stream_analysis_inner(session_id: str, user_query: str, history: list | Non
                 if ContextCompressor.would_overflow(msgs_proxy, int(max_ctx * get_settings().context_compress_threshold)):
                     state, _ = _compress_context(state)
 
-            state = run_planner(state)
+            if state.metadata.pop("plan_override_pending", False):
+                state.metadata["plan_override_used"] = True
+            else:
+                state = run_planner(state)
             yield _attach_llm_fallbacks(state)
             # python_code：模型真写码 → 沙箱验证 → 交付
             if state.mode == "python_code":
@@ -1073,9 +1113,10 @@ def _stream_analysis_inner(session_id: str, user_query: str, history: list | Non
 async def stream_analysis_async(session_id: str, user_query: str, history: list | None = None,
                                 force_full_rerun: bool = False,
                                 skill_ids: list[str] | None = None,
-                                expert_ids: list[str] | None = None) -> AsyncGenerator[AgentState, None]:
+                                expert_ids: list[str] | None = None,
+                                plan_override: dict | None = None) -> AsyncGenerator[AgentState, None]:
     for snap in stream_analysis(session_id, user_query, history, force_full_rerun,
-                                skill_ids, expert_ids):
+                                skill_ids, expert_ids, plan_override):
         yield snap
 
 

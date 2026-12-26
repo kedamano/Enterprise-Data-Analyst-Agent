@@ -2,6 +2,108 @@
 
 注：每一条都能在 `docs/progress/pending-real.md` 或 `docs/progress/eval-*.md` 中找到对应的真跑证据。**没有具体数字的条目标 🟡。**
 
+## D73 (2026-12-26) — P0 纵向切片：口径可纠正 + 反馈回流 + 可编辑分析计划
+
+> 按「最强数据分析师」路线图落地 P0 第一条闭环：让口径可解释/可纠正、
+> 让失败反馈回流评测、让用户能编辑分析计划后重跑。
+
+### 语义口径
+
+- `SemanticMetric` 新增 `owner` / `version` / `updated_at` 治理字段；
+  语义解析结果透出单位/粒度/期间/维护人/版本/命中词/已沉淀口径。
+- 新增 `POST /api/v1/chat/analyze/semantic/correct` 与
+  `GET /api/v1/chat/analyze/semantic/corrections`，用户纠正写入澄清记忆，
+  下次解析优先采用。
+- 修复 `semantic.py` 按值导入 `_default_registry` 的测试隔离问题。
+
+### 反馈回流
+
+- 反馈新增 `correction` 字段（SQLite 自动迁移）；新增
+  `GET /api/v1/feedback/cases` 与 `POST /api/v1/feedback/export-cases`，
+  点踩/纠正/评论案例可导出 JSONL 进入离线评测回归集。
+- 前端 `FeedbackWidget` 在「没帮助」时提供「期望的答案或口径」输入。
+
+### 可编辑计划 + 假设账本
+
+- `AnalyzeRequest` 新增 `plan_override`；同步/流式/异步路径透传，
+  合法计划跳过 planner 首次规划，非法计划 fail-open 回退。
+- `AnalyzeResponse` 与 SSE 帧新增 `semantic` / `assumptions` / `plan`。
+- 前端新增 `AssumptionLedger`（口径与假设账本 + 内联纠正）与
+  `PlanEditor`（编辑步骤/工具、增删步骤、按计划重跑）。
+
+### 验证
+
+- 后端定向：`155 passed, 1 skipped`（含新增 `tests/test_p0_analyst_loop.py` 7 用例）。
+- 前端定向：19 个文件 / 101 用例通过；`npm run build` 通过。
+- 离线 smoke：`plan_override` 生效，`FINISH`，按覆盖计划执行。
+
+## D72 (2026-12-26) — 前端 UI 重构：Linear / Stripe 式企业工作台
+
+> 从专业产品经理视角重做信息架构与视觉系统：可折叠带标签侧栏、统一页面壳、
+> 更克制的色彩与阴影、更清晰的对话/报告层级。保留全部既有可访问名称与测试契约。
+
+### 信息架构
+
+- `SideRail` 从 68px 图标窄栏升级为 **244px 可折叠标签侧栏**（68px 折叠态），
+  按「工作台 / 数据资产 / 扩展能力 / 系统」分组，底部账号区展示姓名与角色；
+  折叠状态持久化到 `localStorage`。
+- 会话历史面板重做：顶部「新对话」入口、分组标题、选中态左侧指示条、
+  空态示例问题、底部模型状态条。
+- 聊天页头统一 56px，展示当前会话标题/副标题、运行状态、会话历史、新对话、文档入口。
+
+### 视觉系统
+
+- `index.css` 令牌刷新：深石板 ink、冷灰 canvas、靛蓝主色、1px 细边框、
+  三档轻阴影、控件 8 / 面板 12 / 卡片 14 圆角；新增 `.da-page`、`.da-page-header`、
+  `.da-btn-secondary`、`.da-btn-ghost`、`.da-kbd`、`.da-grid-bg` 等公共原语。
+- `Welcome`：低对比网格背景、能力卡、快速入口、双列示例问题。
+- `Composer`：16px 圆角输入卡、聚焦光环、方形工具键、快捷键提示、拖拽/附件/技能菜单统一。
+- `ChatMessage` / `Report`：用户气泡、助手头像、报告卡头栏与操作组、执行过程卡、
+  指标卡、任务进度、澄清卡、导出预览统一到同一套边框与层级。
+- 数据源 / 知识库 / 文件库 / 技能 / MCP / 模型供应商 / 分析控制台 / 设置页
+  统一页头、容器宽度、空态与主按钮样式。
+
+### 验证
+
+- `cd web && npm run build` 通过。
+- 定向 vitest：17 个文件 / 96 用例全部通过。
+- 全量 vitest：26 个文件 / 161 用例通过；18 个 `AuthCentre` 既有失败
+  （测试仍按旧双滑块 overlay 断言，当前组件为分屏 tab）未在本次改动范围内。
+
+## D71 (2026-12-26) — Harness 2.0：完整分析师循环 + 并行工具 + 上下文压缩 + 任务清单 + 渐进技能 + 独立判官
+
+> 参考 Claude Code / Alma 等开源 harness 的运行时设计，补齐模型驱动单循环的
+> 关键缺口。全部为增量、fail-open，离线测试覆盖。
+
+### 修复
+
+- `agent_loop.py` 相对导入错误（`..harness.capability` → `...harness.capability`），
+  单循环此前在导入阶段即失败并静默回落固定流水线。
+- 前端缺失 `Logo` 组件导致 `npm run build` 失败；补齐后 `tsc -b && vite build` 通过。
+
+### 新增
+
+- **完整分析师 system prompt**：`loop.md` + `system.md` + 安全条款 + 本轮上下文 /
+  技能目录 / 任务清单 / 长期记忆；不再使用一段极简指令。
+- **并行工具调用**：同一轮多个独立数据工具并发执行（`ThreadPoolExecutor`），
+  编排/控制工具保持顺序，结果按模型顺序落盘；`AGENT_LOOP_PARALLEL_TOOLS_ENABLED`。
+- **上下文压缩 + 归档回读**：旧/大工具结果压成摘要，完整 payload 按内容哈希归档；
+  模型用 `read_archive` 回读，压缩诊断写入 metadata 与 SSE。
+- **任务清单**：`update_todo` 维护长任务进度，计划生成后自动播种；前端
+  `TodoProgress` 实时展示。
+- **渐进式技能加载**：system prompt 只列技能目录，`load_skill` 按需加载正文。
+- **子 agent 委托工具**：`delegate_task` 将隔离上下文的子 agent 暴露给循环。
+- **Goal Judge 交付门禁**：开启后独立判官在 `submit_report` 前复核目标覆盖，
+  未达成时追加一轮有界取证并注入缺口/下一步目标。
+- **结构化交付**：`submit_report` 支持 `key_findings` / `limitations` / `confidence`，
+  回填 `state.analysis` 供溯源与验收门禁使用。
+
+### 测试
+
+- 新增 `tests/test_agent_loop_harness.py`（12 用例）覆盖上述能力；
+  既有 `test_agent_loop.py` / `test_agent_loop_mock.py` / harness 套件零回归。
+- 前端新增 `TodoProgress.test.tsx`；`npm run build` 通过。
+
 ## D70 (2026-11-20) — 企业级加固：SQL AST 校验 / 语义层 / 评测门禁 / 多 Agent 契约 / MCP 接入 / 文档信任修复
 
 > 依据 GitHub 同类项目调研（Agent Skills 规范、TraceGym、agent-reliability-harness、

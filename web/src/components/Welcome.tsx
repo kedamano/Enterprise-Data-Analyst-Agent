@@ -1,4 +1,11 @@
-import { Database, BookOpen, Upload, ShieldCheck } from "@/components/icons";
+import {
+  ArrowUp,
+  BookOpen,
+  Database,
+  ShieldCheck,
+  Sparkles,
+  Upload,
+} from "@/components/icons";
 
 const EXAMPLES = [
   "对比各区域营收表现，识别增长最快的地区",
@@ -33,9 +40,8 @@ const HIGHLIGHTS = [
 
 /**
  * 落地首页（聊天区为空时展示）。
- * 2026-09-15：原「工作台」已被移除，其价值收口到这里——三个快速入口直接打开
- * 真实资产面板（上传文件 / 加知识 / 连数据源），而不是再放一个只读的 vanity 仪表盘。
- * 说明：这里刻意不放「新建分析」——落地页本身已是空白新会话，再放会堆积空会话。
+ * 三个快速入口直接打开真实资产面板（上传文件 / 加知识 / 连数据源），
+ * 不放只读的 vanity 仪表盘，也不放「新建分析」——落地页本身已是空白新会话。
  */
 export function Welcome({
   onPick,
@@ -49,16 +55,20 @@ export function Welcome({
   onDataSources?: () => void;
 }) {
   return (
-    <div className="relative flex h-full flex-col items-center overflow-y-auto bg-paper px-6">
-      {/* 首屏不铺装饰光晕：靛蓝→紫罗兰的径向光晕是生成式界面的公共默认手法，
-          且与「用结构而非装饰传达信息」的原则冲突。留白本身也不该被填满。 */}
+    <div className="relative flex h-full flex-col overflow-y-auto bg-paper px-4 sm:px-6">
+      {/* 低对比网格只做空间锚点，不铺装饰光晕 */}
+      <div
+        aria-hidden
+        className="da-grid-bg pointer-events-none absolute inset-x-0 top-0 h-[420px]"
+      />
 
-      {/* 用 CSS 动画而非 motion 编排：即便动画被中断，内容也不会停留在 opacity:0 */}
-      {/* my-auto：内容比视口矮时垂直居中，消掉落地页下方的大片空白；比视口高时正常滚动 */}
-      <div className="da-fade-up relative z-10 mx-auto my-auto w-full max-w-5xl pb-5 pt-7 text-center">
-        {/* 此处原有一个眉标「Enterprise Data Analyst Agent」，与下方主标题同义重复，已移除。
-            类型标签只在能补充主标题没说的信息时才有存在意义。 */}
-        <h1 className="text-balance text-display font-semibold leading-tight tracking-tight text-ink">
+      <div className="da-fade-up relative z-10 mx-auto my-auto w-full max-w-4xl pb-6 pt-10 text-center">
+        <div className="mx-auto mb-5 inline-flex items-center gap-1.5 rounded-full border border-rule bg-paper px-3 py-1 text-micro font-medium text-ink-2 shadow-[var(--shadow-card)]">
+          <Sparkles className="h-3.5 w-3.5 text-brand" />
+          企业级数据分析工作台
+        </div>
+
+        <h1 className="text-balance text-display font-semibold tracking-tight text-ink">
           数据分析智能体
         </h1>
 
@@ -66,31 +76,31 @@ export function Welcome({
           描述一个业务问题，智能体会自行取数、计算并给出结论，每一步都留下可复核的依据。
         </p>
 
-        {/* 能力说明：三张卡各自对应一个真实资产，不用彩色底衬做区分（它们不是状态） */}
-        <div className="mt-7 grid grid-cols-1 gap-3 sm:grid-cols-3">
+        {/* 能力说明：三张卡各自对应一个真实资产 */}
+        <div className="mt-8 grid grid-cols-1 gap-3 text-left sm:grid-cols-3">
           {HIGHLIGHTS.map(({ icon: Icon, title, desc }) => (
             <div
               key={title}
-              className="da-card p-3.5 text-left"
+              className="da-card group p-4"
             >
-              <div className="mb-2.5 flex items-center gap-2">
-                <div className="grid h-8 w-8 shrink-0 place-items-center rounded-control bg-brand-soft">
-                  <Icon className="h-4 w-4 text-brand" />
+              <div className="mb-3 flex items-center gap-2.5">
+                <div className="grid h-8 w-8 shrink-0 place-items-center rounded-control bg-brand-soft text-brand ring-1 ring-brand-border/60">
+                  <Icon className="h-4 w-4" />
                 </div>
-                <h3 className="text-body font-semibold text-ink">{title}</h3>
+                <h3 className="text-small font-semibold text-ink">{title}</h3>
               </div>
               <p className="text-small leading-relaxed text-ink-3">{desc}</p>
             </div>
           ))}
         </div>
 
-        {/* 快速开始：三个真实资产入口（替代已移除的「工作台」）*/}
-        <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-3">
+        {/* 快速开始：三个真实资产入口 */}
+        <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
           {onUpload && (
             <button
               type="button"
               onClick={onUpload}
-              className="flex items-center justify-center gap-2 rounded-control border border-brand-border bg-paper px-4 py-2.5 text-small font-medium text-ink-2 shadow-[var(--shadow-card)] transition hover:border-brand hover:text-brand-hover"
+              className="da-btn-secondary"
             >
               <Upload className="h-4 w-4 text-brand" /> 上传文件
             </button>
@@ -99,7 +109,7 @@ export function Welcome({
             <button
               type="button"
               onClick={onAddKnowledge}
-              className="flex items-center justify-center gap-2 rounded-control border border-brand-border bg-paper px-4 py-2.5 text-small font-medium text-ink-2 shadow-[var(--shadow-card)] transition hover:border-brand hover:text-brand-hover"
+              className="da-btn-secondary"
             >
               <BookOpen className="h-4 w-4 text-brand" /> 添加知识
             </button>
@@ -108,29 +118,30 @@ export function Welcome({
             <button
               type="button"
               onClick={onDataSources}
-              className="flex items-center justify-center gap-2 rounded-control border border-brand-border bg-paper px-4 py-2.5 text-small font-medium text-ink-2 shadow-[var(--shadow-card)] transition hover:border-brand hover:text-brand-hover"
+              className="da-btn-secondary"
             >
               <Database className="h-4 w-4 text-brand" /> 查看数据源
             </button>
           )}
         </div>
 
-        {/* 示例问题：这六条之间没有先后关系，此前用 1–6 编号是纯粹的装饰 */}
-        <div className="mb-3 mt-7 text-left">
-          <div className="mb-2.5 flex items-baseline justify-between">
-            <span className="text-small font-medium text-ink-2">示例问题</span>
+        {/* 示例问题 */}
+        <div className="mt-10 text-left">
+          <div className="mb-3 flex items-baseline justify-between">
+            <span className="da-eyebrow">示例问题</span>
             <span className="hidden text-small text-ink-3 sm:block">
               点击即发送，或在下方输入自己的问题
             </span>
           </div>
-          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
             {EXAMPLES.map((ex) => (
               <button
                 key={ex}
                 onClick={() => onPick(ex)}
-                className="flex items-center rounded-panel border border-brand-border bg-paper px-3.5 py-2.5 text-left text-small text-ink-2 shadow-[var(--shadow-card)] transition hover:border-brand hover:bg-brand-soft hover:text-brand-hover"
+                className="group flex items-center justify-between gap-3 rounded-panel border border-rule bg-paper px-3.5 py-2.5 text-left text-small text-ink-2 shadow-[var(--shadow-card)] transition hover:border-brand-border hover:bg-brand-soft/60 hover:text-ink"
               >
                 <span className="truncate">{ex}</span>
+                <ArrowUp className="h-3.5 w-3.5 shrink-0 rotate-45 text-ink-3 transition group-hover:text-brand" />
               </button>
             ))}
           </div>

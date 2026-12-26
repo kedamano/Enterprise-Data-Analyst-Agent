@@ -21,6 +21,7 @@ import logging
 import os
 import re
 import tempfile
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Literal, Optional
 
@@ -61,6 +62,10 @@ class SemanticMetric(BaseModel):
     grain: str = ""
     unit: str = ""
     period_type: str = ""
+    # 治理元数据：让口径可解释、可追责、可版本化（不参与 SQL 生成）
+    owner: str = ""
+    version: str = "1.0"
+    updated_at: str = ""
 
 
 class SemanticRegistry:
@@ -102,6 +107,10 @@ class SemanticRegistry:
             raise ValueError("SemanticMetric.metric 不可为空")
         if not spec.sql_template:
             raise ValueError("SemanticMetric.sql_template 不可为空")
+        if not spec.updated_at:
+            spec = spec.model_copy(update={
+                "updated_at": datetime.now(timezone.utc).isoformat()
+            })
         data = self._load()
         data = [d for d in data if d.get("metric") != spec.metric]
         data.append(spec.model_dump())

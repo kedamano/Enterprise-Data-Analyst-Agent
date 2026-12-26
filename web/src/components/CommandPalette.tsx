@@ -32,9 +32,9 @@ export function CommandPalette({
       open={open}
       onOpenChange={setOpen}
       label="命令面板"
-      className="fixed left-1/2 top-1/4 z-[100] w-full max-w-lg -translate-x-1/2 rounded-panel da-card/95 shadow-2xl backdrop-blur"
+      className="fixed left-1/2 top-[18%] z-[100] w-[calc(100%-2rem)] max-w-lg -translate-x-1/2 overflow-hidden rounded-panel border border-rule bg-paper shadow-[var(--shadow-popover)]"
     >
-      <div className="border-b border-brand-border px-4 py-3">
+      <div className="border-b border-rule px-4 py-3">
         <Command.Input
           placeholder="搜索命令…"
           className="w-full bg-transparent text-body text-ink outline-none placeholder:text-ink-3"

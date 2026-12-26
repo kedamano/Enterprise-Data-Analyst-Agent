@@ -153,11 +153,13 @@ export function ProvidersView() {
   return (
     <div className="flex h-full overflow-hidden">
       {/* Left panel: provider list */}
-      <aside className="flex w-80 shrink-0 flex-col border-r border-brand-border bg-paper">
-        <div className="flex items-center justify-between border-b border-brand-border px-4 py-3">
-          <div className="flex items-center gap-2">
-            <ServerCog className="h-5 w-5 text-brand" />
-            <h1 className="text-body font-semibold text-ink">Model Providers</h1>
+      <aside className="flex w-80 shrink-0 flex-col border-r border-rule bg-canvas/40">
+        <div className="flex h-14 items-center justify-between border-b border-rule px-4">
+          <div className="flex items-center gap-2.5">
+            <span className="grid h-8 w-8 shrink-0 place-items-center rounded-control bg-brand-soft text-brand">
+              <ServerCog className="h-4 w-4" />
+            </span>
+            <h1 className="text-heading font-semibold text-ink">模型供应商</h1>
           </div>
           <button
             onClick={() => {
@@ -165,19 +167,19 @@ export function ProvidersView() {
               setEditing(null);
               setShowForm(true);
             }}
-            className="inline-flex items-center gap-1.5 rounded-control border border-brand bg-brand px-2.5 py-1.5 text-micro font-medium text-white shadow-[var(--shadow-card)] transition hover:brightness-110"
-            aria-label="Add provider"
-            title="Add provider"
+            className="da-brand-btn inline-flex h-8 items-center gap-1.5 px-2.5 text-small font-medium"
+            aria-label="添加供应商"
+            title="添加供应商"
           >
             <Plus className="h-3.5 w-3.5" />
-            Add
+            添加
           </button>
         </div>
 
         <div className="flex-1 overflow-y-auto p-3 space-y-2">
           {providers.length === 0 ? (
-            <div className="rounded-control border border-dashed border-brand-border p-6 text-center text-small text-ink-3">
-              No providers yet. Add one to get started.
+            <div className="rounded-panel border border-dashed border-rule-strong bg-paper p-6 text-center text-small text-ink-3">
+              还没有模型供应商。添加一个即可开始配置。
             </div>
           ) : (
             providers.map((p) => {

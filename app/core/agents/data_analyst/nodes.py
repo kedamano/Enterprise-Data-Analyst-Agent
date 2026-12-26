@@ -803,14 +803,23 @@ def _semantic_resolution(state: AgentState) -> dict[str, Any]:
         return {
             "metric": top.metric,
             "display_name": top.display_name,
+            "description": top.description,
             "sql_template": top.sql_template,
             "parameters": [p.model_dump() for p in top.parameters],
             "allowed_dimensions": list(top.allowed_dimensions or []),
             "synonyms": list(top.synonyms or []),
+            "grain": top.grain,
+            "unit": top.unit,
+            "period_type": top.period_type,
+            "owner": top.owner,
+            "version": top.version,
+            "updated_at": top.updated_at,
             "matched_score": result.matched[0].score,
+            "matched_terms": list(result.matched[0].matched_terms),
             "unmatched_terms": list(result.unmatched_terms),
             "needs_clarification": bool(result.needs_clarification),
             "clarification_questions": list(result.clarification_questions),
+            "resolved_caliber": result.resolved_caliber,
         }
     except Exception as exc:
         state.metadata["semantic_resolution_error"] = str(exc)

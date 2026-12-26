@@ -300,7 +300,7 @@ export function Report({ raw, sessionId }: { raw: string; sessionId?: string }) 
 
   if (degraded) {
     return (
-      <div className="rounded-panel border border-attention bg-attention/[0.06] p-4 text-body text-attention">
+      <div className="rounded-panel border border-attention/30 bg-attention-soft p-4 text-body text-attention">
         <div className="mb-1 font-medium">报告未生成</div>
         <p className="text-small leading-relaxed text-attention">
           智能体在报告生成阶段未产出有效内容（可能是上游 LLM

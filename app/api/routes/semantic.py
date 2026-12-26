@@ -8,10 +8,10 @@ from __future__ import annotations
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, Field
 
+from ...core.agents.data_analyst import semantic_registry as _semantic_registry
 from ...core.agents.data_analyst.semantic_registry import (
     SemanticMetric,
     TemplateParameter,
-    _default_registry,
 )
 from ...core.agents.data_analyst.semantic_resolver import resolve_metrics
 
@@ -38,10 +38,21 @@ class SemanticMetricBody(BaseModel):
     grain: str = ""
     unit: str = ""
     period_type: str = ""
+    owner: str = ""
+    version: str = "1.0"
+    updated_at: str = ""
+
+
+class SemanticCorrectionBody(BaseModel):
+    metric: str = Field(..., min_length=1)
+    correction: str = Field(..., min_length=1)
+    question: str = ""
+    session_id: str = ""
+    tenant: str = ""
 
 
 def _registry():
-    return _default_registry()
+    return _semantic_registry._default_registry()
 
 
 @router.get("/analyze/semantic")
@@ -90,3 +101,41 @@ def resolve_semantic(query: str = Query(..., min_length=1)):
         "clarification_questions": result.clarification_questions,
         "resolved_caliber": result.resolved_caliber,
     }
+
+
+@router.post("/analyze/semantic/correct", status_code=201)
+def correct_semantic(body: SemanticCorrectionBody):
+    """记录用户对口径/指标映射的纠正，沉淀到澄清记忆，下次解析优先采用。
+
+    这是「口径可纠正」的写入口：不改 SQL 模板本身（模板变更仍需管理员审核），
+    只把用户的业务口径纠正记入 caliber registry，供 resolver 在后续问题中复用。
+    """
+    from ...core.agents.data_analyst.clarify_memory import (
+        lookup_clarification,
+        remember_clarification,
+    )
+
+    ok = remember_clarification(
+        metric=body.metric,
+        question=body.question or body.session_id,
+        answer=body.correction,
+        resolved_caliber=body.correction,
+        tenant=body.tenant,
+    )
+    if not ok:
+        raise HTTPException(status_code=500, detail="口径纠正保存失败")
+    stored = lookup_clarification(body.metric) or {}
+    return {
+        "ok": True,
+        "metric": body.metric,
+        "correction": body.correction,
+        "stored": stored,
+    }
+
+
+@router.get("/analyze/semantic/corrections")
+def list_semantic_corrections(metric: str = Query(..., min_length=1)):
+    """读取某指标最近一次用户口径纠正（无则返回 null）。"""
+    from ...core.agents.data_analyst.clarify_memory import lookup_clarification
+
+    return {"metric": metric, "correction": lookup_clarification(metric)}

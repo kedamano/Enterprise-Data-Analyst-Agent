@@ -122,9 +122,11 @@ export function KnowledgeView() {
   return (
     <div className="flex h-full min-h-0 flex-col bg-paper">
       {/* 工具条：搜索 + 类型 + 排序 + 新建（对齐参考图的信息层级） */}
-      <div className="flex flex-wrap items-center gap-2.5 border-b border-brand-border bg-paper px-6 py-3">
+      <div className="flex flex-wrap items-center gap-2.5 border-b border-rule bg-paper px-6 py-3">
         <div className="mr-auto flex items-center gap-2.5">
-          <BookOpen className="h-5 w-5 text-attention" />
+          <span className="grid h-8 w-8 shrink-0 place-items-center rounded-control bg-attention-soft text-attention">
+            <BookOpen className="h-4 w-4" />
+          </span>
           <h1 className="text-heading font-semibold text-ink">我的知识库</h1>
           {/* 只写对使用者有用的两项。原来的「· sqlite」是存储后端名，
               那是运维排查信息，不该出现在知识库页头。 */}
@@ -142,7 +144,7 @@ export function KnowledgeView() {
             onChange={(e) => setQ(e.target.value)}
             placeholder="知识库名称"
             aria-label="搜索知识库"
-            className="w-52 rounded-control da-card py-2 pl-9 pr-3 text-small text-ink-2 outline-none transition placeholder:text-ink-3 focus:border-brand focus:ring-2 focus:ring-brand"
+            className="w-52 rounded-control border border-rule bg-paper py-2 pl-9 pr-3 text-small text-ink-2 outline-none transition placeholder:text-ink-3 focus:border-brand focus:ring-2 focus:ring-brand/20"
           />
         </div>
 
@@ -152,7 +154,7 @@ export function KnowledgeView() {
           value={typeFilter}
           onChange={(e) => setTypeFilter(e.target.value)}
           aria-label="按类型筛选知识库"
-          className="rounded-control da-card px-3 py-2 text-small text-ink-2 outline-none focus:border-brand"
+          className="rounded-control border border-rule bg-paper px-3 py-2 text-small text-ink-2 outline-none focus:border-brand"
         >
           <option value="all">全部类型</option>
           <option value="general">通用知识库</option>
@@ -163,7 +165,7 @@ export function KnowledgeView() {
           value={sort}
           onChange={(e) => setSort(e.target.value as "updated" | "name" | "chunks")}
           aria-label="知识库排序方式"
-          className="rounded-control da-card px-3 py-2 text-small text-ink-2 outline-none focus:border-brand"
+          className="rounded-control border border-rule bg-paper px-3 py-2 text-small text-ink-2 outline-none focus:border-brand"
         >
           <option value="updated">最近修改</option>
           <option value="name">按名称</option>
@@ -172,7 +174,7 @@ export function KnowledgeView() {
 
         <button
           onClick={() => setCreateOpen(true)}
-          className="inline-flex items-center gap-1.5 rounded-control bg-brand px-3.5 py-2 text-small font-medium text-white shadow-[var(--shadow-card)] transition hover:bg-brand-hover"
+          className="da-brand-btn inline-flex h-9 items-center gap-1.5 px-3.5 text-small font-medium"
         >
           <Plus className="h-4 w-4" /> 新建
         </button>
@@ -187,8 +189,10 @@ export function KnowledgeView() {
           </div>
         )}
         {!loading && !error && list.length === 0 && (
-          <div className="rounded-panel border border-dashed border-brand bg-brand-soft px-6 py-14 text-center">
-            <BookOpen className="mx-auto h-8 w-8 text-ink-3" />
+          <div className="rounded-panel border border-dashed border-rule-strong bg-canvas/60 px-6 py-14 text-center">
+            <span className="mx-auto grid h-12 w-12 place-items-center rounded-panel border border-rule bg-paper text-ink-3 shadow-[var(--shadow-card)]">
+              <BookOpen className="h-5 w-5" />
+            </span>
             <p className="mt-3 text-small font-medium text-ink-2">
               {q || typeFilter !== "all" ? "没有匹配的知识库" : "还没有知识库"}
             </p>

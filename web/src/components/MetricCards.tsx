@@ -30,16 +30,16 @@ export function MetricCards({ metrics }: { metrics?: MetricCard[] | null }) {
       {metrics.map((m, i) => (
         <div
           key={`${m.name}-${i}`}
-          className="da-card px-3 py-2.5"
+          className="da-card px-4 py-3"
         >
-          <div className="flex items-center gap-1 text-micro font-medium text-ink-3">
-            <Gauge className="h-4 w-4 shrink-0 text-brand" />
+          <div className="flex items-center gap-1.5 text-micro font-medium text-ink-3">
+            <Gauge className="h-3.5 w-3.5 shrink-0 text-brand" />
             <span className="truncate" title={m.name}>
               {m.name}
             </span>
           </div>
           {m.value ? (
-            <div className="mt-1 break-words text-heading font-semibold text-ink">{m.value}</div>
+            <div className="mt-1.5 break-words text-title font-semibold tabular-nums tracking-tight text-ink">{m.value}</div>
           ) : null}
           {m.comparison ? (
             <div className="mt-0.5 text-small text-ink-3">{m.comparison}</div>

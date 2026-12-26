@@ -146,7 +146,7 @@ def _reap_locked() -> None:
 
 
 def submit(session_id: str, query: str, history, *, force_full_rerun: bool = False,
-           skill_ids=None, expert_ids=None) -> str:
+           skill_ids=None, expert_ids=None, plan_override=None) -> str:
     """提交一个异步分析任务，立即返回 task_id。"""
     from ...core.agents.data_analyst.graph import run_analysis
 
@@ -168,7 +168,8 @@ def submit(session_id: str, query: str, history, *, force_full_rerun: bool = Fal
             state = None
             for state in stream_analysis(session_id, query, history,
                                          force_full_rerun=force_full_rerun,
-                                         skill_ids=skill_ids, expert_ids=expert_ids):
+                                         skill_ids=skill_ids, expert_ids=expert_ids,
+                                         plan_override=plan_override):
                 if task.cancel_event.is_set():
                     with _tasks_lock:
                         task.status = "cancelled"

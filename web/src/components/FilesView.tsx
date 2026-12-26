@@ -358,10 +358,12 @@ export function FilesView() {
   return (
     <div className="flex h-full min-h-0 bg-paper">
       {/* 左：目录树 */}
-      <aside className="flex w-64 shrink-0 flex-col border-r border-brand-border bg-paper">
-        <div className="flex h-14 items-center gap-2.5 border-b border-brand-border px-4">
-          <HardDrive className="h-5 w-5 text-brand" />
-          <span className="text-body font-semibold text-ink">文件库</span>
+      <aside className="flex w-64 shrink-0 flex-col border-r border-rule bg-canvas/50">
+        <div className="flex h-14 items-center gap-2.5 border-b border-rule px-4">
+          <span className="grid h-8 w-8 shrink-0 place-items-center rounded-control bg-brand-soft text-brand">
+            <HardDrive className="h-4 w-4" />
+          </span>
+          <span className="text-heading font-semibold text-ink">文件库</span>
         </div>
         {/* 树内搜索：就近定位，命中项在下方树里直接高亮 */}
         <div className="border-b border-brand-border px-2.5 py-2.5">
@@ -435,11 +437,11 @@ export function FilesView() {
           if (e.dataTransfer.files?.length) void doUpload(e.dataTransfer.files);
         }}
       >
-        <div className="flex h-14 shrink-0 items-center gap-2.5 border-b border-brand-border bg-paper px-6">
+        <div className="flex h-14 shrink-0 items-center gap-2.5 border-b border-rule bg-paper px-6">
           <button
             onClick={() => fileRef.current?.click()}
             disabled={busy}
-            className="inline-flex items-center gap-2 rounded-control bg-brand px-3.5 py-2 text-small font-medium text-white shadow-[var(--shadow-card)] transition hover:bg-brand-hover disabled:opacity-50"
+            className="da-brand-btn inline-flex h-9 items-center gap-2 px-3.5 text-small font-medium disabled:opacity-50"
           >
             {busy ? (
               <Loader2 className="h-4 w-4 animate-spin" />
@@ -463,7 +465,7 @@ export function FilesView() {
               setCreating(true);
               setNewName("");
             }}
-            className="inline-flex items-center gap-2 rounded-control da-card px-3.5 py-2 text-small font-medium text-ink-2 shadow-[var(--shadow-card)] transition hover:border-attention hover:text-attention"
+            className="da-btn-secondary h-9"
           >
             <FolderPlus className="h-4 w-4" /> 新建文件夹
           </button>
@@ -476,7 +478,7 @@ export function FilesView() {
               onChange={(e) => setQ(e.target.value)}
               placeholder="搜索全部文件"
               aria-label="在当前目录搜索"
-              className="w-64 rounded-control da-card py-2 pl-9 pr-8 text-small outline-none transition placeholder:text-ink-3 focus:border-brand focus:ring-2 focus:ring-brand"
+              className="w-64 rounded-control border border-rule bg-paper py-2 pl-9 pr-8 text-small outline-none transition placeholder:text-ink-3 focus:border-brand focus:ring-2 focus:ring-brand/20"
             />
             {q && (
               <button
@@ -492,7 +494,7 @@ export function FilesView() {
         </div>
 
         {/* 面包屑（搜索时显示结果范围） */}
-        <div className="flex shrink-0 items-center gap-1 border-b border-brand-border bg-paper px-6 py-2.5 text-small text-ink-3">
+        <div className="flex shrink-0 items-center gap-1 border-b border-rule bg-paper px-6 py-2.5 text-small text-ink-3">
           {results ? (
             <span className="inline-flex items-center gap-2">
               <Search className="h-4 w-4" />
@@ -537,8 +539,8 @@ export function FilesView() {
         <div className="min-h-0 flex-1 overflow-y-auto px-6 py-5">
           <div className="mx-auto w-full max-w-[1200px]">
             <div
-              className={`overflow-hidden rounded-panel border bg-paper transition ${
-                dragOver ? "border-brand ring-2 ring-brand" : "border-brand-border"
+              className={`overflow-hidden rounded-panel border bg-paper shadow-[var(--shadow-card)] transition ${
+                dragOver ? "border-brand ring-2 ring-brand/30" : "border-rule"
               }`}
             >
               <table className="w-full text-left">

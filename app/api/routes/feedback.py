@@ -23,7 +23,9 @@ from ...core.agents.data_analyst.checkpoint import load as checkpoint_load
 from ...core.security.auth import current_principal
 from ...infrastructure.feedback.feedback_store import (
     aggregate_feedback,
+    export_feedback_cases,
     get_feedback,
+    list_feedback_cases,
     submit_feedback,
 )
 from ...models.schemas import FeedbackIn, FeedbackOut
@@ -52,6 +54,26 @@ def stats(
     return aggregate_feedback(since_ts=since)
 
 
+@router.get("/cases")
+def cases(
+    since: Optional[float] = None,
+    include_positive: bool = False,
+    principal=Depends(current_principal),
+) -> dict[str, Any]:
+    """列出可回流评测的反馈案例（点踩 / 口径纠正 / 评论）。"""
+    rows = list_feedback_cases(since_ts=since, include_positive=include_positive)
+    return {"total": len(rows), "cases": rows}
+
+
+@router.post("/export-cases")
+def export_cases(
+    since: Optional[float] = None,
+    principal=Depends(current_principal),
+) -> dict[str, Any]:
+    """把反馈案例导出为 JSONL，供离线评测回归集消费。"""
+    return export_feedback_cases(since_ts=since)
+
+
 @router.post("/{session_id}", status_code=201)
 def submit(
     session_id: str,
@@ -75,6 +97,7 @@ def submit(
             session_id=session_id,
             rating=body.rating,
             comment=body.comment or "",
+            correction=body.correction or "",
             report_snippet=report_snippet,
             stage_breakdown=body.stage_breakdown,
         )

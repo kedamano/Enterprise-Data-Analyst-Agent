@@ -23,6 +23,9 @@ class AnalyzeRequest(BaseModel):
     expert_ids: list[str] = Field(
         default_factory=list,
         description="本次分析勾选的内置专家 id（如 sql_optimizer/statistician）：只在各专家声明的适用 stage 注入")
+    plan_override: Optional[dict[str, Any]] = Field(
+        default=None,
+        description="用户编辑后的分析计划（PlanModel 结构）；提供时跳过 planner，按该计划执行")
 
 
 class AnalyzeResponse(BaseModel):
@@ -42,6 +45,12 @@ class AnalyzeResponse(BaseModel):
     report: str = ""
     objective: str = ""
     plan_steps: list[str] = Field(default_factory=list)
+    # P0-3：结构化分析计划（可编辑后通过 plan_override 重跑）
+    plan: Optional[dict[str, Any]] = None
+    # P0-1：语义口径解析结果（命中指标/模板/治理元数据/是否需要澄清）
+    semantic: Optional[dict[str, Any]] = None
+    # P0-3：假设账本（已假设 / 待确认）
+    assumptions: list[str] = Field(default_factory=list)
     tool_results: list[dict[str, Any]] = Field(default_factory=list)
     findings: list[dict[str, Any]] = Field(default_factory=list)
     # D51：指标卡（已按唯一口径归一为 {name, value, comparison}）
@@ -570,6 +579,7 @@ class AuthConfigResponse(BaseModel):
 class FeedbackIn(BaseModel):
     rating: int                                                   # -1 or 1
     comment: str = ""                                             # optional text (≤500 chars)
+    correction: str = ""                                          # 期望答案/口径纠正（≤1000 chars）
     stage_breakdown: Optional[dict[str, float]] = None            # optional stage scores
 
 
@@ -578,6 +588,7 @@ class FeedbackOut(BaseModel):
     session_id: str
     rating: int
     comment: Optional[str] = None
+    correction: Optional[str] = None
     report_snippet: Optional[str] = None
     stage_breakdown: Optional[dict[str, float]] = None
     created_at: str

@@ -25,7 +25,7 @@ export function ShareBar({ sessionId }: { sessionId: string | null }) {
   const permission = () => setNote("数据权限：接 #1 Principal 范围（allowed_tables / row_filters）");
 
   const btn =
-    "inline-flex items-center gap-1 rounded-control da-card px-2 py-1 text-small text-ink-3 transition hover:border-brand-border hover:text-brand-hover";
+    "inline-flex h-7 items-center gap-1 rounded-control px-2 text-small text-ink-3 transition hover:bg-paper hover:text-ink";
 
   return (
     <div className="flex items-center gap-1.5">

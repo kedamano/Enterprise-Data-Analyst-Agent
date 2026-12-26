@@ -29,7 +29,7 @@ export function ClarifyCard({
   };
 
   return (
-    <div className="mb-3 rounded-panel border border-attention bg-attention-soft p-4">
+    <div className="mb-3 rounded-panel border border-attention/30 bg-attention-soft p-4">
       <div className="mb-2 flex items-center gap-2">
         <HelpCircle className="h-4 w-4 text-attention" />
         <span className="text-small font-medium text-attention">
@@ -63,13 +63,13 @@ export function ClarifyCard({
             rows={2}
             placeholder="直接回答上面的问题，例如：不含退款，对比去年同期"
             aria-label="澄清回答"
-            className="flex-1 resize-none rounded-panel border border-attention bg-paper px-3 py-2 text-body outline-none focus:border-attention"
+            className="flex-1 resize-none rounded-control border border-attention/40 bg-paper px-3 py-2 text-body outline-none transition focus:border-attention focus:ring-2 focus:ring-attention/15"
           />
           <button
             onClick={submit}
             disabled={!text.trim()}
             aria-label="提交澄清回答"
-            className="flex items-center gap-1 rounded-panel bg-attention px-3 py-2 text-body text-white disabled:opacity-40"
+            className="flex h-9 items-center gap-1 rounded-control bg-attention px-3 text-small font-medium text-white transition hover:brightness-95 disabled:opacity-40"
           >
             <Send className="h-4 w-4" />
             发送

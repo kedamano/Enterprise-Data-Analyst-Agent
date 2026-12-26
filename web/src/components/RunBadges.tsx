@@ -108,10 +108,10 @@ export function RunBadges({ events }: { events?: AgentEvent[] | null }) {
       {issues.length > 0 && (
         <div
           aria-label="数据质量提示"
-          className={`rounded-panel border p-3 text-small ${
+          className={`rounded-panel border p-3.5 text-small ${
             hasBlock
-              ? "border-danger bg-danger-soft"
-              : "border-attention bg-attention-soft"
+              ? "border-danger/30 bg-danger-soft"
+              : "border-attention/30 bg-attention-soft"
           }`}
         >
           <div

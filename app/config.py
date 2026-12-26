@@ -737,6 +737,19 @@ class Settings(BaseSettings):
     # 推理模型），每轮一次完整 LLM 调用纯空转。连续达到该次数即熔断（有数据行则
     # best-effort 交付，否则 FAILED），避免 24 轮空转耗尽预算。0 = 关闭熔断。
     agent_loop_unnamed_breaker: int = 3
+    # HARNESS/02：单循环 harness 增强（Claude Code / Alma 式）。
+    # 并行工具调用：同一轮模型返回多个独立数据工具调用时并发执行（编排/控制工具
+    # 仍按序执行，结果按模型给出的顺序落盘，保证可复现）。
+    agent_loop_parallel_tools_enabled: bool = True
+    agent_loop_max_parallel_tools: int = 4
+    # 上下文压缩：旧/大工具结果压缩为摘要并归档，模型可用 read_archive 回读。
+    agent_loop_context_compact_enabled: bool = True
+    agent_loop_context_max_chars: int = 12000
+    agent_loop_recent_tool_results: int = 6
+    # 任务清单：模型用 update_todo 维护长任务进度；计划生成后自动从计划播种。
+    agent_loop_todo_enabled: bool = True
+    # 技能渐进式加载：系统提示只列目录，模型用 load_skill 按需读取正文。
+    agent_loop_skills_enabled: bool = True
 
     # AgentState 检查点目录（可回放/可续跑）
     checkpoint_dir: str = "data/checkpoints"

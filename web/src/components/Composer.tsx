@@ -12,7 +12,6 @@ import {
   Check,
   FileCode2,
   FileText,
-  Image as ImageIcon,
   Loader2,
   Lock,
   Paperclip,
@@ -58,8 +57,8 @@ function extIcon(name: string) {
   return <FileText className="h-4 w-4" />;
 }
 
-/** 圆形操作键：主操作（发送）与次操作（＋）共用同一几何。 */
-function RoundButton({
+/** 方形操作键：主操作（发送）与次操作（＋）共用同一几何。 */
+function ToolButton({
   onClick,
   disabled,
   variant,
@@ -82,11 +81,11 @@ function RoundButton({
       aria-label={label}
       title={title}
       className={cn(
-        "grid h-9 w-9 shrink-0 place-items-center rounded-full transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand focus-visible:ring-offset-2 focus-visible:ring-offset-white",
+        "grid h-8 w-8 shrink-0 place-items-center rounded-control transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand focus-visible:ring-offset-2 focus-visible:ring-offset-white",
         variant === "primary" &&
-          "bg-brand text-white shadow-[var(--shadow-hover)] hover:bg-brand-hover disabled:cursor-not-allowed disabled:bg-paper disabled:text-ink-3 disabled:shadow-none",
+          "bg-brand text-white shadow-[0_1px_2px_rgba(79,70,229,0.3)] hover:bg-brand-hover disabled:cursor-not-allowed disabled:bg-canvas disabled:text-ink-3 disabled:shadow-none",
         variant === "muted" &&
-          "text-ink-3 hover:bg-brand-soft hover:text-brand-hover",
+          "text-ink-3 hover:bg-canvas hover:text-ink",
       )}
     >
       {children}
@@ -257,7 +256,7 @@ export function Composer({
   // 流式：文本输入锁定（不渲染 textarea），但保留「停止」按钮让用户能随时中断。
   if (streaming) {
     return (
-      <div className="flex items-center gap-2.5 rounded-panel border border-brand-border bg-brand-soft px-4 py-3 shadow-none">
+      <div className="flex items-center gap-2.5 rounded-[16px] border border-brand-border bg-brand-soft/70 px-4 py-3 shadow-[var(--shadow-composer)]">
         <span className="relative flex h-2 w-2 shrink-0">
           <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-brand opacity-60" />
           <span className="relative inline-flex h-2 w-2 rounded-full bg-brand" />
@@ -271,7 +270,7 @@ export function Composer({
           onClick={onStop}
           aria-label="停止"
           title="停止本次分析"
-          className="ml-auto inline-flex h-9 items-center gap-2 rounded-full border border-brand-border bg-paper px-4 text-small font-medium text-ink-2 transition hover:border-danger hover:text-danger focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand focus-visible:ring-offset-2 focus-visible:ring-offset-paper"
+          className="ml-auto inline-flex h-8 items-center gap-2 rounded-control border border-rule bg-paper px-3 text-small font-medium text-ink-2 transition hover:border-danger hover:text-danger focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand focus-visible:ring-offset-2 focus-visible:ring-offset-paper"
         >
           <Loader2 className="h-3.5 w-3.5 animate-spin" />
           <Square className="h-3 w-3 fill-current" />
@@ -290,9 +289,9 @@ export function Composer({
       onDragLeave={onDragLeave}
       onDrop={onDrop}
       className={cn(
-        "relative rounded-panel border border-brand-border bg-paper shadow-[var(--shadow-composer)] transition",
-        "focus-within:border-brand focus-within:ring-2 focus-within:ring-brand/20",
-        dragging ? "border-brand ring-2 ring-brand/30 ring-offset-2 ring-offset-paper" : "",
+        "relative rounded-[16px] border border-rule bg-paper shadow-[var(--shadow-composer)] transition",
+        "focus-within:border-brand-border focus-within:ring-4 focus-within:ring-brand/10",
+        dragging ? "border-brand ring-4 ring-brand/15" : "",
       )}
     >
       {/* 拖拽时的提示层 */}
@@ -302,11 +301,11 @@ export function Composer({
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
-            className="pointer-events-none absolute inset-0 z-20 flex flex-col items-center justify-center rounded-panel border-2 border-dashed border-brand bg-brand-soft/90 backdrop-blur-sm"
+            className="pointer-events-none absolute inset-0 z-20 flex flex-col items-center justify-center rounded-[16px] border-2 border-dashed border-brand bg-brand-soft/95 backdrop-blur-sm"
           >
-                <Paperclip className="h-6 w-6 text-brand" />
-                <p className="mt-2 text-body font-medium text-brand-hover">松开即可上传文件或图片</p>
-              <p className="mt-0.5 text-small text-ink-2">支持图片 · CSV · Excel · PDF · JSON · 代码文件</p>
+            <Paperclip className="h-6 w-6 text-brand" />
+            <p className="mt-2 text-body font-medium text-brand-hover">松开即可上传文件或图片</p>
+            <p className="mt-0.5 text-small text-ink-2">支持图片 · CSV · Excel · PDF · JSON · 代码文件</p>
           </motion.div>
         )}
       </AnimatePresence>
@@ -318,7 +317,7 @@ export function Composer({
             a.kind === "image" && a.previewUrl ? (
               <div
                 key={a.id}
-                className="group relative h-16 w-16 overflow-hidden rounded-control border border-brand-border bg-brand-soft shadow-[var(--shadow-card)]"
+                className="group relative h-16 w-16 overflow-hidden rounded-control border border-rule bg-canvas shadow-[var(--shadow-card)]"
                 title={`${a.name} · ${fmtSize(a.size)}`}
               >
                 <img src={a.previewUrl} alt={a.name} className="h-full w-full object-cover" />
@@ -334,10 +333,10 @@ export function Composer({
             ) : (
               <div
                 key={a.id}
-                className="group inline-flex max-w-[220px] items-center gap-1.5 rounded-control border border-brand-border bg-brand-soft px-2 py-1.5 text-small text-ink-2 shadow-[var(--shadow-card)]"
+                className="group inline-flex max-w-[220px] items-center gap-1.5 rounded-control border border-rule bg-canvas px-2 py-1.5 text-small text-ink-2"
                 title={`${a.name} · ${fmtSize(a.size)}`}
               >
-                {extIcon(a.name)}
+                <span className="text-brand">{extIcon(a.name)}</span>
                 <span className="truncate font-medium">{a.name}</span>
                 <span className="shrink-0 text-ink-3">{fmtSize(a.size)}</span>
                 <button
@@ -364,7 +363,7 @@ export function Composer({
         rows={1}
         aria-label="提问输入框"
         placeholder={PLACEHOLDER}
-        className="block w-full resize-none bg-transparent px-4 pt-3.5 pb-1 text-body leading-[22px] text-ink placeholder:text-ink-3 focus:outline-none focus:ring-0"
+        className="block w-full resize-none bg-transparent px-4 pb-1 pt-3.5 text-body leading-[22px] text-ink placeholder:text-ink-3 focus:outline-none focus:ring-0"
       />
 
       {/* ＋ 菜单：在卡片内展开，撑高输入区而不是悬浮盖住示例问题 */}
@@ -374,7 +373,7 @@ export function Composer({
           <div
             role="menu"
             aria-label="添加内容"
-          className="relative z-40 mx-2.5 mb-1 overflow-hidden rounded-panel border border-brand-border bg-paper p-1.5 shadow-[var(--shadow-card)]"
+            className="relative z-40 mx-2.5 mb-1 overflow-hidden rounded-panel border border-rule bg-paper p-1.5 shadow-[var(--shadow-popover)]"
           >
             <button
               type="button"
@@ -383,7 +382,7 @@ export function Composer({
                 setPickerOpen(false);
                 fileInputRef.current?.click();
               }}
-              className="flex w-full items-center gap-2.5 rounded-control px-2.5 py-2 text-left text-small text-ink transition hover:bg-brand-soft"
+              className="flex w-full items-center gap-2.5 rounded-control px-2.5 py-2 text-left text-small text-ink transition hover:bg-canvas"
             >
               <Paperclip className="h-4 w-4 text-brand" />
               上传附件
@@ -405,12 +404,12 @@ export function Composer({
                       role="menuitemcheckbox"
                       aria-checked={on}
                       onClick={() => toggleSkill(s.id)}
-                      className="flex w-full items-start gap-2.5 rounded-control px-2.5 py-2 text-left transition hover:bg-brand-soft"
+                      className="flex w-full items-start gap-2.5 rounded-control px-2.5 py-2 text-left transition hover:bg-canvas"
                     >
                       <span
                         className={cn(
                           "mt-0.5 grid h-4 w-4 shrink-0 place-items-center rounded border",
-                          on ? "border-brand bg-brand text-white" : "border-brand",
+                          on ? "border-brand bg-brand text-white" : "border-rule-strong",
                         )}
                       >
                         {on && <Check className="h-3 w-3" />}
@@ -443,14 +442,14 @@ export function Composer({
           onChange={onFilePick}
         />
 
-        <RoundButton
+        <ToolButton
           variant="muted"
           onClick={() => setPickerOpen((v) => !v)}
           label="添加"
           title="添加附件或技能"
         >
-          <Plus className="h-5 w-5" />
-        </RoundButton>
+          <Plus className="h-4 w-4" />
+        </ToolButton>
 
         {/* 已勾选技能（跨消息保留，可逐个移除） */}
         {selectedSkills.length > 0 && (
@@ -460,7 +459,7 @@ export function Composer({
               return (
                 <span
                   key={id}
-                  className="inline-flex items-center gap-1 rounded-control border border-brand-border bg-brand-soft px-2 py-1 text-small font-medium text-brand-hover shadow-[var(--shadow-card)]"
+                  className="inline-flex items-center gap-1 rounded-control border border-brand-border bg-brand-soft px-2 py-1 text-small font-medium text-brand-hover"
                 >
                   <Sparkles className="h-3.5 w-3.5" />
                   {s?.name ?? id}
@@ -468,7 +467,7 @@ export function Composer({
                     type="button"
                     onClick={() => toggleSkill(id)}
                     aria-label={`移除技能 ${s?.name ?? id}`}
-                    className="rounded p-0.5 transition hover:bg-brand"
+                    className="rounded p-0.5 transition hover:bg-brand/10"
                   >
                     <X className="h-3 w-3" />
                   </button>
@@ -479,21 +478,21 @@ export function Composer({
         )}
 
         <div className="ml-auto flex items-center gap-2.5">
-          <span className="hidden text-micro text-ink-3 sm:inline">
-            <span className="rounded bg-brand-soft px-1 py-0.5 font-mono text-brand-hover">⌘/Ctrl</span> + Enter
+          <span className="hidden items-center gap-1.5 text-micro text-ink-3 sm:inline-flex">
+            <span className="da-kbd">⌘/Ctrl</span>
+            <span className="da-kbd">Enter</span>
           </span>
-          <RoundButton
+          <ToolButton
             variant="primary"
             onClick={submit}
             disabled={!canSubmit}
             label="发送"
             title="发送（⌘/Ctrl + Enter）"
           >
-            <ArrowUp className="h-5 w-5" />
-          </RoundButton>
+            <ArrowUp className="h-4 w-4" />
+          </ToolButton>
         </div>
       </div>
-
     </div>
   );
 }

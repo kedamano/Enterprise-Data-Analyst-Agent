@@ -107,10 +107,12 @@ export function SkillsView() {
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-paper">
-      <div className="flex h-14 shrink-0 items-center gap-2.5 border-b border-brand-border bg-paper px-6">
-        <Sparkles className="h-5 w-5 text-brand" />
-        <h1 className="text-heading font-semibold text-ink">技能</h1>
-        <span className="text-small text-ink-3">
+      <div className="da-page-header">
+        <span className="grid h-8 w-8 shrink-0 place-items-center rounded-control bg-brand-soft text-brand">
+          <Sparkles className="h-4 w-4" />
+        </span>
+        <h1>技能</h1>
+        <span className="hidden text-small text-ink-3 lg:inline">
           分析方法论 / 口径 / 领域知识 · 对话中勾选后注入大模型
         </span>
         <div className="ml-auto flex items-center gap-2">
@@ -124,20 +126,20 @@ export function SkillsView() {
           <button
             onClick={() => fileRef.current?.click()}
             disabled={importing}
-            className="inline-flex items-center gap-1.5 rounded-control da-card px-3.5 py-2 text-small font-medium text-ink-2 transition hover:border-brand hover:text-brand disabled:opacity-50"
+            className="da-btn-secondary h-9 disabled:opacity-50"
           >
             {importing ? <Loader2 className="h-4 w-4 animate-spin" /> : <FileUp className="h-4 w-4" />}
             导入 zip
           </button>
           <button
             onClick={() => setEditing("new")}
-            className="inline-flex items-center gap-1.5 rounded-control bg-brand px-3.5 py-2 text-small font-medium text-white transition hover:bg-brand/90"
+            className="da-brand-btn inline-flex h-9 items-center gap-1.5 px-3.5 text-small font-medium"
           >
             <Plus className="h-4 w-4" /> 新建技能
           </button>
           <button
             onClick={() => void load()}
-            className="grid h-9 w-9 place-items-center rounded-control border border-brand-border text-ink-3 transition hover:bg-brand-soft hover:text-brand-hover"
+            className="grid h-9 w-9 place-items-center rounded-control border border-rule bg-paper text-ink-3 transition hover:border-brand-border hover:bg-brand-soft hover:text-brand-hover"
             title="刷新"
             aria-label="刷新技能列表"
           >
@@ -147,7 +149,7 @@ export function SkillsView() {
       </div>
 
       <div className="min-h-0 flex-1 overflow-y-auto">
-        <div className="mx-auto w-full max-w-[1200px] px-6 py-6">
+        <div className="da-page">
           {error && (
             <div className="mb-5 flex items-center gap-2.5 rounded-panel border border-danger bg-danger-soft px-4 py-3 text-small text-danger">
               <AlertCircle className="h-4 w-4 shrink-0" /> {error}
@@ -167,8 +169,10 @@ export function SkillsView() {
           </div>
 
           {(skills ?? []).length === 0 && !loading ? (
-            <div className="rounded-panel border border-dashed border-brand bg-brand-soft px-6 py-12 text-center">
-              <Sparkles className="mx-auto h-9 w-9 text-ink-3" />
+            <div className="rounded-panel border border-dashed border-rule-strong bg-canvas/60 px-6 py-14 text-center">
+              <span className="mx-auto grid h-12 w-12 place-items-center rounded-panel border border-rule bg-paper text-ink-3 shadow-[var(--shadow-card)]">
+                <Sparkles className="h-5 w-5" />
+              </span>
               <p className="mt-3 text-body font-medium text-ink-2">还没有技能</p>
               <p className="mt-1.5 text-small text-ink-3">
                 点击「新建技能」手写一条分析方法论，或「导入 zip」直接引入

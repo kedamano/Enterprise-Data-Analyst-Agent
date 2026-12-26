@@ -35,6 +35,48 @@ export interface Clarification {
   objective?: string | null;
 }
 
+/** P0-1：语义口径解析结果（后端 semantic_constraint 原样透出）。 */
+export interface SemanticResolution {
+  metric: string;
+  display_name: string;
+  description?: string;
+  sql_template?: string;
+  parameters?: { name: string; type?: string; required?: boolean; default?: string | null; allow_from?: string }[];
+  allowed_dimensions?: string[];
+  synonyms?: string[];
+  grain?: string;
+  unit?: string;
+  period_type?: string;
+  owner?: string;
+  version?: string;
+  updated_at?: string;
+  matched_score?: number;
+  matched_terms?: string[];
+  unmatched_terms?: string[];
+  needs_clarification?: boolean;
+  clarification_questions?: string[];
+  resolved_caliber?: Record<string, unknown> | null;
+}
+
+/** P0-3：结构化分析计划（可编辑后通过 plan_override 重跑）。 */
+export interface AnalysisPlanStep {
+  id: string;
+  objective: string;
+  action: string;
+  tool: string;
+  dependencies?: string[];
+  expected_output?: string;
+  success_criteria?: string;
+  input?: Record<string, unknown> | null;
+}
+
+export interface AnalysisPlan {
+  goal?: string;
+  steps: AnalysisPlanStep[];
+  stopping_criteria?: string[];
+  risk_points?: string[];
+}
+
 /** E3/02：增量轮信息（后端 FINISH 帧下发；全链轮为 null）。 */
 export interface IterationInfo {
   /** date_change | granularity | drilldown | filter | generic */
@@ -83,12 +125,33 @@ export interface ExportManifest {
   files: ExportManifestFile[];
 }
 
+export interface TodoItem {
+  content: string;
+  status: "pending" | "in_progress" | "completed" | string;
+}
+
+export interface ContextCompactionInfo {
+  compacted?: boolean;
+  omitted?: number;
+  kept?: number;
+  total_results?: number;
+  chars?: number;
+  budget_chars?: number;
+  archived_keys?: string[];
+}
+
 export interface AgentEvent {
   status: string;
   message: string;
   /** CLARIFY/01：需要用户回答的问题（status=CLARIFY 时非空） */
   clarification?: Clarification | null;
   objective?: string | null;
+  /** P0-1：语义口径解析结果（命中指标/模板/治理元数据） */
+  semantic?: SemanticResolution | null;
+  /** P0-3：假设账本（已假设 / 待确认） */
+  assumptions?: string[] | null;
+  /** P0-3：结构化分析计划（可编辑后通过 plan_override 重跑） */
+  plan?: AnalysisPlan | null;
   intent?: ExecutionPlan | null;
   mode?: string | null;
   /** E3/02：本轮是否为增量执行（下钻/改期/换粒度/筛选） */
@@ -104,6 +167,10 @@ export interface AgentEvent {
   report?: string | null;
   /** D51：指标卡（仅 FINISH 帧下发；无指标为 []，中途帧为 null） */
   metrics?: MetricCard[] | null;
+  /** HARNESS/02：循环任务清单（update_todo 维护） */
+  todos?: TodoItem[] | null;
+  /** HARNESS/02：上下文压缩诊断（旧/大工具结果被压缩时出现） */
+  context_compaction?: ContextCompactionInfo | null;
 }
 
 /** E3/02：增量类型的用户可读文案（新增一类时只改这里）。 */
@@ -184,6 +251,7 @@ export async function streamAnalyze(
   onEvent: StreamHandler,
   signal?: AbortSignal,
   skillIds?: string[],
+  planOverride?: AnalysisPlan | null,
 ): Promise<void> {
   const res = await fetch("/api/v1/chat/analyze/stream", {
     method: "POST",
@@ -195,6 +263,8 @@ export async function streamAnalyze(
       history: history.slice(-12),
       // Skills：本次对话勾选的技能 id，仅这些技能注入本轮提示词
       skill_ids: skillIds ?? [],
+      // P0-3：用户编辑后的计划直接生效（跳过 planner 首次规划）
+      ...(planOverride ? { plan_override: planOverride } : {}),
     }),
     signal,
   });
@@ -1109,16 +1179,42 @@ export async function fetchAnalyticsStats(
 
 // ---------------------------------------------------------------- Feedback Loop
 
-export interface FeedbackPayload { rating: 1 | -1; comment?: string; stage_breakdown?: Record<string, number>; }
+export interface FeedbackPayload {
+  rating: 1 | -1;
+  comment?: string;
+  correction?: string;
+  stage_breakdown?: Record<string, number>;
+}
 
 export interface FeedbackRecord {
   id: number;
   session_id: string;
   rating: number;
   comment?: string | null;
+  correction?: string | null;
   report_snippet?: string | null;
   stage_breakdown?: Record<string, number> | null;
   created_at: string;
+}
+
+/** P0-1：提交用户对口径/指标映射的纠正（沉淀到澄清记忆）。 */
+export async function correctSemanticMetric(
+  metric: string,
+  correction: string,
+  opts: { question?: string; sessionId?: string } = {},
+): Promise<{ ok: boolean; metric: string; correction: string }> {
+  return requestJson<{ ok: boolean; metric: string; correction: string }>(
+    "/api/v1/chat/analyze/semantic/correct",
+    {
+      method: "POST",
+      body: JSON.stringify({
+        metric,
+        correction,
+        question: opts.question ?? "",
+        session_id: opts.sessionId ?? "",
+      }),
+    },
+  );
 }
 
 export async function submitFeedback(sessionId: string, payload: FeedbackPayload): Promise<void> {

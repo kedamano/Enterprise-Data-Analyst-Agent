@@ -102,9 +102,11 @@ export function SettingsView({
   return (
     <div className="flex h-full min-h-0 flex-col bg-paper">
       {/* 页头：与数据源页同款 h-14 白条，标题 + 说明 + 角色徽标 */}
-      <header className="flex h-14 shrink-0 items-center gap-2.5 border-b border-brand-border bg-paper px-6">
-        <Settings className="h-5 w-5 text-ink-3" />
-        <h1 className="text-heading font-semibold text-ink">设置</h1>
+      <header className="da-page-header">
+        <span className="grid h-8 w-8 shrink-0 place-items-center rounded-control bg-canvas text-ink-2">
+          <Settings className="h-4 w-4" />
+        </span>
+        <h1>设置</h1>
         <span className="hidden text-small text-ink-3 sm:inline">
           账号、安全、权限与本地体验
         </span>
@@ -122,7 +124,7 @@ export function SettingsView({
       <div className="flex min-h-0 flex-1">
         {/* 左：竖向导航（选中态是图 2 的浅色圆角块） */}
         <nav
-          className="flex w-56 shrink-0 flex-col gap-0.5 overflow-y-auto border-r border-brand-border bg-paper p-3"
+          className="flex w-56 shrink-0 flex-col gap-0.5 overflow-y-auto border-r border-rule bg-canvas/40 p-3"
           role="tablist"
           aria-orientation="vertical"
         >

@@ -75,9 +75,9 @@ export function StageTimeline({
     return (
       <button
         onClick={() => setExpanded(true)}
-        className="flex w-full items-center gap-2.5 rounded-control border border-brand-border bg-paper px-3.5 py-2.5 text-left shadow-[var(--shadow-card)] transition hover:border-brand"
+        className="flex w-full items-center gap-3 rounded-panel border border-rule bg-paper px-4 py-3 text-left shadow-[var(--shadow-card)] transition hover:border-brand-border hover:bg-[#fcfcff]"
       >
-        <ListChecks className="h-5 w-5 shrink-0 text-brand" />
+        <span className="grid h-7 w-7 shrink-0 place-items-center rounded-control bg-brand-soft text-brand"><ListChecks className="h-4 w-4" /></span>
         <span className="flex-1 truncate text-small text-ink-2">
           {running ? (
             <span className="inline-flex items-center gap-2">
@@ -237,11 +237,11 @@ export function StageTimeline({
 
   return (
     <div>
-      <div className="mb-2 flex items-center justify-between">
+      <div className="mb-3 flex items-center justify-between">
         <span className="text-small font-medium text-ink-3">执行过程</span>
         <button
           onClick={() => setExpanded(false)}
-          className="inline-flex items-center gap-1 rounded-control border border-brand-border bg-paper px-2.5 py-1.5 text-small text-ink-3 transition hover:border-brand hover:text-brand-hover"
+          className="inline-flex items-center gap-1 rounded-control px-2 py-1 text-small text-ink-3 transition hover:bg-canvas hover:text-ink"
         >
           收起 <ChevronUp className="h-4 w-4" />
         </button>
