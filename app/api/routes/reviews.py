@@ -18,6 +18,11 @@ def list_reviews(card_id: str | None = Query(default=None), limit: int = Query(d
     return {"reviews": [r.model_dump() for r in get_service().list(card_id=card_id, limit=limit)]}
 
 
+@router.get("/stats")
+def review_stats():
+    return get_service().stats()
+
+
 @router.get("/cards/{card_id}")
 def latest_review(card_id: str):
     review = get_service().latest(card_id)

@@ -17,12 +17,14 @@ from fastapi.responses import FileResponse, HTMLResponse, RedirectResponse
 
 from .api.routes import (
     analytics,
+    analytics_skills,
     attachments,
     auth,
     boards,
     budget,
     caliber,
     chat,
+    data_quality,
     datasources,
     debug,
     document,
@@ -32,18 +34,24 @@ from .api.routes import (
     files,
     harness,
     health,
+    insights,
     jobs,
     knowledge,
     leads,
     mcp,
     mcp_servers,
+    perf,
     plugins,
     providers,
+    quality,
     rearview,
+    reports,
     reviews,
     security,
     semantic,
+    semantic_governance,
     skills,
+    support,
     swarms,
     team,
     ui,
@@ -225,6 +233,14 @@ app.include_router(rearview.router, prefix=settings.api_prefix)
 app.include_router(swarms.router, prefix=settings.api_prefix)
 app.include_router(plugins.router, prefix=settings.api_prefix)
 app.include_router(team.router, prefix=settings.api_prefix)
+app.include_router(support.router, prefix=settings.api_prefix)
+app.include_router(perf.router, prefix=settings.api_prefix)
+app.include_router(semantic_governance.router, prefix=settings.api_prefix)
+app.include_router(quality.router, prefix=settings.api_prefix)
+app.include_router(analytics_skills.router, prefix=settings.api_prefix)
+app.include_router(insights.router, prefix=settings.api_prefix)
+app.include_router(data_quality.router, prefix=settings.api_prefix)
+app.include_router(reports.router, prefix=settings.api_prefix)
 app.include_router(feedback.router, prefix=settings.api_prefix)
 app.include_router(experts.router, prefix=settings.api_prefix)
 app.include_router(harness.router, prefix=settings.api_prefix)

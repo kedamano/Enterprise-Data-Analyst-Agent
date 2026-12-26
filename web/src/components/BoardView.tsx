@@ -14,6 +14,7 @@ import {
   Sparkles,
   Trash2,
 } from "@/components/icons";
+import { subscribeJson } from "@/lib/sse";
 import {
   answerBoardCard,
   createBoard,
@@ -341,6 +342,14 @@ export function BoardView() {
   const hasRunning = useMemo(() => cards.some((c) => c.status === "running"), [cards]);
   useEffect(() => {
     if (!boardId) return;
+    const close = subscribeJson<{ board: Board; cards: BoardCard[] }>(
+      `/api/v1/boards/${encodeURIComponent(boardId)}/stream`,
+      (data) => {
+        setBoard(data.board);
+        setCards(data.cards);
+      },
+    );
+    if (close) return close;
     const timer = window.setInterval(() => {
       void loadBoard(boardId, true);
     }, hasRunning ? 1500 : 4000);

@@ -40,6 +40,8 @@ export type RailView =
   | "team"
   | "rearview"
   | "plugins"
+  | "governance"
+  | "support"
   | "knowledge"
   | "files"
   | "datasources"
@@ -64,6 +66,7 @@ const NAV_GROUPS: { label: string; items: NavItem[] }[] = [
       { key: "chat", label: "对话分析", icon: <SquarePlus />, view: "chat" },
       { key: "boards", label: "分析任务板", icon: <ListChecks />, view: "boards" },
       { key: "leads", label: "分析主管", icon: <Users />, view: "leads" },
+      { key: "governance", label: "治理中心", icon: <ShieldCheck />, view: "governance" },
       { key: "analytics", label: "分析控制台", icon: <LayoutDashboard />, view: "analytics" },
     ],
   },
@@ -95,6 +98,7 @@ const NAV_GROUPS: { label: string; items: NavItem[] }[] = [
     label: "系统",
     items: [
       { key: "rearview", label: "运行足迹", icon: <ShieldCheck />, view: "rearview" },
+      { key: "support", label: "支持助手", icon: <Lifebuoy />, view: "support" },
       { key: "docs", label: "使用文档", icon: <Lifebuoy />, action: "docs" },
       { key: "settings", label: "设置", icon: <Settings />, view: "settings" },
     ],

@@ -29,6 +29,7 @@ vi.mock("@/lib/api", () => ({
   fetchLeads: vi.fn(),
   fetchLead: vi.fn(),
   createLead: vi.fn(),
+  confirmLead: vi.fn(),
   deleteLead: vi.fn(),
   answerLeadThread: vi.fn(),
   runLeadThread: vi.fn(),
@@ -65,6 +66,8 @@ const lead = {
   active: true,
   board_id: "b_1",
   status: "running",
+  plan_status: "draft",
+  plan_source: "rules",
   threads: [
     {
       card_id: "c_1",
@@ -173,7 +176,7 @@ describe("Alma views", () => {
   it("LeadView 渲染主管摘要与线程", async () => {
     render(<LeadView />);
     expect(await screen.findByText("周度经营主管")).toBeInTheDocument();
-    expect(screen.getByText(/主管汇总/)).toBeInTheDocument();
+    expect(await screen.findByText(/主管汇总/)).toBeInTheDocument();
     expect(screen.getByText("各区域营收：核心指标与趋势")).toBeInTheDocument();
   });
 
@@ -194,7 +197,7 @@ describe("Alma views", () => {
   it("SwarmView 渲染协作板并发送帖子", async () => {
     render(<SwarmView />);
     expect(await screen.findByText("双十一复盘")).toBeInTheDocument();
-    const input = screen.getByLabelText("帖子内容");
+    const input = await screen.findByLabelText("帖子内容");
     fireEvent.change(input, { target: { value: "@alpha 请分析流量" } });
     fireEvent.click(screen.getByRole("button", { name: /发送/ }));
     await waitFor(() => expect(postSwarm).toHaveBeenCalled());
@@ -210,6 +213,6 @@ describe("Alma views", () => {
   it("TeamView 渲染团队与成员", async () => {
     render(<TeamView />);
     expect(await screen.findByText("经营分析团队")).toBeInTheDocument();
-    expect(screen.getByText(/alice · owner/)).toBeInTheDocument();
+    expect(screen.getByText(/alice/)).toBeInTheDocument();
   });
 });

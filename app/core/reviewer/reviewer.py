@@ -78,6 +78,20 @@ class ReviewStore:
         rows = self.list(card_id=card_id, limit=1)
         return rows[0] if rows else None
 
+    def stats(self) -> dict[str, Any]:
+        rows = self.list(limit=500)
+        total = len(rows)
+        passed = sum(1 for r in rows if r.passed)
+        scores = [r.score for r in rows]
+        return {
+            "total": total,
+            "passed": passed,
+            "failed": total - passed,
+            "pass_rate": round(passed / total, 3) if total else 0.0,
+            "avg_score": round(sum(scores) / len(scores), 1) if scores else 0.0,
+            "recent": [r.model_dump() for r in rows[:10]],
+        }
+
 
 def _check(name: str, passed: bool, detail: str, *, required: bool = True) -> dict[str, Any]:
     return {"name": name, "passed": bool(passed), "detail": detail, "required": required}
@@ -146,6 +160,7 @@ def review_card(
     card_id: str,
     *,
     board_store: Any | None = None,
+    review_store: Any | None = None,
     enforce: bool = True,
 ) -> Optional[dict[str, Any]]:
     if board_store is None:
@@ -157,7 +172,7 @@ def review_card(
         return None
     result = evaluate_report(card)
     board_store.attach_review(card_id, result, enforce=enforce)
-    get_service().add(result)
+    (review_store or get_service()).add(result)
     try:
         from ..rearview.ledger import get_service as get_rearview
 

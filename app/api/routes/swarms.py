@@ -1,7 +1,11 @@
 """Swarm API — shared board for several analysis threads."""
 from __future__ import annotations
 
+import asyncio
+import json
+
 from fastapi import APIRouter, HTTPException, Query
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
 from ...core.swarm.swarm import get_service
@@ -42,6 +46,14 @@ class StallCheckRequest(BaseModel):
     now_ts: float | None = None
 
 
+class LinkLeadRequest(BaseModel):
+    lead_id: str = Field(..., min_length=1)
+
+
+class PostToCardRequest(BaseModel):
+    board_id: str = Field(..., min_length=1)
+
+
 @router.get("")
 def list_swarms():
     return {"swarms": [s.model_dump() for s in get_service().list_swarms()]}
@@ -54,6 +66,26 @@ def create_swarm(body: SwarmCreate):
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     return {"swarm": swarm.model_dump()}
+
+
+@router.get("/{swarm_id}/stream")
+async def stream_swarm(swarm_id: str, max_events: int = Query(default=0, ge=0), interval: float = Query(default=0.5, ge=0.05, le=5.0)):
+    svc = get_service()
+    if svc.get_swarm(swarm_id) is None:
+        raise HTTPException(status_code=404, detail="swarm not found")
+
+    async def gen():
+        sent = 0
+        while max_events == 0 or sent < max_events:
+            swarm = svc.get_swarm(swarm_id)
+            if swarm is None:
+                yield "event: close\ndata: {}\n\n"
+                break
+            yield f"data: {json.dumps({'swarm': swarm.model_dump()}, ensure_ascii=False)}\n\n"
+            sent += 1
+            await asyncio.sleep(interval)
+
+    return StreamingResponse(gen(), media_type="text/event-stream", headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
 
 
 @router.get("/{swarm_id}")
@@ -123,6 +155,22 @@ def read_posts(
         raise HTTPException(status_code=404, detail="swarm not found")
     posts = get_service().read(swarm_id, channel=channel, since=since, limit=limit)
     return {"posts": [p.model_dump() for p in posts]}
+
+
+@router.post("/{swarm_id}/lead")
+def link_lead(swarm_id: str, body: LinkLeadRequest):
+    swarm = get_service().link_lead(swarm_id, body.lead_id)
+    if swarm is None:
+        raise HTTPException(status_code=404, detail="swarm not found")
+    return {"swarm": swarm.model_dump()}
+
+
+@router.post("/{swarm_id}/posts/{seq}/to-card", status_code=201)
+def post_to_card(swarm_id: str, seq: int, body: PostToCardRequest):
+    card = get_service().post_to_card(swarm_id, seq, body.board_id)
+    if card is None:
+        raise HTTPException(status_code=404, detail="swarm, post or board not found")
+    return {"card": card}
 
 
 @router.post("/{swarm_id}/stall-check")

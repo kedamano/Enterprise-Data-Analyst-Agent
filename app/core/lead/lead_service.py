@@ -45,6 +45,8 @@ class Lead(BaseModel):
     active: bool = True
     board_id: str = ""
     status: str = "todo"
+    plan_status: str = "draft"  # draft | confirmed
+    plan_source: str = "rules"  # rules | llm
     threads: list[LeadThread] = Field(default_factory=list)
     digest: str = ""
     created_at: float = Field(default_factory=now)
@@ -74,6 +76,34 @@ def decompose_goal(goal: str, *, max_threads: int = 5) -> list[str]:
         f"{text}：异常与原因初探",
         f"{text}：结论与行动建议",
     ][:max_threads]
+
+
+def decompose_goal_llm(goal: str, *, max_threads: int = 5) -> list[str]:
+    """Ask the configured LLM for analysis threads; fall back to rules on any error."""
+    text = (goal or "").strip()
+    if not text:
+        return []
+    try:
+        from ...infrastructure.llm.router import get_llm
+
+        raw = get_llm().complete(
+            "你是企业数据分析主管。把经营问题拆成 3–5 个可独立执行的分析线程。"
+            "只返回 JSON：{\"threads\": [\"线程标题\", ...]}。",
+            f"经营问题：{text}",
+            stage="planner",
+            json_mode=True,
+        )
+        data = json.loads(raw)
+        items = data.get("threads") if isinstance(data, dict) else data
+        if isinstance(data, dict) and not items and isinstance(data.get("steps"), list):
+            items = [str(s.get("objective") or s.get("action") or "") for s in data["steps"] if isinstance(s, dict)]
+        if isinstance(items, list):
+            clean = [str(x).strip() for x in items if str(x).strip()]
+            if clean:
+                return clean[:max_threads]
+    except Exception:
+        pass
+    return decompose_goal(text, max_threads=max_threads)
 
 
 def _thread_state(card: Any) -> str:
@@ -219,12 +249,15 @@ class LeadStore:
         auto_run: bool = False,
         review_mode: str = "final",
         formation: str = "pincer",
+        use_llm: bool = True,
+        confirm: bool = False,
     ) -> Lead:
         title = (title or "").strip() or "分析主管"
         goal = (goal or "").strip()
         if not goal:
             raise ValueError("goal is required")
-        items = decompose_goal(goal)
+        items = decompose_goal_llm(goal) if use_llm else decompose_goal(goal)
+        source = "llm" if use_llm and items != decompose_goal(goal) else "rules"
         if not items:
             raise ValueError("goal is required")
         lead_id = new_id("lead")
@@ -239,15 +272,54 @@ class LeadStore:
         )
         for item in items:
             self.board_store.add_card(board.id, item, body=f"来自主管目标：{goal}")
-        lead = Lead(id=lead_id, title=title, goal=goal, board_id=board.id)
+        lead = Lead(
+            id=lead_id,
+            title=title,
+            goal=goal,
+            board_id=board.id,
+            plan_status="confirmed" if confirm else "draft",
+            plan_source=source,
+        )
         lead = self._sync(lead)
         with self._lock:
             leads = self._load()
             leads.append(lead)
             self._save(leads)
-        if auto_run:
+        if auto_run and confirm:
             self.board_store.kick_auto(board.id)
         return lead
+
+    def confirm_lead(self, lead_id: str, items: list[str] | None = None) -> Optional[Lead]:
+        """Human confirmation gate: optionally edit threads, then allow auto-run."""
+        lead = self.get_lead(lead_id)
+        if lead is None:
+            return None
+        board = self.board_store.get_board(lead.board_id) if lead.board_id else None
+        if board is not None and items is not None:
+            clean = [str(x).strip() for x in items if str(x).strip()][:5]
+            if not clean:
+                raise ValueError("at least one thread is required")
+            existing = list(board.cards)
+            for idx, title in enumerate(clean):
+                if idx < len(existing):
+                    self.board_store.update_card(existing[idx].id, title=title)
+                else:
+                    self.board_store.add_card(board.id, title, body=f"来自主管目标：{lead.goal}")
+            for extra in existing[len(clean):]:
+                self.board_store.delete_card(extra.id)
+        with self._lock:
+            leads = self._load()
+            for i, item in enumerate(leads):
+                if item.id != lead.id:
+                    continue
+                item.plan_status = "confirmed"
+                item.updated_at = now()
+                leads[i] = item
+                self._save(leads)
+                break
+        if board is not None and board.auto_run:
+            self.board_store.kick_auto(board.id)
+        return self.get_lead(lead.id)
 
     def answer_thread(self, lead_id: str, card_id: str, answer: str) -> Optional[Lead]:
         lead = self.get_lead(lead_id)

@@ -122,6 +122,7 @@ class RearviewStore:
         limit: int = 100,
         mark: str | None = None,
         kind: str | None = None,
+        waypoint: str | None = None,
     ) -> list[Footprint]:
         with self._lock:
             if not self.path.exists():
@@ -139,6 +140,8 @@ class RearviewStore:
                     if mark and fp.mark != mark:
                         continue
                     if kind and fp.kind != kind:
+                        continue
+                    if waypoint and waypoint not in fp.chain:
                         continue
                     rows.append(fp)
             except Exception:
@@ -166,6 +169,29 @@ class RearviewStore:
 
     def export_public(self, *, limit: int = 1000) -> list[dict[str, Any]]:
         return [public_row(fp) for fp in self.list(limit=limit)]
+
+    def export_text(self, *, limit: int = 100000) -> str:
+        rows = self.export_public(limit=limit)
+        return "\n".join(json.dumps(r, ensure_ascii=False) for r in rows) + ("\n" if rows else "")
+
+    def prune(self, *, keep_days: int | None = None, max_rows: int | None = None) -> dict[str, Any]:
+        """Retention policy: keep the newest rows within limits."""
+        with self._lock:
+            rows = self.list(limit=1000000)
+            original = len(rows)
+            kept = rows
+            if keep_days is not None and keep_days >= 0:
+                cutoff = time.time() - keep_days * 86400
+                kept = [r for r in kept if r.created_at >= cutoff]
+            if max_rows is not None and max_rows >= 0:
+                kept = kept[:max_rows]
+            kept = list(reversed(kept))
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            content = "\n".join(json.dumps(r.model_dump(), ensure_ascii=False) for r in kept)
+            if content:
+                content += "\n"
+            self.path.write_text(content, encoding="utf-8")
+            return {"before": original, "after": len(kept), "removed": original - len(kept)}
 
     def freeze(self) -> dict[str, Any]:
         rows = self.export_public(limit=100000)

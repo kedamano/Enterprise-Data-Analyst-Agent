@@ -1,9 +1,12 @@
 """Analysis boards API — Alma-style kanban for analyst tasks."""
 from __future__ import annotations
 
+import asyncio
+import json
 from typing import Any, Optional
 
 from fastapi import APIRouter, HTTPException, Query
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
 from ...core.boards.analysis_board import get_service
@@ -35,6 +38,8 @@ class CardCreate(BaseModel):
     title: str = Field(..., min_length=1)
     body: str = ""
     column: str = "todo"
+    assignee: str = ""
+    source: str = ""
 
 
 class CardUpdate(BaseModel):
@@ -42,6 +47,8 @@ class CardUpdate(BaseModel):
     body: Optional[str] = None
     column: Optional[str] = None
     order: Optional[int] = None
+    assignee: Optional[str] = None
+    source: Optional[str] = None
 
 
 class CardAnswer(BaseModel):
@@ -78,6 +85,27 @@ def create_board(body: BoardCreate):
     return {"board": _view(board)}
 
 
+@router.get("/{board_id}/stream")
+async def stream_board(board_id: str, max_events: int = Query(default=0, ge=0), interval: float = Query(default=0.5, ge=0.05, le=5.0)):
+    svc = get_service()
+    if svc.get_board(board_id) is None:
+        raise HTTPException(status_code=404, detail="board not found")
+
+    async def gen():
+        sent = 0
+        while max_events == 0 or sent < max_events:
+            board = svc.get_board(board_id)
+            if board is None:
+                yield "event: close\ndata: {}\n\n"
+                break
+            payload = {"board": _view(board), "cards": [c.model_dump() for c in board.cards]}
+            yield f"data: {json.dumps(payload, ensure_ascii=False)}\n\n"
+            sent += 1
+            await asyncio.sleep(interval)
+
+    return StreamingResponse(gen(), media_type="text/event-stream", headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+
+
 @router.get("/{board_id}")
 def get_board(board_id: str):
     svc = get_service()
@@ -108,7 +136,14 @@ def delete_board(board_id: str):
 def add_card(board_id: str, body: CardCreate):
     svc = get_service()
     try:
-        card = svc.add_card(board_id, body.title, body=body.body, column=body.column)
+        card = svc.add_card(
+            board_id,
+            body.title,
+            body=body.body,
+            column=body.column,
+            assignee=body.assignee,
+            source=body.source,
+        )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     if card is None:

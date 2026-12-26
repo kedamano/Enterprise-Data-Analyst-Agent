@@ -8,7 +8,10 @@ narrow, non-arbitrary execution path.
 """
 from __future__ import annotations
 
+import hashlib
+import hmac
 import json
+import os
 import re
 import threading
 from dataclasses import dataclass, field
@@ -22,6 +25,7 @@ from ..alma.common import atomic_write_json, now
 _DEFAULT_PATH = Path("data") / "plugins" / "plugins.json"
 _ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{1,40}$")
 _TYPES = ("datasource", "skill", "semantic", "chart", "tool")
+_ALLOWED_PERMISSIONS = {"analysis:read", "datasource:read", "render:chart", "semantic:read"}
 
 
 class PluginManifest(BaseModel):
@@ -37,6 +41,8 @@ class PluginManifest(BaseModel):
     enabled: bool = False
     source: str = "local"  # builtin | local
     path: str = ""
+    signature: str = ""
+    verified: bool = False
     created_at: float = Field(default_factory=now)
     updated_at: float = Field(default_factory=now)
 
@@ -57,6 +63,25 @@ class PluginContext:
             "permissions": list(self.permissions),
             "config_keys": sorted(self.config.keys()),
         }
+
+    def require_permission(self, permission: str) -> None:
+        if permission not in self.permissions:
+            raise PermissionError(f"plugin {self.plugin_id} lacks permission {permission}")
+
+
+def manifest_payload(manifest: PluginManifest) -> str:
+    return f"{manifest.id}:{manifest.version}:{manifest.entry}"
+
+
+def sign_manifest(manifest: PluginManifest, secret: str) -> str:
+    return hmac.new(secret.encode("utf-8"), manifest_payload(manifest).encode("utf-8"), hashlib.sha256).hexdigest()
+
+
+def verify_manifest_signature(manifest: PluginManifest, secret: str) -> bool:
+    if not manifest.signature or not secret:
+        return False
+    expected = sign_manifest(manifest, secret)
+    return hmac.compare_digest(expected, manifest.signature)
 
 
 def _builtin_plugins() -> list[PluginManifest]:
@@ -184,8 +209,18 @@ class PluginStore:
             raise ValueError(f"plugin type must be one of {', '.join(_TYPES)}")
         if not manifest.entry:
             raise ValueError("plugin entry is required")
+        bad_perms = [p for p in manifest.permissions if p not in _ALLOWED_PERMISSIONS]
+        if bad_perms:
+            raise ValueError(f"unknown permissions: {', '.join(bad_perms)}")
         if any(p.id == manifest.id for p in _builtin_plugins()):
             raise ValueError("cannot override a built-in plugin id")
+        secret = os.environ.get("PLUGIN_SIGNING_SECRET", "")
+        if manifest.signature:
+            if not secret:
+                raise ValueError("PLUGIN_SIGNING_SECRET is required to verify signatures")
+            if not verify_manifest_signature(manifest, secret):
+                raise ValueError("plugin signature verification failed")
+            manifest.verified = True
         manifest.source = "local"
         manifest.created_at = now()
         manifest.updated_at = now()
@@ -244,9 +279,30 @@ class PluginStore:
         ctx = self.context_for(plugin_id)
         assert ctx is not None
         ctx.log("invoke")
-        if plugin.id == "diagnostic-skill":
+        if plugin.source == "local" and not plugin.verified:
+            return {
+                "plugin": plugin.id,
+                "type": plugin.type,
+                "result": {"note": "未签名本地插件仅支持 manifest 声明，不执行代码。"},
+                "context": ctx.capabilities(),
+            }
+        entry = plugin.entry
+        if entry in ("builtin:diagnostic", "builtin:forecast"):
+            ctx.require_permission("analysis:read")
+        elif entry == "builtin:sqlite":
+            ctx.require_permission("datasource:read")
+        elif entry == "builtin:echarts":
+            ctx.require_permission("render:chart")
+        elif entry == "builtin:semantic":
+            ctx.require_permission("semantic:read")
+        result = self._execute(entry, plugin, payload, ctx)
+        self._record("✓", plugin.id)
+        return result
+
+    def _execute(self, entry: str, plugin: PluginManifest, payload: dict[str, Any], ctx: PluginContext) -> dict[str, Any]:
+        if entry == "builtin:diagnostic":
             question = str(payload.get("question") or payload.get("goal") or "业务指标异常").strip()
-            result = {
+            return {
                 "plugin": plugin.id,
                 "type": plugin.type,
                 "result": {
@@ -259,8 +315,8 @@ class PluginStore:
                 },
                 "context": ctx.capabilities(),
             }
-        elif plugin.id == "forecast-skill":
-            result = {
+        if entry == "builtin:forecast":
+            return {
                 "plugin": plugin.id,
                 "type": plugin.type,
                 "result": {
@@ -272,15 +328,33 @@ class PluginStore:
                 },
                 "context": ctx.capabilities(),
             }
-        else:
-            result = {
+        if entry == "builtin:sqlite":
+            return {
                 "plugin": plugin.id,
                 "type": plugin.type,
-                "result": {"note": "该插件已启用；执行由对应运行时或外部连接器负责。"},
+                "result": {"dialect": "sqlite", "readonly": True, "note": "只读连接器已就绪"},
                 "context": ctx.capabilities(),
             }
-        self._record("✓", plugin.id)
-        return result
+        if entry == "builtin:echarts":
+            return {
+                "plugin": plugin.id,
+                "type": plugin.type,
+                "result": {"charts": ["bar", "line", "pie"], "interactive": True},
+                "context": ctx.capabilities(),
+            }
+        if entry == "builtin:semantic":
+            return {
+                "plugin": plugin.id,
+                "type": plugin.type,
+                "result": {"pack": plugin.id, "metrics": []},
+                "context": ctx.capabilities(),
+            }
+        return {
+            "plugin": plugin.id,
+            "type": plugin.type,
+            "result": {"note": "该插件已启用；执行由对应运行时或外部连接器负责。"},
+            "context": ctx.capabilities(),
+        }
 
     def _record(self, mark: str, plugin_id: str) -> None:
         try:

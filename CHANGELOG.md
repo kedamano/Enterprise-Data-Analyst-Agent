@@ -2,6 +2,38 @@
 
 注：每一条都能在 `docs/progress/pending-real.md` 或 `docs/progress/eval-*.md` 中找到对应的真跑证据。**没有具体数字的条目标 🟡。**
 
+## D76 (2026-12-26) — Alma 治理与优化：Support Bot / 语义治理 / 质量闭环 / 洞察 / 数据质量 / 性能 / 报告交付
+
+### 后端
+
+- 新增 `app/core/support/support_bot.py` + `/api/v1/support`：零权限支持助手，空工具集、30 分钟内存会话、确定性入站/出站拦截、证据手动确认。
+- 新增 `app/core/perf/baseline.py` + `/api/v1/perf`：性能基线与 span 可观测性。
+- Lead：LLM 拆解 + 规则回退、`plan_status` 人工确认门禁、`POST /api/v1/leads/{id}/confirm`。
+- Reviewer：`GET /api/v1/reviews/stats` 质量看板；Lead 任务板默认 `review_mode=final`。
+- Swarm：`post_to_card` 转任务卡、`link_lead` 后 stall 自动给 Lead 加「停滞跟进」卡。
+- Plugin：权限白名单、HMAC 签名校验、未签名本地插件仅 manifest、签名插件窄执行。
+- Team：owner/editor/viewer RBAC、租户过滤、`linked_boards/linked_reports/linked_semantic`。
+- Rearview：waypoint 过滤、`prune` 保留策略、公开列 JSONL 下载、无网络通道测试。
+- 新增语义治理（审批/血缘/冲突/语义包）、质量闭环（反馈→评测集→回归门禁）、诊断/预测 Skills、主动洞察、数据质量画像/schema drift、报告分享/批注/模板/XLSX/PPTX。
+- 数据源新增 DuckDB / Excel / ClickHouse；新增 `app/core/alma/rbac.py` 与 `observability.py`。
+- 新增 SSE：`/api/v1/boards/{id}/stream`、`/api/v1/leads/{id}/stream`、`/api/v1/swarms/{id}/stream`。
+
+### 前端
+
+- 新增 `SupportView`、`GovernanceView`（语义治理/质量闭环/主动洞察/数据质量/性能基线）。
+- `App.tsx` 所有视图改为 `React.lazy` + `Suspense`，主包约 932KB → 713KB。
+- Board/Lead/Swarm 优先 EventSource，不可用时回退轮询。
+- `ShareBar` 接入只读分享链接、批注、Excel/PPT 导出。
+- 修复 `AuthCentre` 18 个既有失败（按当前分屏 tab UI 重写断言，保留登录/注册/校验/fallback/OIDC 覆盖）。
+
+### 验证
+
+- 后端定向：`test_alma_governance.py` + `test_alma_features.py` + `test_analysis_boards.py` + `test_p0_analyst_loop.py` 共 **42 passed**。
+- 后端相关既有：semantic / feedback / export / datasource / auth / skills / team_bus / review_agent 共 **95 passed**。
+- 前端全量：**33 files / 195 tests passed**。
+- E2E：`web/e2e/alma.spec.ts` **9 passed**。
+- `cd web && npm run build` 通过。
+
 ## D75 (2026-12-26) — 参考 Alma：Lead / Reviewer / Rearview / Swarm / Plugins / Team
 
 > 参考 `yetone/alma` 的 `docs/lead.md`、`docs/legion.md`、`docs/rearview-design.md`、

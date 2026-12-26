@@ -62,6 +62,7 @@ class Swarm(BaseModel):
     members: list[SwarmMember] = Field(default_factory=list)
     posts: list[SwarmPost] = Field(default_factory=list)
     plan: dict[str, Any] = Field(default_factory=dict)
+    lead_id: str = ""
     stall_count: int = 0
     last_stall_at: float = 0.0
     created_at: float = Field(default_factory=now)
@@ -251,6 +252,8 @@ class SwarmStore:
         idle_seconds: float = 180.0,
         repeat_seconds: float = 600.0,
         max_stalls: int = 3,
+        lead_store: Any | None = None,
+        board_store: Any | None = None,
     ) -> Optional[SwarmPost]:
         current = now_ts if now_ts is not None else time.time()
         with self._lock:
@@ -262,7 +265,11 @@ class SwarmStore:
                     return None
                 if s.last_stall_at and current - s.last_stall_at < repeat_seconds:
                     return None
-                if any(m.status == "working" for m in s.members if m.role in ("worker", "helper")):
+                if any(
+                    m.status == "working" and current - m.last_seen < idle_seconds
+                    for m in s.members
+                    if m.role in ("worker", "helper")
+                ):
                     return None
                 last_activity = max([p.time for p in s.posts] or [s.created_at])
                 if current - last_activity < idle_seconds:
@@ -290,8 +297,82 @@ class SwarmStore:
                         m.status = "stalled"
                 self._save(swarms)
                 self._record("?", "swarm", s.id)
+                if s.lead_id:
+                    self._followup_lead(s, text, lead_store=lead_store, board_store=board_store)
                 return post
             return None
+
+    def _followup_lead(
+        self,
+        swarm: Swarm,
+        text: str,
+        *,
+        lead_store: Any | None = None,
+        board_store: Any | None = None,
+    ) -> None:
+        try:
+            if lead_store is None:
+                from ..lead.lead_service import get_service as get_lead_service
+
+                lead_store = get_lead_service()
+            lead = lead_store.get_lead(swarm.lead_id)
+            if lead is None or not lead.board_id:
+                return
+            if board_store is None:
+                from ..boards.analysis_board import get_service as get_board_service
+
+                board_store = get_board_service()
+            board_store.add_card(
+                lead.board_id,
+                f"停滞跟进：{swarm.title}",
+                body=text,
+                source=f"swarm:{swarm.id}:stall",
+            )
+        except Exception:
+            pass
+
+    def link_lead(self, swarm_id: str, lead_id: str) -> Optional[Swarm]:
+        with self._lock:
+            swarms = self._load()
+            for s in swarms:
+                if s.id != swarm_id and s.title != swarm_id:
+                    continue
+                s.lead_id = str(lead_id or "")
+                s.updated_at = now()
+                self._save(swarms)
+                return s
+            return None
+
+    def post_to_card(
+        self,
+        swarm_id: str,
+        seq: int,
+        board_id: str,
+        *,
+        board_store: Any | None = None,
+    ) -> Optional[dict[str, Any]]:
+        swarm = self.get_swarm(swarm_id)
+        if swarm is None:
+            return None
+        post = next((p for p in swarm.posts if p.seq == seq), None)
+        if post is None:
+            return None
+        if board_store is None:
+            from ..boards.analysis_board import get_service as get_board_service
+
+            board_store = get_board_service()
+        title = post.text.strip().splitlines()[0][:120] or f"协作帖子 #{seq}"
+        body = f"来自协作板「{swarm.title}」#{seq}（{post.agent}）：\n{post.text}"
+        card = board_store.add_card(
+            board_id,
+            title,
+            body=body,
+            assignee=(post.to[0] if post.to else post.agent),
+            source=f"swarm:{swarm.id}:{seq}",
+        )
+        if card is None:
+            return None
+        return card.model_dump()
 
     def delete_swarm(self, swarm_id: str) -> bool:
         with self._lock:

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { queryClient } from "@/lib/query";
 import { SidebarProvider } from "@/components/ui/sidebar";
@@ -22,20 +22,22 @@ import type { AgentEvent, AnalysisPlan, HealthInfo } from "@/lib/api";
 import { AuthError } from "@/lib/api";
 import { AuthCentre } from "@/components/AuthCentre";
 import { useOidcCallbackListener } from "@/lib/oidc";
-import { KnowledgeView } from "@/components/KnowledgeView";
-import { FilesView } from "@/components/FilesView";
-import { DataSourcesView } from "@/components/DataSourcesView";
-import { SkillsView } from "@/components/SkillsView";
-import { McpView } from "@/components/McpView";
-import { SettingsView } from "@/components/SettingsView";
-import { AnalyticsView } from "@/components/AnalyticsView";
-import { BoardView } from "@/components/BoardView";
-import { LeadView } from "@/components/LeadView";
-import { RearviewView } from "@/components/RearviewView";
-import { SwarmView } from "@/components/SwarmView";
-import { PluginsView } from "@/components/PluginsView";
-import { TeamView } from "@/components/TeamView";
-import { ProvidersView } from "@/components/ProvidersView";
+const KnowledgeView = lazy(() => import("@/components/KnowledgeView").then((m) => ({ default: m.KnowledgeView })));
+const FilesView = lazy(() => import("@/components/FilesView").then((m) => ({ default: m.FilesView })));
+const DataSourcesView = lazy(() => import("@/components/DataSourcesView").then((m) => ({ default: m.DataSourcesView })));
+const SkillsView = lazy(() => import("@/components/SkillsView").then((m) => ({ default: m.SkillsView })));
+const McpView = lazy(() => import("@/components/McpView").then((m) => ({ default: m.McpView })));
+const SettingsView = lazy(() => import("@/components/SettingsView").then((m) => ({ default: m.SettingsView })));
+const AnalyticsView = lazy(() => import("@/components/AnalyticsView").then((m) => ({ default: m.AnalyticsView })));
+const BoardView = lazy(() => import("@/components/BoardView").then((m) => ({ default: m.BoardView })));
+const LeadView = lazy(() => import("@/components/LeadView").then((m) => ({ default: m.LeadView })));
+const RearviewView = lazy(() => import("@/components/RearviewView").then((m) => ({ default: m.RearviewView })));
+const SwarmView = lazy(() => import("@/components/SwarmView").then((m) => ({ default: m.SwarmView })));
+const PluginsView = lazy(() => import("@/components/PluginsView").then((m) => ({ default: m.PluginsView })));
+const TeamView = lazy(() => import("@/components/TeamView").then((m) => ({ default: m.TeamView })));
+const SupportView = lazy(() => import("@/components/SupportView").then((m) => ({ default: m.SupportView })));
+const GovernanceView = lazy(() => import("@/components/GovernanceView").then((m) => ({ default: m.GovernanceView })));
+const ProvidersView = lazy(() => import("@/components/ProvidersView").then((m) => ({ default: m.ProvidersView })));
 import { BudgetBar } from "@/components/BudgetBar";
 import { refreshAuth, useAuth } from "@/lib/user";
 import type { RailView } from "@/components/SideRail";
@@ -52,7 +54,7 @@ function readViewFromHash(): RailView {
   if (!v) return "chat";
   const name = v.startsWith("view=") ? v.slice(5) : "";
   const allowed: RailView[] = [
-    "chat", "boards", "leads", "swarms", "team", "rearview", "plugins",
+    "chat", "boards", "leads", "swarms", "team", "rearview", "plugins", "governance", "support",
     "knowledge", "files", "datasources", "skills", "mcp", "settings", "analytics", "providers",
   ];
   return allowed.includes(name as RailView) ? (name as RailView) : "chat";
@@ -601,22 +603,26 @@ export default function App() {
           <main className="relative flex min-w-0 flex-1 flex-col bg-paper md:rounded-l-[18px] md:border-l md:border-rule">
             {view !== "chat" ? (
               <div className="min-h-0 flex-1 overflow-hidden">
-                {view === "boards" && <BoardView />}
-                {view === "leads" && <LeadView />}
-                {view === "swarms" && <SwarmView />}
-                {view === "team" && <TeamView />}
-                {view === "rearview" && <RearviewView />}
-                {view === "plugins" && <PluginsView />}
-                {view === "knowledge" && <KnowledgeView />}
-                {view === "files" && <FilesView />}
-                {view === "datasources" && <DataSourcesView />}
-                {view === "skills" && <SkillsView />}
-                {view === "mcp" && <McpView />}
-                {view === "providers" && <ProvidersView />}
-                {view === "settings" && (
-                  <SettingsView onClearAll={clearAllConversations} />
-                )}
-                {view === "analytics" && <AnalyticsView />}
+                <Suspense fallback={<div className="grid h-full place-items-center text-small text-ink-3">加载中…</div>}>
+                  {view === "boards" && <BoardView />}
+                  {view === "leads" && <LeadView />}
+                  {view === "swarms" && <SwarmView />}
+                  {view === "team" && <TeamView />}
+                  {view === "rearview" && <RearviewView />}
+                  {view === "plugins" && <PluginsView />}
+                  {view === "governance" && <GovernanceView />}
+                  {view === "support" && <SupportView />}
+                  {view === "knowledge" && <KnowledgeView />}
+                  {view === "files" && <FilesView />}
+                  {view === "datasources" && <DataSourcesView />}
+                  {view === "skills" && <SkillsView />}
+                  {view === "mcp" && <McpView />}
+                  {view === "providers" && <ProvidersView />}
+                  {view === "settings" && (
+                    <SettingsView onClearAll={clearAllConversations} />
+                  )}
+                  {view === "analytics" && <AnalyticsView />}
+                </Suspense>
               </div>
             ) : (
               <>

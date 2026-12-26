@@ -1352,6 +1352,8 @@ export interface Lead {
   active: boolean;
   board_id: string;
   status: string;
+  plan_status: string;
+  plan_source: string;
   threads: LeadThread[];
   digest: string;
   created_at: number;
@@ -1392,6 +1394,13 @@ export async function runLeadThread(leadId: string, cardId: string): Promise<{ l
     `/api/v1/leads/${encodeURIComponent(leadId)}/threads/${encodeURIComponent(cardId)}/run`,
     { method: "POST" },
   );
+}
+
+export async function confirmLead(leadId: string, items?: string[]): Promise<{ lead: Lead }> {
+  return requestJson<{ lead: Lead }>(`/api/v1/leads/${encodeURIComponent(leadId)}/confirm`, {
+    method: "POST",
+    body: JSON.stringify(items ? { items } : {}),
+  });
 }
 
 export async function deleteLead(leadId: string): Promise<void> {
@@ -1910,4 +1919,351 @@ export async function fetchReportViz(
   } catch {
     return null;
   }
+}
+
+// ---------------------------------------------------------------- Support Bot
+
+export interface SupportMessage {
+  role: string;
+  text: string;
+  blocked: boolean;
+  warning: string;
+  at: number;
+}
+
+export interface SupportEvidence {
+  id: string;
+  kind: string;
+  preview: string;
+  confirmed: boolean;
+  created_at: number;
+}
+
+export interface SupportSession {
+  id: string;
+  created_at: number;
+  last_active: number;
+  expires_at: number;
+  closed: boolean;
+  messages: SupportMessage[];
+  evidence: SupportEvidence[];
+}
+
+export async function startSupportSession(): Promise<{ session: SupportSession }> {
+  return requestJson<{ session: SupportSession }>("/api/v1/support/sessions", { method: "POST" });
+}
+
+export async function sendSupportMessage(sessionId: string, text: string): Promise<{ session: SupportSession }> {
+  return requestJson<{ session: SupportSession }>(`/api/v1/support/sessions/${encodeURIComponent(sessionId)}/messages`, {
+    method: "POST",
+    body: JSON.stringify({ text }),
+  });
+}
+
+export async function addSupportEvidence(sessionId: string, kind: string, preview: string): Promise<{ evidence: SupportEvidence }> {
+  return requestJson<{ evidence: SupportEvidence }>(`/api/v1/support/sessions/${encodeURIComponent(sessionId)}/evidence`, {
+    method: "POST",
+    body: JSON.stringify({ kind, preview }),
+  });
+}
+
+export async function confirmSupportEvidence(sessionId: string, evidenceId: string): Promise<{ evidence: SupportEvidence }> {
+  return requestJson<{ evidence: SupportEvidence }>(
+    `/api/v1/support/sessions/${encodeURIComponent(sessionId)}/evidence/${encodeURIComponent(evidenceId)}/confirm`,
+    { method: "POST" },
+  );
+}
+
+export async function closeSupportSession(sessionId: string): Promise<void> {
+  await requestJson(`/api/v1/support/sessions/${encodeURIComponent(sessionId)}`, { method: "DELETE" });
+}
+
+// ---------------------------------------------------------------- Perf / Observability
+
+export interface PerfResult {
+  name: string;
+  iterations: number;
+  avg_ms: number;
+  min_ms: number;
+  max_ms: number;
+  p95_ms: number;
+  ok: boolean;
+  error: string;
+}
+
+export interface PerfBaseline {
+  generated_at: number;
+  python: string;
+  platform: string;
+  iterations: number;
+  results: PerfResult[];
+  observability: { spans: Record<string, { count: number; errors: number; avg_ms: number; p95_ms: number }>; total_spans: number; total_errors: number };
+}
+
+export async function fetchPerfBaseline(iterations = 3): Promise<PerfBaseline> {
+  return requestJson<PerfBaseline>(`/api/v1/perf/baseline?iterations=${iterations}`);
+}
+
+export async function fetchObservability(): Promise<PerfBaseline["observability"]> {
+  return requestJson<PerfBaseline["observability"]>("/api/v1/perf/observability");
+}
+
+// ---------------------------------------------------------------- Semantic Governance
+
+export interface GovernanceMetric {
+  metric: string;
+  display_name: string;
+  description: string;
+  sql_template: string;
+  parameters: Record<string, unknown>[];
+  allowed_dimensions: string[];
+  synonyms: string[];
+  join_keys: Record<string, string>[];
+  grain: string;
+  unit: string;
+  period_type: string;
+  owner: string;
+  version: string;
+  status: string;
+  lineage: Record<string, string>[];
+  review_note: string;
+  updated_at: string;
+  created_at: number;
+}
+
+export async function fetchGovernanceMetrics(status?: string): Promise<{ metrics: GovernanceMetric[] }> {
+  const q = status ? `?status=${encodeURIComponent(status)}` : "";
+  return requestJson<{ metrics: GovernanceMetric[] }>(`/api/v1/semantic-governance/metrics${q}`);
+}
+
+export async function upsertGovernanceMetric(payload: Partial<GovernanceMetric> & { metric: string; display_name: string; sql_template: string }): Promise<{ metric: GovernanceMetric }> {
+  return requestJson<{ metric: GovernanceMetric }>("/api/v1/semantic-governance/metrics", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function submitGovernanceMetric(metric: string): Promise<{ metric: GovernanceMetric }> {
+  return requestJson<{ metric: GovernanceMetric }>(`/api/v1/semantic-governance/metrics/${encodeURIComponent(metric)}/submit`, { method: "POST" });
+}
+
+export async function approveGovernanceMetric(metric: string, reviewer = "", note = ""): Promise<{ metric: GovernanceMetric }> {
+  return requestJson<{ metric: GovernanceMetric }>(`/api/v1/semantic-governance/metrics/${encodeURIComponent(metric)}/approve`, {
+    method: "POST",
+    body: JSON.stringify({ reviewer, note }),
+  });
+}
+
+export async function rejectGovernanceMetric(metric: string, reviewer = "", note = ""): Promise<{ metric: GovernanceMetric }> {
+  return requestJson<{ metric: GovernanceMetric }>(`/api/v1/semantic-governance/metrics/${encodeURIComponent(metric)}/reject`, {
+    method: "POST",
+    body: JSON.stringify({ reviewer, note }),
+  });
+}
+
+export async function fetchGovernanceConflicts(): Promise<{ conflicts: { metric_a: string; metric_b: string; reasons: string[] }[] }> {
+  return requestJson<{ conflicts: { metric_a: string; metric_b: string; reasons: string[] }[] }>("/api/v1/semantic-governance/conflicts");
+}
+
+export async function fetchGovernanceStats(): Promise<{ total: number; by_status: Record<string, number>; conflicts: number; owners: number }> {
+  return requestJson("/api/v1/semantic-governance/stats");
+}
+
+// ---------------------------------------------------------------- Quality Loop
+
+export interface QualityCase {
+  id: string;
+  session_id: string;
+  source: string;
+  rating: number;
+  comment: string;
+  correction: string;
+  report_snippet: string;
+  status: string;
+  created_at: number;
+  updated_at: number;
+}
+
+export async function fetchQualityStats(): Promise<{ total: number; by_status: Record<string, number>; by_source: Record<string, number>; regression: { total: number; resolved: number; with_expected: number; pass_rate: number; threshold: number; passed: boolean } }> {
+  return requestJson("/api/v1/quality/stats");
+}
+
+export async function syncQualityCases(): Promise<{ synced: number; total: number }> {
+  return requestJson("/api/v1/quality/sync", { method: "POST" });
+}
+
+export async function fetchQualityCases(status?: string): Promise<{ cases: QualityCase[] }> {
+  const q = status ? `?status=${encodeURIComponent(status)}` : "";
+  return requestJson<{ cases: QualityCase[] }>(`/api/v1/quality/cases${q}`);
+}
+
+export async function resolveQualityCase(caseId: string, note = ""): Promise<{ case: QualityCase }> {
+  return requestJson<{ case: QualityCase }>(`/api/v1/quality/cases/${encodeURIComponent(caseId)}/resolve`, {
+    method: "POST",
+    body: JSON.stringify({ note }),
+  });
+}
+
+export async function runQualityRegression(threshold = 0.8): Promise<{ total: number; resolved: number; with_expected: number; pass_rate: number; threshold: number; passed: boolean }> {
+  return requestJson(`/api/v1/quality/regression?threshold=${threshold}`, { method: "POST" });
+}
+
+// ---------------------------------------------------------------- Analytics Skills
+
+export async function fetchAnalyticsSkills(): Promise<{ skills: string[] }> {
+  return requestJson<{ skills: string[] }>("/api/v1/analytics-skills");
+}
+
+export async function runAnalyticsSkill(skill: string, payload: Record<string, unknown>): Promise<{ skill: string; result: Record<string, unknown> }> {
+  return requestJson<{ skill: string; result: Record<string, unknown> }>("/api/v1/analytics-skills/run", {
+    method: "POST",
+    body: JSON.stringify({ skill, payload }),
+  });
+}
+
+// ---------------------------------------------------------------- Proactive Insights
+
+export interface AlertRule {
+  id: string;
+  name: string;
+  metric: string;
+  condition: string;
+  threshold: number;
+  enabled: boolean;
+  created_at: number;
+}
+
+export interface Insight {
+  id: string;
+  rule_id: string;
+  title: string;
+  detail: string;
+  severity: string;
+  metric: string;
+  value: number;
+  previous: number;
+  change_pct: number;
+  status: string;
+  created_at: number;
+}
+
+export async function fetchAlertRules(): Promise<{ rules: AlertRule[] }> {
+  return requestJson<{ rules: AlertRule[] }>("/api/v1/insights/rules");
+}
+
+export async function createAlertRule(payload: { name: string; metric: string; condition?: string; threshold?: number; enabled?: boolean }): Promise<{ rule: AlertRule }> {
+  return requestJson<{ rule: AlertRule }>("/api/v1/insights/rules", { method: "POST", body: JSON.stringify(payload) });
+}
+
+export async function deleteAlertRule(ruleId: string): Promise<void> {
+  await requestJson(`/api/v1/insights/rules/${encodeURIComponent(ruleId)}`, { method: "DELETE" });
+}
+
+export async function scanInsights(series: Record<string, number[]>): Promise<{ insights: Insight[] }> {
+  return requestJson<{ insights: Insight[] }>("/api/v1/insights/scan", { method: "POST", body: JSON.stringify({ series }) });
+}
+
+export async function fetchInsightDigest(): Promise<{ open: number; by_severity: Record<string, number>; text: string; insights: Insight[] }> {
+  return requestJson("/api/v1/insights/digest");
+}
+
+export async function fetchWeeklyReport(series: Record<string, number[]>): Promise<{ rows: Record<string, unknown>[]; text: string }> {
+  return requestJson("/api/v1/insights/weekly-report", { method: "POST", body: JSON.stringify({ series }) });
+}
+
+// ---------------------------------------------------------------- Data Quality
+
+export interface DataQualityProfile {
+  table?: string;
+  row_count: number;
+  columns: { name: string; null_count: number; null_rate: number; distinct: number }[];
+  duplicate_rows: number;
+  freshness_days: number | null;
+  tables?: DataQualityProfile[];
+}
+
+export async function profileDataQuality(payload: { path?: string; table?: string; rows?: Record<string, unknown>[] }): Promise<DataQualityProfile> {
+  return requestJson<DataQualityProfile>("/api/v1/data-quality/profile", { method: "POST", body: JSON.stringify(payload) });
+}
+
+export async function checkSchemaDrift(expected: Record<string, string[]>, actual: Record<string, string[]>): Promise<{ drifted: boolean; tables: { table: string; added_columns: string[]; removed_columns: string[]; missing_table: boolean; new_table: boolean }[] }> {
+  return requestJson("/api/v1/data-quality/schema-drift", { method: "POST", body: JSON.stringify({ expected, actual }) });
+}
+
+// ---------------------------------------------------------------- Report Delivery
+
+export interface ShareLink {
+  token: string;
+  session_id: string;
+  created_by: string;
+  expires_at: number;
+  revoked: boolean;
+  created_at: number;
+}
+
+export interface ReportAnnotation {
+  id: string;
+  session_id: string;
+  author: string;
+  text: string;
+  anchor: string;
+  created_at: number;
+}
+
+export interface ReportTemplate {
+  id: string;
+  name: string;
+  description: string;
+  sections: string[];
+  builtin: boolean;
+}
+
+export async function createShareLink(sessionId: string, ttlHours = 72): Promise<{ share: ShareLink }> {
+  return requestJson<{ share: ShareLink }>("/api/v1/reports/share", {
+    method: "POST",
+    body: JSON.stringify({ session_id: sessionId, ttl_hours: ttlHours }),
+  });
+}
+
+export async function fetchShareLink(token: string): Promise<{ share: ShareLink; report: string }> {
+  return requestJson<{ share: ShareLink; report: string }>(`/api/v1/reports/share/${encodeURIComponent(token)}`);
+}
+
+export async function revokeShareLink(token: string): Promise<void> {
+  await requestJson(`/api/v1/reports/share/${encodeURIComponent(token)}`, { method: "DELETE" });
+}
+
+export async function fetchAnnotations(sessionId: string): Promise<{ annotations: ReportAnnotation[] }> {
+  return requestJson<{ annotations: ReportAnnotation[] }>(`/api/v1/reports/annotations?session_id=${encodeURIComponent(sessionId)}`);
+}
+
+export async function addAnnotation(sessionId: string, text: string, author = "", anchor = ""): Promise<{ annotation: ReportAnnotation }> {
+  return requestJson<{ annotation: ReportAnnotation }>("/api/v1/reports/annotations", {
+    method: "POST",
+    body: JSON.stringify({ session_id: sessionId, author, text, anchor }),
+  });
+}
+
+export async function fetchReportTemplates(): Promise<{ templates: ReportTemplate[] }> {
+  return requestJson<{ templates: ReportTemplate[] }>("/api/v1/reports/templates");
+}
+
+export async function exportReportXlsx(report: string, tables: Record<string, unknown>[] = []): Promise<Blob> {
+  const res = await fetch("/api/v1/reports/export/xlsx", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...authHeaders() },
+    body: JSON.stringify({ report, tables }),
+  });
+  if (!res.ok) throw new Error(`导出 XLSX 失败 HTTP ${res.status}`);
+  return res.blob();
+}
+
+export async function exportReportPptx(title: string, lines: string[]): Promise<Blob> {
+  const res = await fetch("/api/v1/reports/export/pptx", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...authHeaders() },
+    body: JSON.stringify({ title, lines }),
+  });
+  if (!res.ok) throw new Error(`导出 PPTX 失败 HTTP ${res.status}`);
+  return res.blob();
 }

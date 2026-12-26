@@ -11,6 +11,7 @@ import {
   Trash2,
   Users,
 } from "@/components/icons";
+import { subscribeJson } from "@/lib/sse";
 import {
   addSwarmMember,
   checkSwarmStall,
@@ -83,6 +84,11 @@ export function SwarmView() {
 
   useEffect(() => {
     if (!swarmId) return;
+    const close = subscribeJson<{ swarm: Swarm }>(
+      `/api/v1/swarms/${encodeURIComponent(swarmId)}/stream`,
+      (data) => setSwarm(data.swarm),
+    );
+    if (close) return close;
     const timer = window.setInterval(() => void loadSwarm(swarmId, true), 3000);
     return () => window.clearInterval(timer);
   }, [swarmId, loadSwarm]);

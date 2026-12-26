@@ -75,6 +75,8 @@ class BoardCard(BaseModel):
     review: Optional[dict[str, Any]] = None
     review_status: str = ""  # "" | passed | failed
     review_score: int = 0
+    assignee: str = ""
+    source: str = ""
     created_at: float = Field(default_factory=_now)
     updated_at: float = Field(default_factory=_now)
     started_at: Optional[float] = None
@@ -222,6 +224,8 @@ class BoardStore:
         title: str,
         body: str = "",
         column: str = "todo",
+        assignee: str = "",
+        source: str = "",
     ) -> Optional[BoardCard]:
         title = (title or "").strip()
         if not title:
@@ -240,6 +244,8 @@ class BoardStore:
                     body=body or "",
                     column=column,  # type: ignore[arg-type]
                     order=order,
+                    assignee=assignee or "",
+                    source=source or "",
                     history=[{"at": _now(), "event": "created", "to": column}],
                 )
                 b.cards.append(card)
@@ -264,6 +270,10 @@ class BoardStore:
                         c.report = str(patch["report"])
                     if "last_reply" in patch and patch["last_reply"] is not None:
                         c.last_reply = str(patch["last_reply"])
+                    if "assignee" in patch and patch["assignee"] is not None:
+                        c.assignee = str(patch["assignee"])
+                    if "source" in patch and patch["source"] is not None:
+                        c.source = str(patch["source"])
                     if "column" in patch and patch["column"] in _COLUMNS:
                         c.column = patch["column"]
                     if "order" in patch and patch["order"] is not None:

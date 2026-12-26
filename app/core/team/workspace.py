@@ -47,8 +47,12 @@ class TeamWorkspace(BaseModel):
     id: str
     name: str
     description: str = ""
+    tenant: str = ""
     members: list[TeamMember] = Field(default_factory=list)
     submissions: list[Submission] = Field(default_factory=list)
+    linked_boards: list[str] = Field(default_factory=list)
+    linked_reports: list[str] = Field(default_factory=list)
+    linked_semantic: list[str] = Field(default_factory=list)
     created_at: float = Field(default_factory=now)
     updated_at: float = Field(default_factory=now)
 
@@ -75,18 +79,23 @@ class TeamStore:
     def _save(self, workspaces: list[TeamWorkspace]) -> None:
         atomic_write_json(self.path, {"version": 1, "workspaces": [w.model_dump() for w in workspaces]})
 
-    def list_workspaces(self) -> list[TeamWorkspace]:
+    def list_workspaces(self, tenant: str | None = None) -> list[TeamWorkspace]:
         with self._lock:
-            return self._load()
+            rows = self._load()
+        if tenant:
+            rows = [w for w in rows if (w.tenant or "default") == tenant]
+        return rows
 
-    def get_workspace(self, workspace_id: str) -> Optional[TeamWorkspace]:
+    def get_workspace(self, workspace_id: str, tenant: str | None = None) -> Optional[TeamWorkspace]:
         with self._lock:
             for w in self._load():
                 if w.id == workspace_id or w.name == workspace_id:
+                    if tenant and (w.tenant or "default") != tenant:
+                        return None
                     return w
             return None
 
-    def create_workspace(self, name: str, owner: str = "owner", description: str = "") -> TeamWorkspace:
+    def create_workspace(self, name: str, owner: str = "owner", description: str = "", tenant: str = "") -> TeamWorkspace:
         name = (name or "").strip()
         owner = (owner or "").strip() or "owner"
         if not name:
@@ -95,6 +104,7 @@ class TeamStore:
             id=new_id("team"),
             name=name,
             description=description or "",
+            tenant=tenant or "",
             members=[TeamMember(id=new_id("m"), name=owner, role="owner")],
         )
         with self._lock:
@@ -128,12 +138,26 @@ class TeamStore:
             self._save(kept)
             return True
 
+    def _role_of(self, workspace: TeamWorkspace, name: str) -> str:
+        for m in workspace.members:
+            if m.name == name:
+                return m.role
+        return ""
+
+    def _check_actor(self, workspace: TeamWorkspace, actor: str | None, allowed: tuple[str, ...]) -> None:
+        if not actor or actor == "anonymous":
+            return
+        role = self._role_of(workspace, actor)
+        if role not in allowed:
+            raise PermissionError(f"member {actor} role {role or 'none'} cannot perform this action")
+
     def add_member(
         self,
         workspace_id: str,
         name: str,
         role: str = "editor",
         email: str = "",
+        actor: str | None = None,
     ) -> Optional[TeamMember]:
         name = (name or "").strip()
         if not name:
@@ -145,6 +169,7 @@ class TeamStore:
             for w in workspaces:
                 if w.id != workspace_id and w.name != workspace_id:
                     continue
+                self._check_actor(w, actor, ("owner",))
                 if any(m.name == name for m in w.members):
                     raise ValueError("member already exists")
                 member = TeamMember(id=new_id("m"), name=name, role=role, email=email or "")
@@ -154,7 +179,7 @@ class TeamStore:
                 return member
             return None
 
-    def update_member_role(self, workspace_id: str, member_id: str, role: str) -> Optional[TeamMember]:
+    def update_member_role(self, workspace_id: str, member_id: str, role: str, actor: str | None = None) -> Optional[TeamMember]:
         if role not in _ROLES:
             raise ValueError(f"role must be one of {', '.join(_ROLES)}")
         with self._lock:
@@ -162,6 +187,7 @@ class TeamStore:
             for w in workspaces:
                 if w.id != workspace_id and w.name != workspace_id:
                     continue
+                self._check_actor(w, actor, ("owner",))
                 for m in w.members:
                     if m.id != member_id:
                         continue
@@ -173,12 +199,13 @@ class TeamStore:
                     return m
             return None
 
-    def remove_member(self, workspace_id: str, member_id: str) -> bool:
+    def remove_member(self, workspace_id: str, member_id: str, actor: str | None = None) -> bool:
         with self._lock:
             workspaces = self._load()
             for w in workspaces:
                 if w.id != workspace_id and w.name != workspace_id:
                     continue
+                self._check_actor(w, actor, ("owner",))
                 target = next((m for m in w.members if m.id == member_id), None)
                 if target is None:
                     return False
@@ -209,8 +236,11 @@ class TeamStore:
             for w in workspaces:
                 if w.id != workspace_id and w.name != workspace_id:
                     continue
-                if not any(m.name == author for m in w.members):
+                role = self._role_of(w, author)
+                if not role:
                     raise ValueError("author is not a workspace member")
+                if role == "viewer":
+                    raise PermissionError("viewer cannot submit")
                 sub = Submission(
                     id=new_id("sub"),
                     author=author,
@@ -240,8 +270,11 @@ class TeamStore:
             for w in workspaces:
                 if w.id != workspace_id and w.name != workspace_id:
                     continue
-                if not any(m.name == reviewer for m in w.members):
+                role = self._role_of(w, reviewer)
+                if not role:
                     raise ValueError("reviewer is not a workspace member")
+                if role != "owner":
+                    raise PermissionError("only owner can review submissions")
                 for s in w.submissions:
                     if s.id != submission_id:
                         continue
@@ -253,6 +286,28 @@ class TeamStore:
                     self._save(workspaces)
                     self._record("✓" if decision == "accepted" else "!", "team", w.id)
                     return s
+            return None
+
+    def link_resource(self, workspace_id: str, kind: str, ref: str, actor: str | None = None) -> Optional[TeamWorkspace]:
+        if kind not in ("board", "report", "semantic"):
+            raise ValueError("kind must be board, report or semantic")
+        ref = (ref or "").strip()
+        if not ref:
+            raise ValueError("ref is required")
+        with self._lock:
+            workspaces = self._load()
+            for w in workspaces:
+                if w.id != workspace_id and w.name != workspace_id:
+                    continue
+                self._check_actor(w, actor, ("owner", "editor"))
+                field = {"board": "linked_boards", "report": "linked_reports", "semantic": "linked_semantic"}[kind]
+                values = list(getattr(w, field))
+                if ref not in values:
+                    values.append(ref)
+                setattr(w, field, values)
+                w.updated_at = now()
+                self._save(workspaces)
+                return w
             return None
 
     def _record(self, mark: str, kind: str, thread_id: str) -> None:

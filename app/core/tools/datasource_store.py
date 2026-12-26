@@ -25,8 +25,9 @@ logger = logging.getLogger("da.datasource_store")
 _DIALECT_PREFIX = {
     "mysql": "mysql+pymysql",
     "postgresql": "postgresql+psycopg2",
+    "clickhouse": "clickhouse+http",
 }
-_DEFAULT_PORTS = {"mysql": 3306, "postgresql": 5432}
+_DEFAULT_PORTS = {"mysql": 3306, "postgresql": 5432, "clickhouse": 8123}
 DEFAULT_SOURCE = "default"
 
 
@@ -47,11 +48,11 @@ def build_url(
       用户名/密码 ``quote_plus``——密码里的 ``@ : /`` 不得破坏 URL 结构。
     """
     d = (dialect or "").strip().lower()
-    if d == "sqlite":
+    if d in ("sqlite", "duckdb", "excel"):
         p = (path or "").strip().replace("\\", "/")
         if not p:
-            raise ValueError("SQLite 需要提供数据库文件路径")
-        return f"sqlite:///{p}"
+            raise ValueError(f"{d} 需要提供文件路径")
+        return f"{d}:///{p}"
     if d in _DIALECT_PREFIX:
         host = host.strip()
         database = (database or "").strip()
@@ -64,7 +65,7 @@ def build_url(
         netloc = f"{user}:{pwd}@{host}" if (user or pwd) else host
         p = int(port) if port else _DEFAULT_PORTS[d]
         return f"{_DIALECT_PREFIX[d]}://{netloc}:{p}/{database}"
-    raise ValueError(f"不支持的数据库类型：{dialect}（支持 SQLite / MySQL / PostgreSQL）")
+    raise ValueError(f"不支持的数据库类型：{dialect}（支持 SQLite / DuckDB / Excel / MySQL / PostgreSQL / ClickHouse）")
 
 
 class DataSourceStore:

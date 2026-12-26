@@ -22,6 +22,7 @@ class PluginInstall(BaseModel):
     permissions: list[str] = Field(default_factory=list)
     config: dict[str, Any] = Field(default_factory=dict)
     enabled: bool = False
+    signature: str = ""
 
 
 class PluginToggle(BaseModel):

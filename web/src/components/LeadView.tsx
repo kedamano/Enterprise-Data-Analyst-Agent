@@ -11,8 +11,10 @@ import {
   Trash2,
   Users,
 } from "@/components/icons";
+import { subscribeJson } from "@/lib/sse";
 import {
   answerLeadThread,
+  confirmLead,
   createLead,
   deleteLead,
   fetchLead,
@@ -169,6 +171,11 @@ export function LeadView() {
 
   useEffect(() => {
     if (!leadId) return;
+    const close = subscribeJson<{ lead: Lead }>(
+      `/api/v1/leads/${encodeURIComponent(leadId)}/stream`,
+      (data) => setLead(data.lead),
+    );
+    if (close) return close;
     const timer = window.setInterval(() => void loadLead(leadId, true), 3000);
     return () => window.clearInterval(timer);
   }, [leadId, loadLead]);
@@ -364,7 +371,27 @@ export function LeadView() {
                       <span className="inline-flex items-center gap-1 rounded-full border border-rule bg-canvas px-2 py-0.5">
                         <Clock className="h-3 w-3" /> 状态：{lead.status}
                       </span>
+                      <span className="inline-flex items-center gap-1 rounded-full border border-rule bg-canvas px-2 py-0.5">
+                        计划：{lead.plan_status === "confirmed" ? "已确认" : "待确认"} · {lead.plan_source}
+                      </span>
                       <span>任务板：{lead.board_id}</span>
+                      {lead.plan_status !== "confirmed" && (
+                        <button
+                          type="button"
+                          onClick={() => void (async () => {
+                            try {
+                              const res = await confirmLead(lead.id);
+                              setLead(res.lead);
+                              refresh();
+                            } catch (e) {
+                              setError(e instanceof Error ? e.message : "确认计划失败");
+                            }
+                          })()}
+                          className="da-brand-btn ml-auto inline-flex h-7 items-center gap-1 px-2.5 text-micro font-medium"
+                        >
+                          <CheckCircle2 className="h-3 w-3" /> 确认计划并启动
+                        </button>
+                      )}
                     </div>
                     <pre className="mt-3 whitespace-pre-wrap rounded-control border border-rule bg-canvas/50 p-3 text-micro leading-relaxed text-ink-2">
                       {lead.digest}
