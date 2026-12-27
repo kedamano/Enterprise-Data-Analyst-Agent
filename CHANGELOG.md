@@ -2,6 +2,27 @@
 
 注：每一条都能在 `docs/progress/pending-real.md` 或 `docs/progress/eval-*.md` 中找到对应的真跑证据。**没有具体数字的条目标 🟡。**
 
+## D79 (2026-12-27) — 预置 GitHub MCP 与 Skills
+
+### MCP 预置
+
+- 新增 `data/mcp_servers.json` 预置 5 个 MCP server：`dbhub-sqlite`（DBHub 2.7.2，只读 SQLite，2 工具）、`duckdb-motherduck`（MotherDuck 1.1.1，只读 DuckDB，4 工具）、`excel-mcp-readonly`（Excel MCP 2.6.1，只读，8 工具）、`fetch`（官方 fetch，默认停用）、`chart-antv`（AntV 0.9.10，默认停用，避免数据出境）。
+- 新增 `config/mcp/dbhub.toml`：DBHub 只读策略（`readonly = true`、`max_rows = 1000`），默认指向 `data/sample_enterprise.db`。
+- 修复 `mcp_client/client.py::_tool_views` 只读 `inputSchema` 导致 mcp 2.x 外部工具 schema 全为 `{}` 的缺陷，兼容 `input_schema` / `inputSchema` / dict。
+- 真实握手：`build_mcp_tools_report()` 返回 **14 个工具绑定、skipped=[]**；DBHub `execute_sql` 返回 `fact_sales=3120` 且拒绝 `DELETE`；DuckDB `execute_query` 返回 3 行且拒绝 `DELETE`；Excel `describe_workbook`/`read_range` 读取 `sample_sales.xlsx` 成功。
+
+### Skills 预置
+
+- 从 GitHub 复制 8 个完整技能目录到 `data/skills/`：`anthropics/skills`（Apache-2.0）的 `xlsx` / `pdf` / `docx` / `pptx`；`travisjneuman/.claude`（MIT）的 `data-science` / `database-expert` / `data-engineering` / `statistics-verifier`。
+- 加上项目自建 5 个技能，`SkillStore` / `catalog` 共 **13 个技能**；来源与许可见 `data/skills/ATTRIBUTION.md`。
+- `scripts/seed_mcp_and_skills.py` 更新为幂等预置脚本，并生成 `data/sample_analytics.duckdb`（duckdb 1.5.6 兼容格式）与 `data/sample_sales.xlsx`。
+
+### 测试
+
+- 新增 `tests/test_mcp_presets.py`；`tests/conftest.py` 增加 `MCP_SERVERS_PATH` 临时隔离，普通测试不再拉起真实 npx/uvx 子进程。
+- MCP/Skills 相关 7 个测试文件（非 quarantine）**125 passed**；全量阻塞门 **2254 passed, 26 skipped, 289 deselected, 0 failed, 0 errors**（559.43s，`EXIT:0`）。
+- 文档：`docs/progress/mcp-skills-presets.md`。
+
 ## D78 (2026-12-26) — 收口轮：真实 MySQL live / 生产预检 / 插件沙箱边界 / 全量测试基线
 
 ### 后端

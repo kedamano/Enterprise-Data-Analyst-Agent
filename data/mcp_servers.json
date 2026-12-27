@@ -1,0 +1,101 @@
+{
+  "servers": [
+    {
+      "name": "DBHub SQLite (只读)",
+      "transport": "stdio",
+      "enabled": true,
+      "read_only": true,
+      "command": "npx",
+      "args": [
+        "-y",
+        "@bytebase/dbhub@2.7.2",
+        "--transport",
+        "stdio",
+        "--config",
+        "config/mcp/dbhub.toml"
+      ],
+      "env": {},
+      "url": "",
+      "headers": {},
+      "description": "DBHub 只读 SQLite（execute_sql/search_objects），默认指向 data/sample_enterprise.db；改 config/mcp/dbhub.toml 的 DSN 可切 MySQL/PostgreSQL/DuckDB 等。",
+      "id": "dbhub-sqlite",
+      "created_at": "2026-12-27T11:51:45",
+      "updated_at": "2026-12-27T11:51:45"
+    },
+    {
+      "name": "DuckDB (只读)",
+      "transport": "stdio",
+      "enabled": true,
+      "read_only": true,
+      "command": "uvx",
+      "args": [
+        "mcp-server-motherduck==1.1.1",
+        "--db-path",
+        "data/sample_analytics.duckdb"
+      ],
+      "env": {},
+      "url": "",
+      "headers": {},
+      "description": "MotherDuck DuckDB MCP 只读模式（execute_query/list_databases/list_tables/list_columns），默认指向 data/sample_analytics.duckdb。",
+      "id": "duckdb-motherduck",
+      "created_at": "2026-12-27T11:51:45",
+      "updated_at": "2026-12-27T11:51:45"
+    },
+    {
+      "name": "Excel MCP (只读)",
+      "transport": "stdio",
+      "enabled": true,
+      "read_only": true,
+      "command": "uvx",
+      "args": [
+        "excel-mcp-server==2.6.1",
+        "stdio",
+        "--read-only",
+        "--allow-dir",
+        "data"
+      ],
+      "env": {},
+      "url": "",
+      "headers": {},
+      "description": "Excel MCP 只读模式（describe_workbook/read_range/find_cells 等 8 个工具），仅允许读取 data/ 下工作簿。",
+      "id": "excel-mcp-readonly",
+      "created_at": "2026-12-27T11:51:45",
+      "updated_at": "2026-12-27T11:51:45"
+    },
+    {
+      "name": "Fetch (官方·默认停用)",
+      "transport": "stdio",
+      "enabled": false,
+      "read_only": true,
+      "command": "uvx",
+      "args": [
+        "mcp-server-fetch==2026.12.25"
+      ],
+      "env": {},
+      "url": "",
+      "headers": {},
+      "description": "官方只读网页抓取（fetch）。会访问外网/内网 URL，默认停用；确认网络边界后再启用。",
+      "id": "fetch",
+      "created_at": "2026-12-27T11:51:45",
+      "updated_at": "2026-12-27T11:51:45"
+    },
+    {
+      "name": "AntV Chart (默认停用)",
+      "transport": "stdio",
+      "enabled": false,
+      "read_only": true,
+      "command": "npx",
+      "args": [
+        "-y",
+        "@antv/mcp-server-chart@0.9.10"
+      ],
+      "env": {},
+      "url": "",
+      "headers": {},
+      "description": "AntV 27 种图表生成工具。默认调用 AntV 公网渲染服务；有数据出境风险，默认停用。自建 VIS_REQUEST_SERVER 后再启用。",
+      "id": "chart-antv",
+      "created_at": "2026-12-27T11:51:45",
+      "updated_at": "2026-12-27T11:51:45"
+    }
+  ]
+}

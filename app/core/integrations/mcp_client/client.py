@@ -27,10 +27,19 @@ class MCPClientError(RuntimeError):
 def _tool_views(tools: Any) -> list[dict[str, Any]]:
     out: list[dict[str, Any]] = []
     for t in tools or []:
+        if isinstance(t, dict):
+            name = t.get("name", "")
+            description = t.get("description", "")
+            schema = t.get("input_schema") or t.get("inputSchema") or {}
+        else:
+            name = getattr(t, "name", "")
+            description = getattr(t, "description", "")
+            schema = (getattr(t, "input_schema", None)
+                      or getattr(t, "inputSchema", None) or {})
         out.append({
-            "name": str(getattr(t, "name", "") or ""),
-            "description": str(getattr(t, "description", "") or ""),
-            "input_schema": getattr(t, "inputSchema", None) or {},
+            "name": str(name or ""),
+            "description": str(description or ""),
+            "input_schema": schema,
         })
     return out
 

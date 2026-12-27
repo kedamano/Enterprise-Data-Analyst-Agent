@@ -140,6 +140,7 @@ source .venv/bin/activate
 pip install -r requirements.txt
 python scripts/generate_sample.py
 python scripts/generate_analyst_sample.py
+python scripts/seed_mcp_and_skills.py
 ```
 
 ### 2. Configure the LLM
@@ -264,8 +265,9 @@ This is what separates the project from a generic chat agent:
 
 ### Capability Integrations
 
-- **MCP** — `app/core/integrations/mcp_client/` manages external MCP servers
-- **Skills** — `app/core/skills/store.py` supports `SKILL.md` folders and zip imports
+- **MCP** — `app/core/integrations/mcp_client/` manages external MCP servers; presets in `data/mcp_servers.json` include read-only DBHub SQLite, DuckDB, Excel MCP (plus optional fetch / AntV chart, disabled by default)
+- **Skills** — `app/core/skills/store.py` supports `SKILL.md` folders and zip imports; presets in `data/skills/` include Anthropic `xlsx/pdf/docx/pptx` and data-science/database/statistics skills
+- **Re-seed presets** — `python scripts/seed_mcp_and_skills.py` (idempotent; see `docs/progress/mcp-skills-presets.md`)
 - **Knowledge base** — BM25 + vector hybrid retrieval, optional rerank, multi-hop splitting, query rewrite, low-confidence fallback
 - **File library** — directory tree, upload, preview, download, search, path-escape interception
 - **DeepAnalyze tools** — `data_prep` (data preparation) and `parse_semi_structured` (semi-structured → tables), adapted from DeepAnalyze's pipeline

@@ -64,6 +64,11 @@ for _db_name, _env_var in (("knowledge.db", "KNOWLEDGE_DB_PATH"),
         _shutil.copy2(_src, _dst)   # 拷贝而非移动：真实库只读不动
     os.environ[_env_var] = str(_dst)
 
+# MCP 预置隔离：data/mcp_servers.json 现在预置了本地只读 server（DBHub/DuckDB/Excel）。
+# 普通测试不应在跑流水线时真的拉起 npx/uvx 子进程；需要测 MCP 的用例自己 monkeypatch 路径。
+_MCP_ISOLATION_DIR = Path(_tempfile.mkdtemp(prefix="da_mcp_isolation_"))
+os.environ.setdefault("MCP_SERVERS_PATH", str(_MCP_ISOLATION_DIR / "mcp_servers.json"))
+
 import pytest
 
 from app.config import get_settings

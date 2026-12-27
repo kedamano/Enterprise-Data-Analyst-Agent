@@ -1,0 +1,15 @@
+# DBHub read-only preset for the bundled sample database.
+# Relative SQLite paths are resolved against this file's directory.
+[[sources]]
+id = "default"
+dsn = "sqlite:///./../../data/sample_enterprise.db"
+
+[[tools]]
+name = "execute_sql"
+source = "default"
+readonly = true
+max_rows = 1000
+
+[[tools]]
+name = "search_objects"
+source = "default"
