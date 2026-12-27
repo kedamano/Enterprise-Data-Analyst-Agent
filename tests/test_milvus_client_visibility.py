@@ -42,6 +42,13 @@ def _clean_settings(monkeypatch):
     get_settings.cache_clear()
     yield
     get_settings.cache_clear()
+    # pymilvus 在 import 时把 MILVUS_URI 固化到 Config.MILVUS_URI；
+    # 本文件故意用非法 URI 触发 import 失败，若不还原会污染后续用例。
+    try:
+        from pymilvus.settings import Config
+        Config.MILVUS_URI = ""
+    except Exception:
+        pass
 
 
 def test_unconfigured_is_silent_and_returns_none(caplog):

@@ -314,3 +314,66 @@ web/ 下生效 proxy   → （空）                   ← 项目级空值把它
 
 所以这两行是**故意留空的功能性配置**，删掉会把老问题带回来。已在 `.npmrc` 里加注释说明，
 防止后人"好心清理"。
+
+---
+
+## 8. 2026-12-26 收口轮：真实 MySQL / 预检 / 插件沙箱边界
+
+### 8.1 真实 MySQL 8.0.26 live（13 passed）
+
+本机用 MySQL zip 包起了一个仅绑 `127.0.0.1:3307` 的免密临时实例（数据目录在 `~/.capy/work/mysql_live`，不碰 3306 现有实例）：
+
+```bash
+mysqld --defaults-file=~/.capy/work/mysql_live/my.ini --initialize-insecure --console
+mysqld --defaults-file=~/.capy/work/mysql_live/my.ini --console
+mysql -h127.0.0.1 -P3307 -uroot -e "CREATE DATABASE da_agent"
+MYSQL_DSN='mysql+pymysql://root:@127.0.0.1:3307/da_agent' \n  pytest tests/test_mysql_live.py -q
+```
+
+结果：**13 passed**（真实 MySQL 8.0.26）。本轮首次跑时 `test_mysql_row_filter_end_to_end` 真实失败：
+
+- 现象：`Table 'da_agent.da_rls_da_live_check_1000' doesn't exist`
+- 根因：`sql_tool` 在 MySQL 路径只算了 `mysql_rls_plan()` 视图名并改写 SQL，**从未调用 `ensure_mysql_views()` 建视图**；且范围谓词 `amount >= 1000` 与 `amount > 1000` 会撞同一个视图名。
+- 修复：`sql_tool` 在改写前调用 `ensure_mysql_views()`，失败则 `rls=degraded` 且不改写（不把查询指向不存在的视图）；`rls.py` 对简单等值保留可读视图名，范围/复合谓词改用谓词哈希；已存在视图跳过 DDL（只读账号预建视图也能用）。
+
+### 8.2 真实数据源探针（`scripts/live_datasource_check.py`）
+
+```bash
+MYSQL_DSN='mysql+pymysql://root:@127.0.0.1:3307/da_agent' \n  python scripts/live_datasource_check.py --out docs/progress/live-datasources.md
+```
+
+结果：**3 PASS / 0 SKIP / 0 FAIL** —— `mysql_live`（MySQL 8.0.26，`SELECT 1`）、`duckdb_live`（临时 DuckDB 文件，`SELECT 1`）、`excel_live`（临时 xlsx，读取 sheet `sales`）。脚本同时支持 `DATA_DB_URL` / `DATA_SOURCES` / `POSTGRES_DSN` / `REDIS_URL` / `MILVUS_URI` / `MILVUS_LITE_PATH` / `CLICKHOUSE_URL` / `DUCKDB_PATH` / `EXCEL_PATH`；未配置或驱动缺失记为 `SKIP`，配置了但连不上记为 `FAIL`（退出码 1）。报告见 `docs/progress/live-datasources.md`。
+
+### 8.3 生产预检（`scripts/prod_preflight.py`）
+
+```bash
+python scripts/prod_preflight.py --base-url http://127.0.0.1:8000 \n  --api-key "$API_KEY" --env-file .env --out docs/progress/prod-preflight.md
+```
+
+覆盖：真实 LLM 配置 / `LLM_NO_FALLBACK` / 鉴权配置 / 中间件配置 / `/health` 的 `llm_mode` 与 `llm_degraded` / `/health/llm` 主动探测 / 数据源 DSN 脱敏 / `/metrics` / 鉴权拦截 / 端到端 `analyze` 冒烟 / 多副本健康。
+
+本机对 mock 实例实跑（`--skip-analyze`）得到 **9 PASS / 5 WARN / 2 FAIL**，两个 FAIL 正是 `env.llm_real`（无 key）与 `http.primary.llm_mode=mock` —— 证明脚本不会把 mock 部署误判为可上线。
+
+随后用真实 LLM 启动 `127.0.0.1:8001`（`MOCK_LLM=false`、`LLM_NO_FALLBACK=true`、`trae/DeepSeek-V4-Flash`）再跑 `--skip-analyze`，得到 **11 PASS / 6 WARN / 0 FAIL**：`env.llm_real`、`http.primary.llm_mode=real`、`http.llm_probe`（`reachable=true`，约 1.9s）全部 PASS；WARN 均为本机未配鉴权/中间件/SQLite 样例源，以及 `--skip-analyze` 未做端到端冒烟。报告见 `docs/progress/prod-preflight-real.md`。
+
+### 8.4 插件沙箱边界（`PLUGIN_SANDBOX_MODE`）
+
+- 默认 `subprocess`：`python -I` + 审计钩子；本轮补强了 `os.remove/rename/mkdir/rmdir/chmod/...`、`os.listdir/scandir/chdir`、`os.putenv/unsetenv/kill/fork/exec/spawn`、`mmap` 等边界；插件目录只读、工作目录可写，敏感路径（`.ssh/.aws/.env/id_rsa/passwd/shadow`）拒绝。
+- 可选 `docker`：`--network none --read-only --cap-drop ALL --security-opt no-new-privileges --user 65534:65534 --memory 256m --cpus 0.5 --pids-limit 64`，插件目录只读挂载、工作目录可写；Docker 不可用时**响亮失败**，不静默降级。
+- 新增 `tests/test_plugin_sandbox_boundary.py` **8 passed**：工作目录可写、越界删除/写入/读取/列目录/改环境变量均被拦、插件目录不可写、Docker 不可用报错、`auto` 回退 subprocess。
+
+### 8.5 全量测试基线
+
+- CI 阻塞门（`-m "not quarantine"`）与 quarantine job 的离线 env 增加 `AGENT_LOOP_ENABLED=false`：单循环是独立特性（`tests/test_agent_loop*.py` 显式开启），而大量既有用例 monkeypatch 的是固定六节点流水线；不关会把「测旧流水线」的用例误跑到单循环上。
+- 修复 `MockLLM._stage_analyst` 把 `execution_time_ms`/`artifacts` 等易变字段写进 finding 文本导致的并发报告不一致（`test_concurrency_smoke`）。
+- 阻塞门结果：**2250 passed, 26 skipped, 289 deselected, 0 failed, 0 errors**（462.58s，`EXIT:0`）。本轮修复了 3 个阻塞门失败/错误：MCP stdio 期望工具集合更新为 8 个只读工具；`test_milvus_client_visibility` 清理 pymilvus `Config.MILVUS_URI` 污染；`test_pdf_export` 改为从当前 `app.config` 读取设置，避免 OIDC 测试重载 `app.*` 模块后旧 `get_settings` 缓存导致误判。
+- quarantine job 单独跑：**282 passed, 6 failed, 1 skipped**（41.52s，`EXIT:1`）；失败均在已知隔离区（reporter 输出清洗 / self-consistency / skill injection），不阻塞主门。
+
+### 8.6 真实 LLM 评测（`q_region_top`）
+
+- 端点：本地 DSH 网关 `http://127.0.0.1:8326/v1`，模型 `trae/DeepSeek-V4-Flash`（fallback `trae/deepseek-v4.1-flash`）。
+- 配置：`MOCK_LLM=false`、`AGENT_LOOP_ENABLED=false`、`SUPERVISOR_ENABLED=false`、`SELF_CONSISTENCY_ENABLED=false`、`MAX_REPLANS=0`、`LLM_NO_FALLBACK=true`、`LLM_MAX_TOKENS=1024`、`PIPELINE_WALL_DEADLINE_S=900`、`EVAL_CASE_WALL_DEADLINE_S=900`。
+- 1024 token 预算结果：**FINISH / 总体 PASS**，耗时 208.4s，5 次真实 LLM 调用、6 次工具调用（成功率 0.833），报告 3267 字符，LLM-judge 0.95，Reflection PASS；证据完整性门禁（跳过 0 / 降级 0 / 超时 0）PASS。业务断言 `min_findings=1` 未通过（analyst 产出 0 条结构化 findings，报告正文有结论）。
+- 4096 token 预算补充两组：`trae/deepseek-v4.1-flash` FINISH、findings=7、溯源 40/40、幻觉率 0.0，但正文 2 个大额数值无出处 → 总体 FAIL；`trae/DeepSeek-V4-Flash` FINISH、findings=3、溯源 19/19、幻觉率 0.0，但正文 1 个大额数值无出处且未按 golden 调用 `schema_search` → 总体 FAIL。
+- 另试 `AGENT_LOOP_ENABLED=true` + `AGENT_LOOP_MAX_ITERATIONS=1` 时模型在单轮内发出 4 个工具调用后达到迭代上限，状态 `FAILED`，未作为最终结果。
+- 报告：`docs/progress/eval-real-20261226-q_region_top.md`、`docs/progress/eval-real-20261226-q_region_top-4096.md`、`docs/progress/eval-real-20261226-q_region_top-4096-deepseek.md`；状态汇总见 `docs/progress/eval-real-state.md`。

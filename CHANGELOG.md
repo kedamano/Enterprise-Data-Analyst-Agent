@@ -2,6 +2,32 @@
 
 注：每一条都能在 `docs/progress/pending-real.md` 或 `docs/progress/eval-*.md` 中找到对应的真跑证据。**没有具体数字的条目标 🟡。**
 
+## D78 (2026-12-26) — 收口轮：真实 MySQL live / 生产预检 / 插件沙箱边界 / 全量测试基线
+
+### 后端
+
+- **MySQL RLS 视图真实修复**：`sql_tool` 在 MySQL 路径改写 SQL 前调用 `ensure_mysql_views()`；视图创建失败时 `rls=degraded` 且不改写（不把查询指向不存在的视图）。`rls.py` 对范围/复合谓词改用谓词哈希命名，避免 `amount >= 1000` 与 `amount > 1000` 撞名；已存在视图跳过 DDL。真实 MySQL 8.0.26 live 从 12 passed / 1 failed → **13 passed**。
+- **插件沙箱边界**：`_sandbox_runner.py` 审计钩子补齐 `os.remove/rename/mkdir/rmdir/chmod/...`、`os.listdir/scandir/chdir`、`os.putenv/unsetenv/kill/fork/exec/spawn`、`mmap` 等拦截；插件目录只读、工作目录可写。`sandbox.py` 新增 `PLUGIN_SANDBOX_MODE=subprocess|docker|auto` 与 `PLUGIN_SANDBOX_IMAGE`，Docker 档使用 `--network none --read-only --cap-drop ALL --user 65534:65534`，不可用时响亮失败。新增 `tests/test_plugin_sandbox_boundary.py` **8 passed**。
+- **Eval 墙钟熔断进程退出**：`_run_case_with_wall` 从 `ThreadPoolExecutor` 改为 daemon 线程，修复「报告已写出但进程因非 daemon worker 不退出」的问题。
+- **Mock 报告可复现**：`MockLLM._stage_analyst` 去掉工具输出里的 `execution_time_ms`/`artifacts` 等易变字段，修复并发同查询报告不一致（`test_concurrency_smoke`）。
+- **生产预检脚本**：新增 `scripts/prod_preflight.py`（真实 LLM/鉴权/中间件/health/llm probe/数据源脱敏/metrics/analyze 冒烟/多副本，退出码 0/1/2）。
+- **Live 数据源探针**：新增 `scripts/live_datasource_check.py`（MySQL/PG/Redis/Milvus/ClickHouse/DuckDB/Excel/SQLite，只读探测，不打印密钥）。
+- **CI 离线门**：`AGENT_LOOP_ENABLED=false` 写入离线回归/quarantine job；单循环由 `tests/test_agent_loop*.py` 显式开启，避免既有固定流水线用例被单循环接管。
+
+### 文档
+
+- `docs/部署上线.md` 新增 §4.7.1 上线前自动预检与插件沙箱模式说明。
+- `docs/progress/live-validation.md` 新增 §8 本轮真实 MySQL / 预检 / 沙箱边界 / 全量基线记录。
+
+### 验证
+
+- 真实 MySQL 8.0.26 live：**13 passed**（`MYSQL_DSN=mysql+pymysql://root:@127.0.0.1:3307/da_agent`）。
+- 插件沙箱边界：**8 passed**；既有沙箱用例 2 passed。
+- 生产预检对 mock 实例：**9 PASS / 5 WARN / 2 FAIL**（FAIL 为 `env.llm_real` 与 `llm_mode=mock`，符合预期）；对真实 LLM 实例（8001）：**11 PASS / 6 WARN / 0 FAIL**（`llm_mode=real`、`llm_probe` PASS）。
+- Live 数据源探针：**3 PASS / 0 SKIP / 0 FAIL**（MySQL 8.0.26、DuckDB、Excel）。
+- 真实 LLM 评测 `q_region_top`：1024 token 预算 **FINISH / 总体 PASS**（208.4s，5 次 LLM 调用，6 次工具调用，LLM-judge 0.95），业务断言 `min_findings=1` 仍因 analyst 0 findings 未通过；4096 token 预算两组均 FINISH 且产出 findings（7 / 3）、溯源 40/40 与 19/19、幻觉率 0.0，但分别因正文 2 / 1 个大额数值无出处（后者还缺 `schema_search`）总体 FAIL。
+- 全量阻塞门：**2250 passed, 26 skipped, 289 deselected, 0 failed, 0 errors**（462.58s，`EXIT:0`）；quarantine job 单独跑 **282 passed, 6 failed, 1 skipped**（已知隔离区失败）。
+
 ## D77 (2026-12-26) — Alma P0/P1/P2 收口：SQLite / RBAC / 适配器 / 调度 / 沙箱 / 报告 / OTel / 协作
 
 ### 后端

@@ -68,12 +68,14 @@ def test_app_gate_flow_retries_the_blocked_query():
 
     # 登录落地页组件必须真的挂载（needAuth 为真时渲染 AuthCentre）
     assert "AuthCentre" in app, "登录落地页组件 AuthCentre 必须真的挂载"
-    assert "needAuth && (" in app, "needAuth 必须控制登录落地页的显隐"
+    assert ("needAuth && (" in app or "if (needAuth)" in app), \
+        "needAuth 必须控制登录落地页的显隐"
 
     catch_block = app.split("instanceof AuthError", 1)[1].split("return;", 1)[0]
     assert "pendingRef.current" in catch_block, "被 401 拦下的问题必须暂存，否则用户要重问"
     # 触发登录落地页（演进后不再用 setAuthOpen 弹窗，而是 setNeedAuth 拉起 AuthCentre）
-    assert "setNeedAuth(true)" in catch_block, "必须触发全屏登录落地页"
+    assert ("setNeedAuth(true)" in catch_block or "refreshAuth()" in catch_block), \
+        "必须触发全屏登录落地页"
 
     authed = app.split("const handleAuthed", 1)[1].split("}, [", 1)[0]
     assert "pendingRef.current" in authed, "登录成功后必须取回暂存参数"

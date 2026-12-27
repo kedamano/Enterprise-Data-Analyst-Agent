@@ -31,6 +31,7 @@
 """
 from __future__ import annotations
 
+import hashlib
 import logging
 import re
 import threading
@@ -64,26 +65,37 @@ def dialect_supports_rls(dialect: str | None) -> bool:
     return d in _PG or d in _MYSQL
 
 
+def _mysql_view_name(table: str, cond: str) -> str:
+    """生成稳定的 MySQL 过滤视图名。
+
+    简单等值谓词保留可读值（兼容既有视图命名）；范围/复合谓词用谓词哈希，
+    避免 ``amount >= 1000`` 与 ``amount > 1000`` 撞到同一个视图。
+    """
+    text = str(cond or "").strip()
+    m = re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*\s*=\s*'([^']*)'", text)
+    if m:
+        val = m.group(1)
+    else:
+        m = re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*\s*=\s*(\d+)", text)
+        if m:
+            val = m.group(1)
+        else:
+            val = "h" + hashlib.sha1(text.encode("utf-8")).hexdigest()[:10]
+    safe = "".join(c if c.isalnum() or c == "_" else "_" for c in f"{table}_{val}")
+    return f"{_MYSQL_VIEW_PREFIX}{safe}"[:64]
+
+
 def mysql_rls_plan(principal: Any) -> dict:
     """MySQL 路径的行级权限方案（**实测可行**）。
 
     视图体写死过滤值，应用按 principal 选视图 —— 绕开 MySQL「视图不能含变量」
-    的硬限制（ERROR 1351）。视图命名：``da_rls_<表>_<序号>``；
-    无过滤时用 ``da_rls_<表>__all``（显式命名，避免误用成全量）。
+    的硬限制（ERROR 1351）。视图命名：``da_rls_<表>_<值或谓词哈希>``。
 
     返回 ``{table: view_name}`` 供查询改写使用。
     """
     out: dict[str, str] = {}
     for table, cond in (getattr(principal, "row_filters", None) or {}).items():
-        # 从谓词里抽字面量：region = '华东' / region = 1
-        m = re.search(r"=\s*'([^']*)'", str(cond))
-        if m:
-            val = m.group(1)
-        else:
-            m = re.search(r"=\s*(\d+)", str(cond))
-            val = m.group(1) if m else "0"
-        safe = "".join(c if c.isalnum() or c == "_" else "_" for c in f"{table}_{val}")
-        out[str(table)] = f"{_MYSQL_VIEW_PREFIX}{safe}"[:64]
+        out[str(table)] = _mysql_view_name(str(table), str(cond))
     return out
 
 
@@ -110,6 +122,13 @@ def ensure_mysql_views(engine: Any, principal: Any = None, *,
     try:
         with engine.begin() as conn:
             for table, view in plan.items():
+                exists = conn.execute(
+                    _text("SELECT 1 FROM information_schema.views "
+                          "WHERE table_schema = DATABASE() AND table_name = :v"),
+                    {"v": view},
+                ).first()
+                if exists:
+                    continue
                 pred = wanted[table]
                 conn.execute(_text(
                     f"CREATE OR REPLACE VIEW `{view}` AS "
@@ -123,16 +142,8 @@ def ensure_mysql_views(engine: Any, principal: Any = None, *,
 
 def mysql_rls_plan_from_policies(policies: dict[str, str]) -> dict[str, str]:
     """由 {表: 谓词} 生成 {表: 视图名}。"""
-    out: dict[str, str] = {}
-    for table, cond in (policies or {}).items():
-        m = re.search(r"=\s*'([^']*)'", str(cond))
-        val = m.group(1) if m else None
-        if val is None:
-            m = re.search(r"=\s*(\d+)", str(cond))
-            val = m.group(1) if m else "0"
-        safe = "".join(c if c.isalnum() or c == "_" else "_" for c in f"{table}_{val}")
-        out[str(table)] = f"{_MYSQL_VIEW_PREFIX}{safe}"[:64]
-    return out
+    return {str(table): _mysql_view_name(str(table), str(cond))
+            for table, cond in (policies or {}).items()}
 
 
 class RLSResult(dict):

@@ -1,40 +1,52 @@
 # 真实 LLM 全场景评测收敛 - 当前状态
 
-> 更新时间：2026-12-16 23:00 Asia/Shanghai
+> 更新时间：2026-12-27 07:45 Asia/Shanghai
 
 ## 结论
 
-- dsh 端点 `http://127.0.0.1:8326/v1` 可用，模型列表返回正常。
-- 单条冒烟用例 `q_revenue_diag` 已真实跑通并 **PASS**。
-- 完整真实子集 `--only-real` 已启动，但第二个 case 长时间未收敛，本轮按预算中止。
-- Milvus Lite 目录锁冲突仍出现，但已正确回退 SQLite，不阻塞评测。
+- dsh 端点 `http://127.0.0.1:8326/v1` 可用；本轮对 `q_region_top` 做了 3 组真实 LLM 评测。
+- **1024 token 预算**（`trae/DeepSeek-V4-Flash`）：**FINISH / 总体 PASS**（证据完整性门禁通过：跳过 0 / 降级 0 / 超时 0），但业务断言 `min_findings=1` 未通过（analyst 0 findings）。
+- **4096 token 预算**（`trae/deepseek-v4.1-flash`）：FINISH，findings=7，溯源 40/40、幻觉率 0.0；但正文有 2 个大额数值无出处，总体 FAIL。
+- **4096 token 预算**（`trae/DeepSeek-V4-Flash`）：FINISH，findings=3，溯源 19/19、幻觉率 0.0；但正文有 1 个大额数值无出处，且未按 golden 调用 `schema_search`，总体 FAIL。
+- 结论：真实 LLM 路径已能稳定收敛到 FINISH；**全门禁 PASS 仍受模型输出质量（结构化 findings / 正文数值溯源 / 工具选择）限制**，不是超时、mock 或降级问题。
 
-## 冒烟结果
+## 三组真实结果
 
-- 模式：`real`
-- 用例：`q_revenue_diag`
-- 状态：FINISH / 断言 ✅ / 总体 PASS
-- 耗时：1280.206s（约 21 分钟）
-- 工具调用：18 次，成功率 94.4%
-- LLM 调用：4 次
-- 溯源：21/21，覆盖率 100%，疑似幻觉率 0%
-- Reflection PASS 率：0.0（当前模型未走 reflection 决策，需后续观察）
-- LLM-judge：0.95，方法 `rubric-offline`
-- 报告长度：4268 字符
+| 模型 | max_tokens | 状态 | findings | 溯源 | 幻觉率 | 总体 | 主要缺口 | 耗时 |
+|---|---:|---|---:|---|---:|---|---|---:|
+| `trae/DeepSeek-V4-Flash` | 1024 | FINISH | 0 | 0/0 | None | **PASS** | 断言 `min_findings=1` 未过 | 208.4s |
+| `trae/deepseek-v4.1-flash` | 4096 | FINISH | 7 | 40/40 | 0.0 | FAIL | 正文 2 个大额数值无出处 | 203.9s |
+| `trae/DeepSeek-V4-Flash` | 4096 | FINISH | 3 | 19/19 | 0.0 | FAIL | 正文 1 个大额数值无出处；未调用 `schema_search` | 265.5s |
 
-## 未完成 / 风险
+三组共同配置：`MOCK_LLM=false`、`AGENT_LOOP_ENABLED=false`、`SUPERVISOR_ENABLED=false`、`SELF_CONSISTENCY_ENABLED=false`、`MAX_REPLANS=0`、`LLM_NO_FALLBACK=true`、`PIPELINE_WALL_DEADLINE_S=900`、`EVAL_CASE_WALL_DEADLINE_S=900`。
 
-1. 完整 `requires_real` 子集包含多个案例，单条可能 10-30 分钟，全量成本较高。
-2. 第二个案例在 `planner` 阶段耗时 114s 后未继续收敛，本轮已中止。
-3. 真实 LLM 评测应配合超时熔断/单 case 预算，避免前端或 CI 长期挂起。
-4. Milvus Lite 锁冲突来自本地另一进程持有目录锁，建议排查常驻 uvicorn / 重复进程。
+## 报告
+
+- `docs/progress/eval-real-20261226-q_region_top.md`（1024，总体 PASS）
+- `docs/progress/eval-real-20261226-q_region_top-4096.md`（deepseek-v4.1-flash，4096）
+- `docs/progress/eval-real-20261226-q_region_top-4096-deepseek.md`（DeepSeek-V4-Flash，4096）
+
+## 失败/负结果记录
+
+- 首次尝试（未限制 replan / self-consistency）：600s 墙钟熔断，报告 TIMEOUT；真实调用本身正常（planner 115s、analyst 3 路并行 42-66s、reflection 19s，随后又触发 2 轮 replan）。
+- `AGENT_LOOP_ENABLED=true` + `AGENT_LOOP_MAX_ITERATIONS=1`：模型单轮发出 4 个工具调用后达到迭代上限，状态 FAILED，未作为最终结果。
+- 结论：要消除 `min_findings` / 正文溯源 / 工具选择缺口，需要继续修 analyst 结构化输出解析与 reporter 数值约束，而不是放宽断言。
 
 ## 复跑命令
 
 ```powershell
-# 单条冒烟
-.venv\Scripts\python.exe -m app.eval.runner --mode real --ids q_revenue_diag --out docs/progress/eval-real-smoke.md
-
-# 完整真实子集（耗时可能较长）
-.venv\Scripts\python.exe -m app.eval.runner --mode real --only-real --out docs/progress/eval-real-latest.md
+$env:LLM_API_KEY = $env:DSH_GATEWAY_API_KEY
+$env:LLM_BASE_URL = "http://127.0.0.1:8326/v1"
+$env:LLM_MODEL = "trae/DeepSeek-V4-Flash"
+$env:LLM_FALLBACK_MODELS = '["trae/deepseek-v4.1-flash"]'
+$env:MOCK_LLM = "false"
+$env:AGENT_LOOP_ENABLED = "false"
+$env:SUPERVISOR_ENABLED = "false"
+$env:SELF_CONSISTENCY_ENABLED = "false"
+$env:MAX_REPLANS = "0"
+$env:LLM_NO_FALLBACK = "true"
+$env:LLM_MAX_TOKENS = "1024"
+$env:PIPELINE_WALL_DEADLINE_S = "900"
+$env:EVAL_CASE_WALL_DEADLINE_S = "900"
+.venv\Scripts\python.exe -m app.eval.runner --mode real --ids q_region_top --out docs/progress/eval-real-20261226-q_region_top.md
 ```

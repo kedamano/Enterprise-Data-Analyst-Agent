@@ -205,7 +205,7 @@ _INTENT_KEYWORDS: dict[str, tuple[str, ...]] = {
                      "run the analysis plan", "running the analysis plan",
                      "now run", "let's run", "lets run"),
     "analyze_findings": ("归纳发现", "分析结果", "总结发现", "整理发现", "归纳结论",
-                         "巩固证据", "整理证据",
+                         "巩固证据", "整理证据", "归纳成结构化发现", "结构化发现",
                          "analyze findings", "summarize findings", "synthesize",
                          "draw conclusions", "summarize the results",
                          "consolidate the collected evidence", "consolidate evidence",
@@ -556,7 +556,7 @@ class OpenAILLM(BaseLLM):
             from openai import OpenAI  # lazy import – keep deps optional at boot
         except ImportError as exc:  # pragma: no cover
             raise LLMError("openai package not installed") from exc
-        self._client = OpenAI(api_key=settings.llm_api_key, base_url=settings.llm_base_url)
+        self._client = OpenAI(api_key=settings.llm_api_key or "sk-not-configured", base_url=settings.llm_base_url)
         self._settings = settings
         self._breaker = CircuitBreaker(
             failure_threshold=settings.cb_failure_threshold,
@@ -770,7 +770,7 @@ class OpenAILLM(BaseLLM):
             return MockLLM()._do_complete_with_tools(system, user, tools, tool_choice, stage, temperature)
 
         calls, has_unnamed = _parse(msg)
-        if has_unnamed and not getattr(self._settings, "mock_llm", False):
+        if has_unnamed:
             # 补名重试：推理模型偶发"空名 + 空 content"（reasoning 占满预算）。
             # 兼容网关只支持 auto/none（实测 dsh 端点拒绝 required → 400），故用
             # auto + 显式"必须给出工具名"提示 + 关闭 reasoning_effort，逼模型给
@@ -1049,6 +1049,16 @@ class MockLLM(BaseLLM):
             "risk_points": ["数据口径不一致", "对比基线缺失"],
         }
 
+    @staticmethod
+    def _stable_tool_detail(value: Any) -> Any:
+        """去掉工具输出里的耗时/临时路径，保证同一查询的 Mock 报告可复现。"""
+        if isinstance(value, dict):
+            return {k: MockLLM._stable_tool_detail(v) for k, v in value.items()
+                    if k not in ("execution_time_ms", "duration_ms", "elapsed_ms", "artifacts")}
+        if isinstance(value, list):
+            return [MockLLM._stable_tool_detail(v) for v in value]
+        return value
+
     def _stage_analyst(self, user: str) -> dict:
         results = self._extract_json(user) or {}
         tool_outputs = results.get("tool_results", [])
@@ -1071,7 +1081,8 @@ class MockLLM(BaseLLM):
             sample = d.get("sample") or []
             row_count = d.get("row_count", len(sample))
             detail = json.dumps(
-                sample[0] if sample else d.get("output") or {}, ensure_ascii=False
+                self._stable_tool_detail(sample[0] if sample else d.get("output") or {}),
+                ensure_ascii=False,
             )[:300]
             findings.append({
                 "finding": f"工具 {d.get('step_id')}:{d.get('tool')} 返回 {row_count} 行结果，示例：{detail}",

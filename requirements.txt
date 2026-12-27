@@ -29,6 +29,7 @@ sqlglot>=23.0
 
 # Knowledge base / RAG (optional – graceful fallback if absent)
 pymilvus>=2.4
+milvus-lite
 redis>=5.0
 sentence-transformers>=2.7
 pypdf>=4.0
@@ -38,6 +39,9 @@ unstructured>=0.13
 psycopg2-binary>=2.9
 # MySQL 方言驱动（SQLAlchemy mysql+pymysql://…）；只读守卫/跨方言 live 验证需要
 pymysql>=1.1
+
+# D50：MCP 接入层（只读工具对外暴露；默认关，测试需要 mcp 包）
+mcp>=2.0
 
 # AUTH/03：OIDC Authorization Code Flow（env-gated / fail-open）
 authlib>=1.3

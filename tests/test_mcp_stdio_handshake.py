@@ -8,7 +8,7 @@ Spec: docs/specs/MCP/01-adapter.md §4 的 ``[待真实验证]`` 项——本文
 真实往返。本文件用 MCP 官方 client（`ClientSession` + `stdio_client`）
 拉起 `python -m app.core.integrations.mcp_server` 子进程，走完整链路：
 
-1. **握手与发现**：initialize 成功，`list_tools()` 恰好返回 5 个只读工具，
+1. **握手与发现**：initialize 成功，`list_tools()` 恰好返回 8 个只读工具，
    每个都带 `read_only_hint=True` 与非空 input_schema。
 2. **调用与鉴权**：stdio 传输无按请求 key 通道，接入层显式钉**匿名**
    （fail-closed：AUTH 开启时匿名无任何权限，不静默继承 AUTH_KEYS）。
@@ -34,7 +34,8 @@ from app.infrastructure.llm.router import reset_llm
 
 ROOT = Path(__file__).resolve().parent.parent
 READONLY_TOOLS = {"schema_search", "knowledge_search", "dataset_profile",
-                  "sql_query", "freeform"}
+                  "sql_query", "freeform", "file_read", "file_grep",
+                  "parse_semi_structured"}
 
 
 @pytest.fixture

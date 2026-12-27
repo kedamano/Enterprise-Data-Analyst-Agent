@@ -13,7 +13,8 @@ from __future__ import annotations
 
 import argparse
 import contextlib
-import concurrent.futures
+import inspect
+import threading
 import hashlib
 import json
 import logging
@@ -1199,6 +1200,22 @@ def score_checkpoint(case: GoldenCase, session_id: str, mode: str,
     return _score_state(case, state, mode, out, spans)
 
 
+def _call_evaluate_case(case: GoldenCase, mode: str, sid: str, trace_dir,
+                        fixture_root, record_fixtures):
+    """调用 evaluate_case；兼容既有测试里只接 4 个位置参数的替身。"""
+    try:
+        sig = inspect.signature(evaluate_case)
+        params = list(sig.parameters.values())
+        accepts_var = any(p.kind == p.VAR_POSITIONAL for p in params)
+        positional = [p for p in params
+                      if p.kind in (p.POSITIONAL_ONLY, p.POSITIONAL_OR_KEYWORD)]
+        if accepts_var or len(positional) >= 6:
+            return evaluate_case(case, mode, sid, trace_dir, fixture_root, record_fixtures)
+    except (TypeError, ValueError):
+        pass
+    return evaluate_case(case, mode, sid, trace_dir)
+
+
 def _run_case_with_wall(case: GoldenCase, mode: str, sid: str, trace_dir,
                         fixture_root, record_fixtures, *,
                         deadline_s: float) -> CaseOutcome:
@@ -1210,30 +1227,36 @@ def _run_case_with_wall(case: GoldenCase, mode: str, sid: str, trace_dir,
     TIMEOUT，剩余用例继续。``deadline_s <= 0`` 表示关闭（退回原同步行为）。
     """
     if deadline_s <= 0:
-        return evaluate_case(case, mode, sid, trace_dir, fixture_root, record_fixtures)
-    pool = concurrent.futures.ThreadPoolExecutor(max_workers=1)
-    try:
-        fut = pool.submit(evaluate_case, case, mode, sid, trace_dir,
-                          fixture_root, record_fixtures)
+        return _call_evaluate_case(case, mode, sid, trace_dir, fixture_root, record_fixtures)
+    holder: dict[str, Any] = {}
+
+    def _run() -> None:
         try:
-            return fut.result(timeout=deadline_s)
-        except concurrent.futures.TimeoutError:
-            fut.cancel()
-            out = CaseOutcome(case_id=case.id, status="TIMEOUT",
-                              error=f"eval 单用例墙钟熔断（>{deadline_s}s）")
-            out.failed_assertions.append(
-                f"用例超时（>{deadline_s}s），已从计分剔除；其余用例继续")
-            return out
-        except Exception as exc:  # noqa: BLE001
-            out = CaseOutcome(case_id=case.id, status="ERROR",
-                              error=f"{type(exc).__name__}: {exc}")
-            out.failed_assertions.append(
-                f"用例执行抛异常（已被隔离，不影响其它用例）: {exc}")
-            return out
-    finally:
-        # 超时线程可能卡在 LLM 网络调用上不退出；不等待它，避免每个超时 case
-        # 仍把整跑占住（wait=True 会等 daemon 线程结束，熔断就失去意义）。
-        pool.shutdown(wait=False, cancel_futures=True)
+            holder["out"] = _call_evaluate_case(
+                case, mode, sid, trace_dir, fixture_root, record_fixtures)
+        except BaseException as exc:  # noqa: BLE001
+            holder["err"] = exc
+
+    # 用 daemon 线程而不是 ThreadPoolExecutor：后者 worker 是非 daemon，
+    # 超时后即使 shutdown(wait=False) 也会在解释器退出时被 join，
+    # 导致报告已写出但进程永久挂住（实测 240s 熔断后进程不退出）。
+    t = threading.Thread(target=_run, daemon=True)
+    t.start()
+    t.join(deadline_s)
+    if t.is_alive():
+        out = CaseOutcome(case_id=case.id, status="TIMEOUT",
+                          error=f"eval 单用例墙钟熔断（>{deadline_s}s）")
+        out.failed_assertions.append(
+            f"用例超时（>{deadline_s}s），已从计分剔除；其余用例继续")
+        return out
+    if "err" in holder:
+        exc = holder["err"]
+        out = CaseOutcome(case_id=case.id, status="ERROR",
+                          error=f"{type(exc).__name__}: {exc}")
+        out.failed_assertions.append(
+            f"用例执行抛异常（已被隔离，不影响其它用例）: {exc}")
+        return out
+    return holder["out"]
 
 
 
@@ -1248,7 +1271,7 @@ def evaluate(mode: str = "mock", trace_dir=None, *,
     实测单次 LLM 调用 146s，7 条用例 ≈ 1.5 小时；先拿这部分基线）。
     ``ids``：只跑指定用例（调试单个失败）。
     """
-    if mode == "real" and not get_settings().llm_api_key:
+    if mode == "real" and not (get_settings().llm_api_key or os.environ.get("LLM_API_KEY")):
         raise RuntimeError("real 模式需要 LLM_API_KEY（设置 .env 或环境变量）")
     fixture_root = _prepare_fixture_dir(mode, frozen_dir, record_fixtures)
     if not response_cache:
@@ -1310,7 +1333,7 @@ def evaluate(mode: str = "mock", trace_dir=None, *,
         else:
             sid = f"eval_{case.id[:20]}_{uuid.uuid4().hex[:6]}"
         # EVAL-CASE-WALL/01：单用例墙钟熔断（超时 → TIMEOUT，不计分）
-        _case_wall = get_settings().eval_case_wall_deadline_s
+        _case_wall = getattr(get_settings(), "eval_case_wall_deadline_s", 0.0)
         # **单用例隔离**：一个用例因畸形模型输出/上游异常而抛错，绝不能带走整次评测。
         # 实测教训：免费模型给 planner 吐了 `{"id":"step_0"}` → ValidationError 裸穿，
         # 整跑退出码 1，**已跑完的 6 条基线全部丢失、不产出任何报告**。

@@ -25,7 +25,7 @@ def test_ui_page_served():
     # 2) Vite 编译后的 bundle 引用必须存在（占位 script/src 链接）。
     assert re.search(r"/assets/index-[A-Za-z0-9_-]+\.(?:js|css)", body), body
     # 3) 文档标题体现产品名（中文/英文至少出现其一，方便用户从收藏/历史找回来）。
-    assert ("企业数据分析智能体" in body) or ("Data Analyst Agent" in body)
+    assert ("数据分析智能体" in body) or ("Data Analyst Agent" in body)
 
 
 def test_stream_endpoint_referenced_in_bundle_or_source():

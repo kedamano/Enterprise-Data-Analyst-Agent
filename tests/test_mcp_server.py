@@ -26,7 +26,7 @@ from app.config import get_settings
 from app.core.memory import short_term
 from app.infrastructure.llm.router import reset_llm
 
-READONLY_TOOLS = {"schema_search", "knowledge_search", "dataset_profile", "sql_query", "freeform"}
+READONLY_TOOLS = {"schema_search", "knowledge_search", "dataset_profile", "sql_query", "freeform", "file_read", "file_grep", "parse_semi_structured"}
 NEVER_TOOLS = {"python_analysis", "visualization", "generate_report", "image_analyze"}
 
 

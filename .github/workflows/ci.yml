@@ -79,6 +79,7 @@ jobs:
         env:
           MOCK_LLM: "true"
           AUTH_ENABLED: "false"
+          AGENT_LOOP_ENABLED: "false"
           REDIS_URL: ""
           POSTGRES_DSN: ""
           MILVUS_HOST: ""
@@ -152,6 +153,7 @@ jobs:
         env:
           MOCK_LLM: "true"
           AUTH_ENABLED: "false"
+          AGENT_LOOP_ENABLED: "false"
           REDIS_URL: ""
           POSTGRES_DSN: ""
           MILVUS_HOST: ""
@@ -322,6 +324,7 @@ jobs:
         env:
           MOCK_LLM: "true"
           AUTH_ENABLED: "false"
+          AGENT_LOOP_ENABLED: "false"
           REDIS_URL: ""
           POSTGRES_DSN: ""
           MILVUS_HOST: ""
@@ -343,6 +346,7 @@ jobs:
         env:
           MOCK_LLM: "true"
           AUTH_ENABLED: "false"
+          AGENT_LOOP_ENABLED: "false"
           REDIS_URL: ""
           POSTGRES_DSN: ""
           MILVUS_HOST: ""

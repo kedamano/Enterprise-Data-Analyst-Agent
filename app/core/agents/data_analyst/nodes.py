@@ -171,7 +171,7 @@ def _drop_incomplete_plan_steps(parsed: dict) -> tuple[dict, list]:
         if not isinstance(st, dict):
             dropped.append(f"#{idx}(非对象)")
             continue
-        missing = [f for f in ("objective", "action", "tool")
+        missing = [f for f in ("objective", "action")
                    if not str(st.get(f) or "").strip()]
         if missing:
             dropped.append(f"{st.get('id') or '#' + str(idx)}(缺{','.join(missing)})")

@@ -458,6 +458,10 @@ class Settings(BaseSettings):
     # 参考 DeepAnalyze docker_executor）| auto（docker 可用则用，否则子进程）
     python_sandbox_mode: str = "subprocess"
     python_sandbox_image: str = "da-python-sandbox"
+    # 插件代码沙箱：subprocess（默认，python -I + 审计钩子）| docker（受限容器，
+    # 无网络/只读根/非 root/丢弃全部 capability）| auto（docker 可用则用，否则子进程）
+    plugin_sandbox_mode: str = "subprocess"
+    plugin_sandbox_image: str = "python:3.12-slim"
     # 错误处理协议（§23）：RETRYABLE 错误的最大重试次数（规格建议 2~3，禁止无限重试）
     max_tool_retries: int = 2
 

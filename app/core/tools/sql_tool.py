@@ -223,9 +223,20 @@ def run(params: dict[str, Any]) -> dict[str, Any]:
                 elif _d in rls_mod._MYSQL:
                     # MySQL：无原生 RLS。按 principal 选**过滤视图**（视图体写死谓词），
                     # 越权行根本不可见 —— 等价于 RLS 的效果（实测 MySQL 8.0.26）。
-                    rls_views = rls_mod.mysql_rls_plan(principal)
-                    rls_state = "applied" if rls_views else "applied"
-                    rls_detail = f"MySQL 视图隔离：{len(rls_views)} 张表改用过滤视图"
+                    plan = rls_mod.mysql_rls_plan(principal)
+                    if plan:
+                        ensured = rls_mod.ensure_mysql_views(engine, principal, dialect=_dialect)
+                        if ensured.get("state") == "applied":
+                            rls_views = ensured.get("views") or plan
+                            rls_state = "applied"
+                            rls_detail = f"MySQL 视图隔离：{len(rls_views)} 张表改用过滤视图"
+                        else:
+                            rls_views = {}
+                            rls_state = "degraded"
+                            rls_detail = str(ensured.get("error") or ensured.get("detail")
+                                             or "MySQL 过滤视图不可用")
+                    else:
+                        rls_state = "not_applied"
                 else:
                     rls_state = "not_supported"
                     rls_detail = f"{_dialect or 'unknown'} 无行级权限机制；仅应用层过滤生效"

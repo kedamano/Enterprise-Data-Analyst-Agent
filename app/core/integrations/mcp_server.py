@@ -164,6 +164,20 @@ def mcp_freeform(sql: str) -> CallToolResult:
     return _run("freeform", sql=sql)
 
 
+def mcp_file_read(path: str, offset: int = 0, limit: int = 2000) -> CallToolResult:
+    return _run("file_read", path=path, offset=offset, limit=limit)
+
+
+def mcp_file_grep(pattern: str, path: str = ".", glob: str = "") -> CallToolResult:
+    return _run("file_grep", pattern=pattern, path=path, glob=glob)
+
+
+def mcp_parse_semi_structured(format: str, content: str,
+                              max_rows: int = 5000) -> CallToolResult:
+    return _run("parse_semi_structured", format=format, content=content,
+                max_rows=max_rows)
+
+
 # 顺序不影响；与 exposed_tool_names() 的交集即最终暴露集
 _WRAPPERS: dict[str, Any] = {
     "schema_search": mcp_schema_search,
@@ -171,6 +185,9 @@ _WRAPPERS: dict[str, Any] = {
     "dataset_profile": mcp_dataset_profile,
     "sql_query": mcp_sql_query,
     "freeform": mcp_freeform,
+    "file_read": mcp_file_read,
+    "file_grep": mcp_file_grep,
+    "parse_semi_structured": mcp_parse_semi_structured,
 }
 
 

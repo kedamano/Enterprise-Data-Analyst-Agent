@@ -4,11 +4,11 @@ from __future__ import annotations
 import pytest
 
 from app.api.routes import export as export_mod
-from app.config import get_settings
 
 
 @pytest.fixture(autouse=True)
 def _reset_settings():
+    from app.config import get_settings
     get_settings.cache_clear()
     yield
     get_settings.cache_clear()
@@ -30,8 +30,9 @@ def test_markdown_to_html_escapes():
 
 def test_pdf_disabled_returns_501(monkeypatch):
     from fastapi import HTTPException
-    s = get_settings()
-    monkeypatch.setattr(s, "pdf_export_enabled", False, raising=False)
+    from app.config import get_settings
+    monkeypatch.setenv("PDF_EXPORT_ENABLED", "false")
+    get_settings.cache_clear()
     # 直接走内部函数：开关关时端点应抛 501
     # 这里只验证门禁逻辑，不触发真实依赖
     # 通过 import 一个假 state 来跑 analyze_export 会需要 HTTP 上下文，故单测门禁分支
@@ -65,8 +66,9 @@ def test_pdf_disabled_returns_501(monkeypatch):
 def test_pdf_enabled_but_no_dep_returns_501(monkeypatch):
     from fastapi import HTTPException
     import app.api.routes.export as exp
-    s = get_settings()
-    monkeypatch.setattr(s, "pdf_export_enabled", True, raising=False)
+    from app.config import get_settings
+    monkeypatch.setenv("PDF_EXPORT_ENABLED", "true")
+    get_settings.cache_clear()
     original_principal = exp._principal_check
     original_load = exp._load_state
 
