@@ -2666,6 +2666,24 @@ def run_reporter(state: AgentState) -> AgentState:
     except Exception as _blind_exc:
         logger.warning("盲评接入失败（fail-open，不影响交付）: %s", _blind_exc)
 
+    # GROUND/01：报告正文无源大额数值拦截（与 eval 的 max_ungrounded_numbers 同口径）。
+    # 放在所有报告追加块之后，确保 review/盲评/数字来源块里的数字也被核验。
+    try:
+        from .report_grounding import apply_report_grounding_guard
+
+        apply_report_grounding_guard(state)
+    except Exception as _ground_exc:
+        logger.warning("报告数值溯源护栏接入失败（fail-open）: %s", _ground_exc)
+
+    # REPORT-FOLD/01：固定流水线交付前若 findings 仍为空，从已定稿报告正文回填结论。
+    # 与单循环 / supervisor 共用同一抽取口径，避免 eval 判 "0 findings" 假失败。
+    try:
+        from .report_fold import backfill_findings_from_report
+
+        backfill_findings_from_report(state, metadata_key="report_fold")
+    except Exception as _fold_exc:
+        logger.warning("报告正文回填 findings 失败（fail-open）: %s", _fold_exc)
+
     state.status = "FINISH"
     _persist_memory(state)
     return state

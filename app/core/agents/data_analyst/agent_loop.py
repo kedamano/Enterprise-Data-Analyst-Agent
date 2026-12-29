@@ -35,6 +35,10 @@ from typing import Any, Callable, Optional
 
 from ....config import get_settings
 from .state import AgentState
+from .report_fold import (
+    backfill_findings_from_report as _backfill_findings_from_report_shared,
+    extract_report_conclusions as _extract_report_conclusions,
+)
 from ...harness.capability import (
     RunTrajectory, validate_finish_reason, get_tool_registry,
 )
@@ -420,77 +424,6 @@ def _synthesize_analysis_before_delivery(state: AgentState) -> bool:
         return False
 
 
-_CONCLUSION_HEADINGS = ("一句话结论", "核心结论", "结论摘要", "关键发现", "核心发现")
-# 真实报告常写「## 一、结论摘要」「## 3. 关键发现」——带中文/阿拉伯数字序号
-# 与分隔符的写法，标题前缀会被序号隔开，导致 startswith 命不中。
-_LEADING_NUM_RE = re.compile(
-    r"^(?:[一二三四五六七八九十]+[、.．)]|\d+[、.．)])+\s*")
-# 兜底：标题里同时出现「结论/发现」与「摘要/要点/概览」，视为结论区间
-_CONCLUSION_LOOSE_RE = re.compile(r"(?:结论|发现).*(?:摘要|要点|概览|一览)")
-
-
-def _strip_md(text: str) -> str:
-    """去掉 Markdown 强调/引用/反引号，保留正文文字。"""
-    out = text.strip().lstrip(">").strip()
-    for ch in ("**", "__", "`", "*"):
-        out = out.replace(ch, "")
-    return out.strip()
-
-
-def _extract_report_conclusions(body: str) -> list[str]:
-    """从子报告 Markdown 中确定性抽取结论句（不调 LLM）。
-
-    - ``## 一句话结论`` / ``## 核心结论`` 等标题下的第一段非空正文；
-    - ``## 关键发现`` 下的列表项，**含其下 ``###`` 子小节内的列表项**
-      （r_anomaly 实测：子报告先用 ``### 1. xxx（Confirmed）`` 分组，
-      随后才是 ``-`` 列表——早期实现把子标题当成区间结束，整段被跳过）。
-    每条裁剪到 200 字，最多 4 条，避免把整篇报告塞进 findings。
-    """
-    lines = (body or "").splitlines()
-    out: list[str] = []
-    in_section = ""
-    section_level = 0
-    for raw in lines:
-        line = raw.strip()
-        if line.startswith("#"):
-            level = len(line) - len(line.lstrip("#"))
-            title = _LEADING_NUM_RE.sub("", _strip_md(line.lstrip("#")))
-            hit = next((h for h in _CONCLUSION_HEADINGS if title.startswith(h)), "")
-            if not hit and _CONCLUSION_LOOSE_RE.search(title):
-                # 松散命中（如「结论摘要」「关键发现一览」）按「关键发现」处理，
-                # 让下面的列表项被采集，纯段落则按摘要处理。
-                hit = "关键发现" if "发现" in title else "结论摘要"
-            if hit:
-                in_section, section_level = hit, level
-            elif in_section and level > section_level:
-                continue  # 小节内的子标题：保持当前结论区间
-            else:
-                in_section = ""
-            continue
-        if not in_section or not line:
-            continue
-        is_bullet = line.startswith(("- ", "* ", "+ "))
-        if line.startswith(("|", ">")):
-            continue
-        if is_bullet:
-            if in_section in ("关键发现", "核心发现"):
-                text = _strip_md(line[1:])
-                # 粗体子标题（``**子任务：xxx**``）不是结论，跳过
-                if text.startswith("**") and text.endswith("**"):
-                    continue
-                if text:
-                    out.append(text[:200])
-            continue
-        if in_section in ("一句话结论", "核心结论", "结论摘要"):
-            text = _strip_md(line)
-            if text:
-                out.append(text[:200])
-                in_section = ""  # 只取第一段
-        if len(out) >= 4:
-            break
-    return out[:4]
-
-
 def _merge_supervisor_findings(state: AgentState) -> bool:
     """SUPERVISOR-FOLD/01：把 supervisor 子任务的发现与证据回填进主 state。
 
@@ -644,42 +577,13 @@ def _merge_supervisor_tool_results(state: AgentState, reports: dict, ToolResult:
 
 
 def _backfill_findings_from_report(state: AgentState) -> bool:
-    """REPORT-FOLD/01：交付前若 findings 仍为空但**报告已定稿**，从正文回填结论。
+    """REPORT-FOLD/01：交付前若 findings 仍为空但报告已定稿，从正文回填结论。
 
-    断在哪：a_period_mismatch 真跑里模型直接 ``submit_report`` 出一份质量不错的
-    报告（含结论摘要、口径修正、周快照修正表），但 ``analysis.findings=[]``，
-    于是 eval 判 "0 findings"、口径复算 / Reflection 也无发现可审。
-    supervisor 已走 ``_merge_supervisor_findings``；单循环路径这里补一条。
-
-    只从正文的**结论类标题**下抽取（与 supervisor 回填共用 ``_extract_report_conclusions``），
-    不扫正文全文——避免把中间过程/表格行当成结论。最多 4 条，confidence 标 0.5
-    （低于结构化分析产出的发现），便于下游区分来源。任何异常 fail-open。
+    实现委托 :func:`report_fold.backfill_findings_from_report`，固定流水线与
+    单循环共用同一套抽取口径；metadata 键沿用 `agent_loop_report_fold`。
     """
-    try:
-        if state.analysis is not None and getattr(state.analysis, "findings", None):
-            return False
-        body = state.report or ""
-        if not isinstance(body, str) or len(body) < 40:
-            return False
-        candidates = _extract_report_conclusions(body)
-        if not candidates:
-            return False
-        from .state import AnalysisResult, Finding
-
-        existing = state.analysis if state.analysis is not None else AnalysisResult()
-        for text in candidates:
-            if all(text != g.finding for g in existing.findings):
-                existing.findings.append(Finding(finding=text[:300], confidence=0.5))
-        state.analysis = existing
-        state.metadata["agent_loop_report_fold"] = {
-            "findings": len(getattr(existing, "findings", []) or [])}
-        logger.info("报告正文回填结论：%d 条发现",
-                    len(getattr(existing, "findings", []) or []))
-        return True
-    except Exception as exc:  # noqa: BLE001 — 回填故障放行
-        logger.warning("报告正文回填异常（fail-open）: %s", exc)
-        state.metadata["agent_loop_report_fold_error"] = str(exc)[:300]
-        return False
+    return _backfill_findings_from_report_shared(
+        state, metadata_key="agent_loop_report_fold")
 
 
 def _delivery_reflection_gate(state: AgentState) -> str:

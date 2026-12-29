@@ -445,3 +445,225 @@ def _value_in_any_other_step(v: float, sid: str,
     return False
 
 
+def _attr(obj: Any, name: str, default: Any = None) -> Any:
+    """读字段：对象走属性、dict 走同名键。
+
+    生产侧（AgentState）与离线复核（state.model_dump 的纯 dict）共用同一套
+    出处判定，避免两边各写一份 getattr 导致口径漂移。
+    """
+    if isinstance(obj, dict):
+        return obj.get(name, default)
+    return getattr(obj, name, default)
+
+
+def ground_index(tool_results: Any, findings: Any) -> tuple[list[float], dict[str, list[float]]]:
+    """溯源索引：**(全局出处集合, 按步骤 id 的出处集合)**。
+
+    「出处」= **成功工具结果的输出** + **经核对的** finding evidence 取值。
+    只认成功结果；evidence.value 只有在它声称的 SQL 步骤输出里真能找到同一个数
+    时才算出处（防止模型把编造值写进 evidence 给自己作证）。
+    """
+    out: list[float] = []
+    by_step: dict[str, list[float]] = {}
+    for r in (tool_results or []):
+        if _attr(r, "status", "") != "SUCCESS":
+            continue
+        blob = json.dumps(_attr(r, "output") or {}, ensure_ascii=False, default=str)
+        nums = [v for v in (as_float(t) for t in number_tokens(blob)) if v is not None]
+        out.extend(nums)
+        sid = str(_attr(r, "step_id", "") or "")
+        if sid:
+            by_step.setdefault(sid, []).extend(nums)
+    for f in (findings or []):
+        for ev in (_attr(f, "evidence") or []):
+            v = as_float(str(_attr(ev, "value", "") or ""))
+            if v is None:
+                continue
+            sid = str(_attr(ev, "sql_id", "") or "")
+            if not sid or sid not in by_step:
+                continue
+            if any(abs(t - v) <= max(1e-6, 0.01 * abs(v)) for t in by_step[sid]):
+                out.append(v)
+    return out, by_step
+
+
+def is_year_like(token: str) -> bool:
+    """四位整数且落在 1900–2100：报告里的**年份**，不是业务量。"""
+    if not re.fullmatch(r"\d{4}", token):
+        return False
+    return 1900 <= int(token) <= 2100
+
+
+def ungrounded_numbers(report_text: Any, tool_results: Any, findings: Any, *,
+                       min_abs: float = 1000.0, rel_tol: float = 0.01,
+                       limit: int = 20) -> list[str]:
+    """报告正文里**在全部证据中都找不到出处**的大额数值（去重、保序、限量）。
+
+    与 eval 的 `max_ungrounded_numbers` 共用同一实现：生产侧 Reporter 定稿前
+    用同一口径拦截/标记无源大额数字，离线评测用同一口径判定，避免"线上放行、
+    离线判红"的两套标准。
+
+    参数选择：
+    - `min_abs=1000`：结构性小数（百分比、TOP 10、步骤号）不追；
+      大额数字编造才是幻觉特征。
+    - 年份另行排除（`is_year_like`）：`2024 年 Q3` 不是业务量。
+    - `rel_tol=0.01`：吸收四舍五入/单位换算后的呈现差异。
+    """
+    if not report_text:
+        return []
+    _raw_ground, by_step = ground_index(tool_results, findings)
+    raw_ground = list(_raw_ground)
+    for r in (tool_results or []):
+        if _attr(r, "status", "") != "SUCCESS":
+            continue
+        output = _attr(r, "output")
+        rows = output.get("rows") if isinstance(output, dict) else None
+        if not isinstance(rows, list) or not (1 <= len(rows) <= 2000):
+            continue
+        if not all(isinstance(row, dict) for row in rows):
+            continue
+        columns = [k for k, v in rows[0].items()
+                   if isinstance(v, (int, float)) and not isinstance(v, bool)]
+        if not (1 <= len(columns) <= 64):
+            continue
+        if len(rows) <= 200:
+            for col in columns:
+                col_vals = [float(row.get(col))
+                            for row in rows
+                            if isinstance(row.get(col), (int, float))
+                            and not isinstance(row.get(col), bool)]
+                for i in range(len(col_vals)):
+                    for j in range(i + 1, len(col_vals)):
+                        raw_ground.append(col_vals[i] - col_vals[j])
+        for col in columns:
+            running = 0.0
+            for row in reversed(rows):
+                v = row.get(col)
+                if not isinstance(v, (int, float)) or isinstance(v, bool):
+                    continue
+                running += float(v)
+                raw_ground.append(running)
+    ground: list[float] = list(raw_ground)
+    ground_tol: list[float] = [0.0] * len(raw_ground)
+    for n in raw_ground:
+        for factor in (10_000.0, 100_000_000.0, 100.0):
+            if abs(n) >= factor:
+                ground.append(n / factor)
+                tol = _UNIT_ROUND_TOL if factor in (10_000.0, 100_000_000.0) else 0.0
+                ground_tol.append(tol)
+            ground.append(n * factor)
+            ground_tol.append(0.0)
+    report_tokens = list(number_tokens(str(report_text)))
+    report_int_multipliers: list[int] = []
+    for tok in report_tokens:
+        fv = as_float(tok)
+        if fv is None or not (1 <= abs(fv) <= 10_000) or is_year_like(tok):
+            continue
+        if abs(fv) >= min_abs:
+            continue
+        if abs(fv - round(fv)) <= 1e-9 and round(fv) not in report_int_multipliers:
+            report_int_multipliers.append(int(round(fv)))
+    _assumption_base = len(raw_ground)
+    for r in (tool_results or []):
+        if _attr(r, "status", "") != "SUCCESS":
+            continue
+        output = _attr(r, "output")
+        rows = output.get("rows") if isinstance(output, dict) else None
+        if not isinstance(rows, list) or not (1 <= len(rows) <= 500):
+            continue
+        if not all(isinstance(row, dict) for row in rows):
+            continue
+        all_vals: list[float] = []
+        for row in rows:
+            for v in row.values():
+                if isinstance(v, (int, float)) and not isinstance(v, bool):
+                    all_vals.append(float(v))
+        int_multipliers: list[float] = []
+        for v in all_vals:
+            if not (1 <= abs(v) <= 10_000):
+                continue
+            if abs(v) >= 1000:
+                continue
+            if abs(v - round(v)) <= 0.5:
+                m_int = int(round(v))
+                if m_int in report_int_multipliers and float(m_int) not in int_multipliers:
+                    int_multipliers.append(float(m_int))
+        if not int_multipliers:
+            continue
+        row_groups: list[list[float]] = []
+        for row in rows:
+            big = [float(v) for v in row.values()
+                   if isinstance(v, (int, float)) and not isinstance(v, bool)
+                   and abs(float(v)) >= 10_000]
+            if big:
+                row_groups.append(big)
+        emitted = 0
+        for vals in row_groups:
+            row_emitted = 0
+            for b in vals:
+                for d in vals:
+                    if b == d:
+                        continue
+                    for m in int_multipliers:
+                        inc = m * d - b
+                        if inc <= 0:
+                            continue
+                        raw_ground.append(inc)
+                        emitted += 1
+                        row_emitted += 1
+                        if row_emitted >= 64:
+                            break
+                    if row_emitted >= 64:
+                        break
+                if row_emitted >= 64:
+                    break
+            if emitted >= 64 * 32:
+                break
+    if len(raw_ground) > _assumption_base:
+        for n in raw_ground[_assumption_base:]:
+            for factor in (10_000.0, 100_000_000.0, 100.0):
+                if abs(n) >= factor:
+                    ground.append(n / factor)
+                    ground_tol.append(_UNIT_ROUND_TOL if factor in (
+                        10_000.0, 100_000_000.0) else 0.0)
+                ground.append(n * factor)
+                ground_tol.append(0.0)
+    seen: set[str] = set()
+    bad: list[str] = []
+    for tok in number_tokens(str(report_text)):
+        v = as_float(tok)
+        if v is None or abs(v) < min_abs or is_year_like(tok):
+            continue
+        if any(abs(g - v) <= max(1e-6, rel_tol * abs(v), t)
+               for g, t in zip(ground, ground_tol)):
+            continue
+        if any(_same_step_diff(values, abs(v)) for values in by_step.values()):
+            continue
+        if tok in seen:
+            continue
+        seen.add(tok)
+        bad.append(tok)
+        if len(bad) >= limit:
+            break
+    return bad
+
+
+def replace_number_tokens(text: str, tokens: Any, placeholder: str) -> tuple[str, int]:
+    """把正文里命中的数值字面量替换成占位符，返回 (新文本, 替换次数)。
+
+    只替换**完整 token**（与 `number_tokens` 同一正则），避免把 `1,245`
+    误替换进 `1,245,000` 这类更长的数字。
+    """
+    token_set = set(tokens or [])
+    if not text or not token_set:
+        return text or "", 0
+    count = 0
+
+    def _sub(match: re.Match[str]) -> str:
+        nonlocal count
+        if match.group(0) in token_set:
+            count += 1
+            return placeholder
+        return match.group(0)
+
+    return _NUMBER_RE.sub(_sub, text), count

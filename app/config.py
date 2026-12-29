@@ -549,6 +549,13 @@ class Settings(BaseSettings):
     # 数值容差（相对）：报告里的 12.34 与证据行的 12.345 视为同一数字
     report_lint_tolerance: float = 0.005
 
+    # ---- GROUND/01：报告正文大额数值溯源护栏（生产侧） ----
+    # 与 eval 的 max_ungrounded_numbers 同一口径：报告定稿前检查正文里的大额数值
+    # 是否能在工具结果/证据中找到出处；无源数字替换为 [数值待核实] 并显式披露。
+    # 默认开；任何异常 fail-open，不阻断报告交付。
+    report_grounding_guard_enabled: bool = True
+    report_grounding_min_abs: float = 1000.0
+
     # ---- GUARD/01：同工具失败熔断（Executor 波次循环里按工具名计连续失败） ----
     # 同一工具连续失败 N 次直接停，比"依赖失败占位"更早介入，避免 planner 反复
     # 生成同类型坏 SQL 时把整条流水线烧完。0 = 关闭（默认 3）。

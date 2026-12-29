@@ -50,3 +50,11 @@ $env:PIPELINE_WALL_DEADLINE_S = "900"
 $env:EVAL_CASE_WALL_DEADLINE_S = "900"
 .venv\Scripts\python.exe -m app.eval.runner --mode real --ids q_region_top --out docs/progress/eval-real-20261226-q_region_top.md
 ```
+
+## 2026-12-29 生产侧护栏（已落地，待真实复跑）
+
+- 固定流水线 `run_reporter` 末尾新增两道护栏：
+  - `report_grounding.apply_report_grounding_guard`：复用 `app.core.grounding.ungrounded_numbers`（与 eval 的 `max_ungrounded_numbers` 同口径），把正文里无出处的大额数值替换为 `[数值待核实]` 并在报告顶部显式披露；原始命中清单写入 `metadata["report_grounding"]`。
+  - `report_fold.backfill_findings_from_report`：findings 为空时从报告结论标题回填，metadata 键 `report_fold`；与单循环 / supervisor 共用同一抽取实现。
+- 回归：阻塞门 **2262 passed / 26 skipped / 289 deselected / 0 failed**。
+- 真实 LLM 复跑尝试：本地 DSH 网关 `http://127.0.0.1:8326/v1` 连接被拒（`APIConnectionError`），未产生有效结果；网关恢复后按下方命令复跑 1024 / 4096 两组。

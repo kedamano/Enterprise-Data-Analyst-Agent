@@ -30,11 +30,12 @@ from typing import Any
 
 from app.config import get_settings
 from app.core.grounding import (
-    _UNIT_ROUND_TOL as _UNIT_ROUND_TOL_IMPL,
-    _same_step_diff as _same_step_diff_impl,
     as_float as _as_float_impl,
+    ground_index as _ground_index_impl,
+    is_year_like as _is_year_like_impl,
     numeric_constituents as _numeric_constituents_impl,
     number_tokens as _number_tokens_impl,
+    ungrounded_numbers as _ungrounded_numbers_impl,
     unit_conversions as _unit_conversions_impl,
     value_in_step as _value_in_step_impl,
 )
@@ -204,53 +205,10 @@ def _as_float(token: str) -> float | None:
 def _ground_index(tool_results, findings) -> tuple[list[float], dict[str, list[float]]]:
     """溯源索引：**(全局出处集合, 按步骤 id 的出处集合)**。
 
-    抽出来供 :func:`_ground_numbers` 与 :func:`acceptance_gate_recheck` 共用——
-    **两处必须用同一套出处真值**，否则"矩阵说有误报、runner 说没有"会各执一词
-    （与 ``sources.trace_coverage`` 强调"唯一口径"同一纪律）。
-
-    「出处」= **成功工具结果的输出** + **经核对的** finding evidence 取值。
-
-    只认**成功**的工具结果。失败结果的 output 不是证据——否则一条报错的查询
-    会成为编造数字的挡箭牌。
-
-    **`evidence.value` 不是无条件算数**（D54 用真实产物复现出来的洞）：
-    在 `data/checkpoints/eval_q_region_top_0b7e93.json` 上，报告里那张编造的
-    区域营收表（华东 1,245,000 / 华南 890,000 / 西部 320,000…）**同时**出现在
-    `findings[].evidence[].value` 里，且每条都写着 `sql_id: "step_5"`、
-    `row_sample: "[]"`——而 `step_5` 实际执行的是一条 3 行维表的查询，
-    **输出里根本没有这些数字**。
-
-    无条件采信 `evidence.value` 就等于**让模型的自我声明给自己作证**：
-    编一个数、把它写进 evidence、报告里再写一遍 → 全部"有出处"。
-    所以加一道核对：evidence 的 `value` 只有在**它声称的那条 SQL 步骤的输出里
-    真能找到同一个数**时才算出处。
-
-    - `sql_id` 缺失 / 悬空 / 对应步骤不是 SUCCESS → **不算出处**
-      （与 `lineage.py` 的"无 `sql_id` → `traced=False`，绝不借来源"同一纪律）；
-    - 数值是否"找得到"用同一套 `rel_tol` 容差（四舍五入/单位换算后的呈现）。
+    委托 :func:`app.core.grounding.ground_index` —— 生产侧 Reporter 与离线评测
+    共用同一套出处真值，避免"线上放行、离线判红"的两套标准。
     """
-    out: list[float] = []
-    by_step: dict[str, list[float]] = {}
-    for r in (tool_results or []):
-        if _attr(r, "status", "") != "SUCCESS":
-            continue
-        blob = json.dumps(_attr(r, "output") or {}, ensure_ascii=False, default=str)
-        nums = [v for v in (_as_float(t) for t in _number_tokens(blob)) if v is not None]
-        out.extend(nums)
-        sid = str(_attr(r, "step_id", "") or "")
-        if sid:
-            by_step.setdefault(sid, []).extend(nums)
-    for f in (findings or []):
-        for ev in (_attr(f, "evidence") or []):
-            v = _as_float(str(_attr(ev, "value", "") or ""))
-            if v is None:
-                continue
-            sid = str(_attr(ev, "sql_id", "") or "")
-            if not sid or sid not in by_step:
-                continue
-            if any(abs(t - v) <= max(1e-6, 0.01 * abs(v)) for t in by_step[sid]):
-                out.append(v)
-    return out, by_step
+    return _ground_index_impl(tool_results, findings)
 
 
 def _ground_numbers(tool_results, findings) -> list[float]:
@@ -332,250 +290,18 @@ def acceptance_gate_recheck(audit: dict, tool_results, findings) -> dict:
 
 
 def _is_year_like(token: str) -> bool:
-    """四位整数且落在 1900–2100：报告里的**年份**，不是业务量。
-
-    为什么必须显式排除（而不是指望 `min_abs`）：`2024 >= 1000`，
-    阈值拦不住它，而"2024 年 Q3"这种写法**每份按时段分析的报告都有**——
-    一次系统性假红会让门禁被直接关掉（狼来了）。代价是"年份区间内的编造值"
-    会漏，这是**有意的、有界的**取舍：`min_abs` 已经声明本门禁不追小额数字。
-    """
-    if not re.fullmatch(r"\d{4}", token):
-        return False
-    return 1900 <= int(token) <= 2100
+    """年份排除（委托共享口径）。"""
+    return _is_year_like_impl(token)
 
 
 def ungrounded_numbers(report_text, tool_results, findings, *,
                        min_abs: float = 1000.0, rel_tol: float = 0.01,
                        limit: int = 20) -> list[str]:
-    """报告正文里**在全部证据中都找不到出处**的大额数值（去重、保序、限量）。
-
-    补的是 E1 的一处结构性缺口：`unresolved_numeric_claims` 只遍历
-    **`findings[].evidence[].value`**，**报告正文的数值从来不检查**。
-    于是真实基线里 `q_region_top` 能在只跑了一条 `SELECT * FROM dim_channel`
-    的情况下，**凭空写出一整张区域营收表**（华东 1,245,000 / +18.5% / 占比 32%）
-    —— findings 是干净的，正文是编的 —— **却判 ✅**。
-
-    参数选择的两条理由：
-
-    - `min_abs=1000`：报告天然有大量结构性小数（`+18.5%`、`TOP 10`、`3 个渠道`）。
-      全都要溯源会把**正确**的报告判红（假红）；
-      **大额数字编不出来才是幻觉的特征**。
-    - **年份另行排除**（`_is_year_like`）：`2024 >= 1000`，阈值拦不住 `2024-09`、
-      `2024 年 Q3`，而按时段分析的报告**每份都有**——见该函数的说明。
-    - `rel_tol=0.01`：报告写 `1,244,893`、SQL 返回 `1245000.0` 是同一件事的
-      两种呈现（四舍五入/单位换算）。绝对容差会让大额数字必然假红。
-    """
-    if not report_text:
-        return []
-    # 报告常把 SQL 全量数写成「万/亿/百分比」（1,154.8 万 = 11547661.58）。
-    # 把 ground 集合向上（×倍率）+ 向下（÷倍率）各扩一层单位换算，报告正文的
-    # 换算写法才判得到出处。这是**局部**扩充——不动 `_ground_index` 的全局真值，
-    # `acceptance_gate_recheck` 复用的那套出处不受影响（两套口径各自自洽）。
-    _raw_ground, by_step = _ground_index(tool_results, findings)
-    raw_ground = list(_raw_ground)
-    # 同步骤差值：报告常写「环比 +2,116 = 35,078-32,962」，差值本身不在任何
-    # 工具输出里。用 grounding 的 ``_same_step_diff`` 判定（排序 + 二分，任意
-    # 规模都判、跨步骤不拼凑），与 value_in_step 的减法层共用同一实现，
-    # 避免 eval 侧和 gate 侧口径漂移。
-    # 同步骤**逐列后缀和**：报告常写「集团合计 / 最近 N 个月合计 / 合计行」
-    # ——把一列（营收、订单数）跨行加总本身是最合法的派生。实测 dsh 真实基线里
-    # ``349,586``（=loop_s6 五个区域订单合计）与 ``7,907,397.82``
-    # （=loop_s8 2024-08~12 五个月营收合计）都被判红，但都是真合计，非编造。
-    # 合计可能跨**部分连续行**（按时间/区域排序后的尾部区间），所以取每列的
-    # **后缀和**（末 k 行，k=1..n）——覆盖"全列 + 尾部区间"两类真合计。
-    #
-    # 只对结构化 SQL 输出（``output.rows`` 是 dict 列表）做**逐列**求和，
-    # 不做任意子集求和（组合爆炸，且"任意几数相加都算有出处"会把门禁退化成
-    # 无门槛）。有界：限行数 ≤ 2000、列数 ≤ 64。
-    for r in (tool_results or []):
-        if _attr(r, "status", "") != "SUCCESS":
-            continue
-        output = _attr(r, "output")
-        rows = output.get("rows") if isinstance(output, dict) else None
-        if not isinstance(rows, list) or not (1 <= len(rows) <= 2000):
-            continue
-        if not all(isinstance(row, dict) for row in rows):
-            continue
-        columns = [k for k, v in rows[0].items()
-                   if isinstance(v, (int, float)) and not isinstance(v, bool)]
-        if not (1 <= len(columns) <= 64):
-            continue
-        # 同列跨行的**两两差**：报告常写"两区营收差 X 万"，而两个区域是同一
-        # SQL 返回的不同**行**。逐列差再叠加单位换算（在下方 ground 扩展里），
-        # 「1,315 万元 = (32,790,899.18 − 19,636,097.81)/1e4」这类跨行派生
-        # 才判得到出处。有界：仅当行数 ≤ 200（否则 O(n²) 不可接受）时做。
-        if len(rows) <= 200:
-            for col in columns:
-                # 列名取自 rows[0]，但其它行同列可能是 NULL/字符串——
-                # 逐个判类型再 float，否则一条 None 就让整个用例崩成 ERROR。
-                col_vals = [float(row.get(col))
-                            for row in rows
-                            if isinstance(row.get(col), (int, float))
-                            and not isinstance(row.get(col), bool)]
-                for i in range(len(col_vals)):
-                    for j in range(i + 1, len(col_vals)):
-                        raw_ground.append(col_vals[i] - col_vals[j])
-        for col in columns:
-            running = 0.0
-            for row in reversed(rows):
-                v = row.get(col)
-                if not isinstance(v, (int, float)) or isinstance(v, bool):
-                    continue
-                running += float(v)
-                raw_ground.append(running)
-    # ``ground`` 与 ``ground_tol`` 一一对应：每个出处值携带自身允许的绝对容差。
-    # 原始值容差为 0（走下面的相对容差）；换算值另加 **至多 0.5 个原始单位** 的
-    # 取整容差，与 gate 侧 ``grounding._unit_scaled_in_values`` 同源——
-    # 报告写「1,315 万元」（=13,154,801.37 舍入到万位整数）时，舍入误差在
-    # 报告量级上很小、在原始单位上却是数百，1% 相对容差（13.15）够不到。
-    # 百分比（×100）不加取整容差：百分数取整会放大成 0.5pp，足以把编造的
-    # 百分比判成有出处。
-    ground: list[float] = list(raw_ground)
-    ground_tol: list[float] = [0.0] * len(raw_ground)
-    for n in raw_ground:
-        for factor in (10_000.0, 100_000_000.0, 100.0):
-            if abs(n) >= factor:
-                ground.append(n / factor)          # 报告写换算值（万/亿/百分数）
-                # 原始单位换算值 = 报告值 × factor，取整容差按原始单位折算回报告值
-                tol = _UNIT_ROUND_TOL_IMPL if factor in (10_000.0, 100_000_000.0) else 0.0
-                ground_tol.append(tol)
-            ground.append(n * factor)              # 报告写原始、SQL 存换算值
-            ground_tol.append(0.0)
-    # 有界假设测算（ASSUMPTION/01）：报告常写「若把单均营收拉到 450 元，境外
-    # 可提升约 1,220 万元」——增量本身不在任何查询结果里，但**可由证据列复算**：
-    # ``450 × 70,786 − 19,636,097.81 = 12,217,602.19`` ≈ 1,221.8 万（取整到万位）。
-    #
-    # 严格有界（三重约束，缺一不放行）：
-    #   1) 证据里同时出现 **乘数 m、基准 b、以及差值 ``m×b − d`` 或 ``b − d``**，
-    #      其中 d 是同一份证据里的另一个值（"假设 m × 现有量 b" 的基线量）。
-    #   2) m 必须是**报告里写明的有界整数**且 ``1 ≤ m < 1000``——乘数是量纲
-    #      （单均营收 450 元、客单价、单价），不是任意小数，也不是订单量/营收。
-    #   3) 只对**单值聚合列**（列内所有值都接近同一个数量级，CV 低）做基准；
-    #      多区域/多月份明细列里的 b 是"某一行"的业务值，乘它没有业务含义。
-    #
-    # 结果上限 64/工具结果，且**每行独立 64** 防 O(n²)；任一工具结果只贡献
-    # 自己那份证据。按**行**（同一业务实体）枚举：报告里的假设测算几乎都是
-    # 「同一行的 m × orders − revenue」，跨行拼值在业务上无意义，还会把
-    # 真正合法的测算挤出预算上限（1,220 事故）。
-    #
-    # 为什么"每行独立"：实测 loop_s8 第一行（华南）就有 60 条、第二/三行
-    # 60+ 条，共享 64 条上限时，第四/五行（境外 1,220 万那条）永远排不上号。
-    # 每行独立 64 条 + 工具结果总上限 64×32（最多 32 行）双封顶。
-    #
-    # 乘数门（MULTIPLIER/01）：乘数 m 必须**按报告里的写法**真的出现——报告
-    # 写「拉到区域中位 450 元左右」就用 450；证据里的 450.06 只是舍入近似。
-    # 否则报告写「另有 9,999 万元凭空值」时，证据里的 450.06/10,000 会按 1%
-    # 相对容差产出 ~1.07e8 的测算，把 9,999 万兜成"有出处"。
-    report_tokens = list(_number_tokens(str(report_text)))
-    report_int_multipliers: list[int] = []
-    for tok in report_tokens:
-        fv = _as_float(tok)
-        if fv is None or not (1 <= abs(fv) <= 10_000) or _is_year_like(tok):
-            continue
-        # 报告里被检查的值（≥ min_abs 的大额数字，如「1,220 万元」里的 1,220）
-        # 不是量纲乘数；把它当乘数会反过来兜住它自己。
-        if abs(fv) >= min_abs:
-            continue
-        if abs(fv - round(fv)) <= 1e-9 and round(fv) not in report_int_multipliers:
-            report_int_multipliers.append(int(round(fv)))
-    _assumption_base = len(raw_ground)
-    for r in (tool_results or []):
-        if _attr(r, "status", "") != "SUCCESS":
-            continue
-        output = _attr(r, "output")
-        rows = output.get("rows") if isinstance(output, dict) else None
-        if not isinstance(rows, list) or not (1 <= len(rows) <= 500):
-            continue
-        if not all(isinstance(row, dict) for row in rows):
-            continue
-        all_vals: list[float] = []
-        for row in rows:
-            for v in row.values():
-                if isinstance(v, (int, float)) and not isinstance(v, bool):
-                    all_vals.append(float(v))
-        # 乘数候选：证据里**近似整数**的值（450.06 → 450），且该整数必须
-        # 真的出现在报告里（MULTIPLIER/01）。两者都满足才纳入。
-        int_multipliers: list[float] = []
-        for v in all_vals:
-            if not (1 <= abs(v) <= 10_000):
-                continue
-            # 量纲乘数只能是单价/比率级别：订单量、营收这类聚合列不是乘数，
-            # 否则「450 × 70,786 − 19,636,097.81」会以不同角色重复枚举。
-            if abs(v) >= 1000:
-                continue
-            if abs(v - round(v)) <= 0.5:
-                m_int = int(round(v))
-                if m_int in report_int_multipliers and float(m_int) not in int_multipliers:
-                    int_multipliers.append(float(m_int))
-        if not int_multipliers:
-            continue
-        # 按**行**枚举：报告里的假设测算几乎都是「同一行/同一实体的
-        # m × orders − revenue」，例如境外 450 × 70,786 − 19,636,097.81。
-        # 跨行拼值在业务上无意义，还会把真正合法的测算挤出预算上限。
-        row_groups: list[list[float]] = []
-        for row in rows:
-            big = [float(v) for v in row.values()
-                   if isinstance(v, (int, float)) and not isinstance(v, bool)
-                   and abs(float(v)) >= 10_000]
-            if big:
-                row_groups.append(big)
-        # 两种假设形态都放行，但仍只用**同一行**里的真实值：
-        #   a) m × d − b：m 是量纲乘数，d/b 都是大值（如 450 × 70,786 − 19,636,097.81）
-        #   b) m × b − d：等价于上面的 d/b 互换（由 ``b,d`` 与 ``d,b`` 两种
-        #      顺序覆盖，不再对同一对做两次枚举）
-        emitted = 0
-        for vals in row_groups:
-            row_emitted = 0
-            for b in vals:
-                for d in vals:
-                    if b == d:
-                        continue
-                    for m in int_multipliers:
-                        inc = m * d - b
-                        if inc <= 0:
-                            continue
-                        raw_ground.append(inc)
-                        emitted += 1
-                        row_emitted += 1
-                        if row_emitted >= 64:
-                            break
-                    if row_emitted >= 64:
-                        break
-                if row_emitted >= 64:
-                    break
-            if emitted >= 64 * 32:
-                break
-    # 上面追加的假设测算值同样需要单位换算扩展（万/亿），在报告匹配时逐 token
-    # 走 ``unit_conversions`` 的等价换算。这里只把新追加项纳入 ground 集合；
-    # ground_tol 与之等长对齐。
-    if len(raw_ground) > _assumption_base:
-        for n in raw_ground[_assumption_base:]:
-            for factor in (10_000.0, 100_000_000.0, 100.0):
-                if abs(n) >= factor:
-                    ground.append(n / factor)
-                    ground_tol.append(_UNIT_ROUND_TOL_IMPL if factor in (
-                        10_000.0, 100_000_000.0) else 0.0)
-                ground.append(n * factor)
-                ground_tol.append(0.0)
-    seen: set[str] = set()
-    bad: list[str] = []
-    for tok in _number_tokens(str(report_text)):
-        v = _as_float(tok)
-        if v is None or abs(v) < min_abs or _is_year_like(tok):
-            continue
-        if any(abs(g - v) <= max(1e-6, rel_tol * abs(v), t)
-               for g, t in zip(ground, ground_tol)):
-            continue
-        # 符号方向不影响出处：正文写「下降 5,342,603」、证据给 +5,342,603 是同一件事。
-        if any(_same_step_diff_impl(values, abs(v)) for values in by_step.values()):
-            continue
-        if tok in seen:
-            continue
-        seen.add(tok)
-        bad.append(tok)
-        if len(bad) >= limit:
-            break
-    return bad
+    """报告正文无源大额数值（委托共享口径，生产侧与评测侧同源）。"""
+    return _ungrounded_numbers_impl(
+        report_text, tool_results, findings,
+        min_abs=min_abs, rel_tol=rel_tol, limit=limit,
+    )
 
 
 def grounding_violations(case: GoldenCase, bad: list[str]) -> list[str]:
