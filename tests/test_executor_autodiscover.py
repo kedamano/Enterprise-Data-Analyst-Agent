@@ -34,6 +34,7 @@ import pytest
 
 from app.core.agents.data_analyst.nodes import (
     _needs_schema_discovery,
+    ensure_plan_schema_discovery,
     ensure_schema_discovered,
     run_executor,
     run_executor_all,
@@ -148,6 +149,61 @@ def test_wave_executor_recovers_from_missing_schema_search():
     assert sql_hits and sql_hits[0].status == "SUCCESS", s.tool_results
     # 下游步骤不应再因"依赖未完成"连带失败
     assert not any(r.error == "依赖步骤未完成" for r in s.tool_results), s.tool_results
+
+
+def test_plan_schema_discovery_runs_for_full_plan_without_schema_search():
+    """full 计划完全没有 schema_search（如模型用 freeform 自写 SQL）→ 补一次真实发现。"""
+    s = _state()
+    s.plan = PlanModel(goal="g", steps=[
+        PlanStep(id="step_1", objective="取数", action="自由SQL", tool="freeform",
+                 input={"sql": "SELECT 1"}),
+    ])
+    run_executor_all(s)
+
+    hits = [r for r in s.tool_results if r.tool == "schema_search"]
+    assert hits and hits[0].status == "SUCCESS", s.tool_results
+    assert s.metadata.get("auto_schema_search"), "补发现必须在 metadata 留痕"
+    assert s.metadata["auto_schema_search"][-1]["reason"] == "plan_missing_schema_search"
+
+
+def test_plan_schema_discovery_skips_when_plan_has_schema_search():
+    s = _state()
+    steps = [
+        PlanStep(id="step_1", objective="发现", action="检索schema", tool="schema_search"),
+        PlanStep(id="step_2", objective="取数", action="SQL", tool="sql_query",
+                 dependencies=["step_1"]),
+    ]
+    assert ensure_plan_schema_discovery(s, steps) is False
+    assert s.tool_results == []
+
+
+def test_plan_schema_discovery_skips_sql_query_only_plan():
+    """sql_query 的确定性计划由 ensure_schema_discovered 兜底，不额外加发现步骤。"""
+    s = _state()
+    steps = [PlanStep(id="step_1", objective="取数", action="SQL", tool="sql_query",
+                      input={"sql": "SELECT 1"})]
+    assert ensure_plan_schema_discovery(s, steps) is False
+    assert s.tool_results == []
+
+
+def test_plan_schema_discovery_skips_non_full_mode():
+    s = _state()
+    s.mode = "sql_only"
+    steps = [PlanStep(id="step_1", objective="取数", action="SQL", tool="sql_query")]
+    assert ensure_plan_schema_discovery(s, steps) is False
+    assert s.tool_results == []
+
+
+def test_plan_schema_discovery_skips_when_schema_exists():
+    from app.core.agents.data_analyst.state import ToolResult
+
+    s = _state()
+    s.tool_results = [ToolResult(step_id="s0", tool="schema_search", status="SUCCESS",
+                                 output={"ok": True, "tables": [{"table": "fact_sales",
+                                                                 "columns": []}]})]
+    steps = [PlanStep(id="step_1", objective="取数", action="SQL", tool="sql_query")]
+    assert ensure_plan_schema_discovery(s, steps) is False
+    assert len(s.tool_results) == 1
 
 
 def test_auto_discovery_does_not_fabricate_data_when_db_unreachable(monkeypatch):

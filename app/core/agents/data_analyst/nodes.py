@@ -900,6 +900,50 @@ def ensure_schema_discovered(state: AgentState, steps: list[PlanStep]) -> bool:
     return True
 
 
+def ensure_plan_schema_discovery(state: AgentState, steps: list[PlanStep]) -> bool:
+    """full 模式下计划完全没有 schema_search 时，先补一次真实发现。
+
+    与 :func:`ensure_schema_discovered` 的分工：
+    - 后者只在**合成不出 SQL**（无表可解析）时补，步骤自带 SQL 时跳过；
+    - 本函数在**整份计划**没有 schema_search、且尚无 schema 结果时补一次，
+      覆盖模型用 `freeform` 直接写 SQL（甚至用 pragma/information_schema 自己
+      查表结构）却绕过 `schema_search` 的情况——真实 4096 评测里 q_region_top
+      正是这样缺了 golden 要求的 schema_search 工具调用。
+
+    只作用于 `full` 模式（sql_only / quick_answer / iteration 不额外加步骤），
+    每次运行只补一次，真实调用进 `tool_results` 并在 metadata 留痕。
+    """
+    if getattr(state, "mode", "full") != "full":
+        return False
+    if _has_schema_result(state) or state.metadata.get("auto_schema_search_done"):
+        return False
+    if any(getattr(s, "tool", "") == "schema_search" for s in steps):
+        return False
+    # 只针对模型自写 SQL 的 freeform 步骤：sql_query 的确定性计划已有
+    # ensure_schema_discovered 兜底，不在这里额外加发现步骤（避免污染帧数口径）。
+    if not any(getattr(s, "tool", "") == "freeform" for s in steps):
+        return False
+    deps = [s for s in steps if getattr(s, "tool", "") in _TABLE_DEPENDENT_TOOLS]
+    if not deps:
+        return False
+    keyword = (state.context.metrics or state.context.analysis_object or [""])[0]
+    step_id = f"{deps[0].id}__auto_schema"
+    src = _explicit_source(state)
+    search_params = {"keyword": keyword}
+    if src:
+        search_params["source"] = src
+    res = execute_tool(step_id, "schema_search", search_params, state.session_id)
+    state.tool_results.append(res)
+    state.metadata["auto_schema_search_done"] = True
+    state.metadata.setdefault("auto_schema_search", []).append(
+        {"step": deps[0].id, "keyword": keyword, "status": res.status,
+         "triggered_by": [s.id for s in deps],
+         "reason": "plan_missing_schema_search"})
+    logger.warning("full 计划缺少 schema_search，已自动补跑（keyword=%r, status=%s）",
+                   keyword, res.status)
+    return True
+
+
 def build_executor_params(state: AgentState, step: PlanStep) -> dict[str, Any]:
     """Synthesize validated tool arguments for a plan step from runtime context."""
     tool = step.tool
@@ -1771,6 +1815,7 @@ def run_executor(state: AgentState) -> AgentState:
         state.status = "ANALYZE"
         return state
     step = steps[state.current_step_index]
+    ensure_plan_schema_discovery(state, steps)
     # E2-03：单步逻辑（依赖/预检/执行/恢复）只写在一处，见 `_run_one_step`
     results = _run_one_step(step, state)
     state.tool_results.extend(results)
@@ -2033,6 +2078,7 @@ def _executor_all_steps(state: AgentState) -> Iterator[AgentState]:
         yield state
         return
     done_ids: set[str] = {r.step_id for r in state.tool_results}
+    ensure_plan_schema_discovery(state, steps)
     max_workers = get_settings().parallel_executor_workers
     safety = 0
     # GUARD/01：同工具连续失败计数器（按工具名计，跨波次累计；成功清零）

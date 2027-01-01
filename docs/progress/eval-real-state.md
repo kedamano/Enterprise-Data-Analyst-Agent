@@ -58,3 +58,13 @@ $env:EVAL_CASE_WALL_DEADLINE_S = "900"
   - `report_fold.backfill_findings_from_report`：findings 为空时从报告结论标题回填，metadata 键 `report_fold`；与单循环 / supervisor 共用同一抽取实现。
 - 回归：阻塞门 **2262 passed / 26 skipped / 289 deselected / 0 failed**。
 - 真实 LLM 复跑尝试：本地 DSH 网关 `http://127.0.0.1:8326/v1` 连接被拒（`APIConnectionError`），未产生有效结果；网关恢复后按下方命令复跑 1024 / 4096 两组。
+
+## 2027-01-01 计划级 schema 发现 + 三组真实 checkpoint 离线回放
+
+- full 模式计划完全没有 `schema_search`、且含模型自写 SQL 的 `freeform` 步骤时，执行器先补一次真实 `schema_search`（`ensure_plan_schema_discovery`，metadata 记 `reason=plan_missing_schema_search`）；`sql_query` 的确定性计划仍由原 `ensure_schema_discovered` 兜底，不额外加步骤。
+- 用三组真实 checkpoint 离线回放验证（不调 LLM）：
+  - 1024 组 `eval_q_region_top_a1900a`：findings 0 → 4，正文无源大额数值 0。
+  - 4096 `deepseek-v4.1-flash` `eval_q_region_top_b59c4e`：无源大额数值 2 → 0（`126,859.51`、`127,351.10` 被标记）。
+  - 4096 `DeepSeek-V4-Flash` `eval_q_region_top_405f25`：无源大额数值 1 → 0（`254,210.61`），并补上缺失的 `schema_search`。
+- 真实 LLM 复跑仍被网关上游阻塞：`trae/*` 429，其它多数 provider 502；未产生新的有效真实结果。
+- 回归：阻塞门 **2267 passed / 26 skipped / 289 deselected / 0 failed**。
